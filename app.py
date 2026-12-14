@@ -37,7 +37,7 @@ doc_embeddings: np.ndarray | None = None
 
 
 def tokenize(text: str) -> list[str]:
-    return re.findall(r"[a-z0-9\u0600-\u06ff]+", text.lower())
+    return re.findall(r"[a-z0-9\u0600-\u06ff\u0900-\u097f]+", text.lower())
 
 
 def load_index() -> None:
