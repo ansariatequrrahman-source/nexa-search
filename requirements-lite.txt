@@ -1,0 +1,4 @@
+fastapi
+uvicorn
+rank-bm25
+numpy
