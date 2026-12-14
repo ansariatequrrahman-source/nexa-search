@@ -41,7 +41,7 @@ def extract(html: str) -> tuple[str, str]:
             .replace("&gt;", ">").replace("&quot;", '"')
             .replace("&#39;", "'").replace("&nbsp;", " "))
     text = re.sub(r"\s+", " ", text).strip()
-    return title, text[:8000]
+    return title, text[:3000]
 
 
 def main() -> None:
