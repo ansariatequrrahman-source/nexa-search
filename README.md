@@ -31,3 +31,5 @@ users -> searches -> ads se paisa -> bada server -> zyada crawling.
 - `urls.txt` — crawl karne wali websites ki list
 - `index.jsonl` — tumhara index (crawler banata hai)
 - `requirements.txt` — packages ki list
+
+Index: 1888 pages (English/Urdu/Hindi/Arabic), live https://nexa-search-zeta.vercel.app
