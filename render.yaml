@@ -1,0 +1,12 @@
+services:
+  - type: web
+    name: nexa-search
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements-lite.txt
+    startCommand: uvicorn app:app --host 0.0.0.0 --port $PORT
+    envVars:
+      - key: NEXA_SEMANTIC
+        value: "0"
+      - key: PYTHON_VERSION
+        value: "3.12.7"
