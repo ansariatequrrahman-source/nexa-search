@@ -147,7 +147,7 @@ def search(q: str = Query(..., min_length=1), limit: int = 20):
                    "wali", "mein", "batao", "dekhe", "dekhna", "bhai",
                    "aaj", "kal", "abhi", "bahut", "accha", "theek",
                    "ho", "gaya", "raha", "rahi", "bhi", "nahi", "aur"}
-    roman_query = bool(qset & roman_words)
+    roman_query = bool(set(tokenize(q)) & roman_words)
     results = []
     for i in order:
         if final[i] <= 0:
