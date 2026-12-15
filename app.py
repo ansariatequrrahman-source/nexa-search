@@ -310,9 +310,7 @@ def ai_answer(q: str = Query(..., min_length=1), lang: str = "auto"):
         body = json.dumps({
             "contents": [{"parts": [{"text": prompt}]}],
             "generationConfig": {"temperature": 0.4,
-                                 "maxOutputTokens": 350,
-                                 "thinkingConfig":
-                                     {"thinkingBudget": 0}},
+                                 "maxOutputTokens": 350},
         }).encode()
         for model in dict.fromkeys(models):
             req = urllib.request.Request(
