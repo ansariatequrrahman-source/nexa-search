@@ -138,6 +138,9 @@ def _search_uncached(q: str, limit: int = 20, country: str = ""):
     if strong:
         tokens = strong
     bm25_scores = np.array(bm25.get_scores(tokens), dtype=float)
+    if len(bm25_scores) < len(docs):
+        bm25_scores = np.pad(bm25_scores,
+                             (0, len(docs) - len(bm25_scores)))
     if bm25_scores.max() > 0:
         bm25_scores = bm25_scores / bm25_scores.max()
 
@@ -553,9 +556,6 @@ async def ingest(payload: dict):
         seen.add(url)
         added += 1
     if added:
-        global bm25
-        corpus = [tokenize(d["title"] + " " + d["text"]) for d in docs]
-        bm25 = BM25Okapi(corpus)
         SEARCH_CACHE.clear()
     return {"added": added, "total": len(docs)}
 
