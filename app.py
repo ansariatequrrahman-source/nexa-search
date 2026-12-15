@@ -535,6 +535,30 @@ async def ai_image(payload: dict):
     return JSONResponse({"error": "Photo jawab nahi aaya: " + last_err},
                         status_code=502)
 
+
+@app.post("/ingest")
+async def ingest(payload: dict):
+    """Browser se aaye naye results index me jodo (auto-index)."""
+    items = payload.get("items", [])[:15]
+    seen = {d["url"] for d in docs}
+    added = 0
+    for it in items:
+        url = str(it.get("url", "")).strip()
+        title = str(it.get("title", "")).strip()[:200]
+        snippet = str(it.get("snippet", "")).strip()[:500]
+        if not url.startswith("http") or not title or url in seen:
+            continue
+        docs.append({"title": title, "url": url,
+                     "text": snippet or title, "source": "site"})
+        seen.add(url)
+        added += 1
+    if added:
+        global bm25
+        corpus = [tokenize(d["title"] + " " + d["text"]) for d in docs]
+        bm25 = BM25Okapi(corpus)
+        SEARCH_CACHE.clear()
+    return {"added": added, "total": len(docs)}
+
 @app.get("/places")
 def places(q: str = Query(..., min_length=1), lat: float = 0, lon: float = 0):
     """Paas ki jagah list: Photon + Nominatim free data, distance ke saath."""
