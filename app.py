@@ -153,7 +153,8 @@ def ai_answer(q: str = Query(..., min_length=1)):
     from fastapi.responses import JSONResponse
 
     key = os.environ.get("GROQ_API_KEY", "").strip()
-    if not key:
+    gemini_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    if not key and not gemini_key:
         return JSONResponse(
             {"error": "AI key abhi nahi lagi"}, status_code=503)
     top = search(q=q, limit=5)["results"]
@@ -167,24 +168,50 @@ def ai_answer(q: str = Query(..., min_length=1)):
         "English). Neeche diye sources ka istemaal karo, lekin apni "
         "maloomat bhi jod sakte ho. Jhooti maloomat mat do; pakka na ho "
         "to keh do.\n\nSawal: " + q + "\n\nSources:\n" + context)
-    body = json.dumps({
-        "model": os.environ.get("GROQ_MODEL", "llama-3.3-70b-versatile"),
-        "messages": [{"role": "user", "content": prompt}],
-        "temperature": 0.4,
-        "max_tokens": 400,
-    }).encode()
-    req = urllib.request.Request(
-        "https://api.groq.com/openai/v1/chat/completions", data=body,
-        headers={"Authorization": "Bearer " + key,
-                 "Content-Type": "application/json",
-                 "User-Agent": "NexaSearch/1.0"})
-    try:
-        with urllib.request.urlopen(req, timeout=25) as res:
-            data = json.loads(res.read().decode())
-        answer = data["choices"][0]["message"]["content"].strip()
-    except Exception as e:
+    answer = None
+    last_err = ""
+    if key:
+        body = json.dumps({
+            "model": os.environ.get("GROQ_MODEL",
+                                    "llama-3.3-70b-versatile"),
+            "messages": [{"role": "user", "content": prompt}],
+            "temperature": 0.4,
+            "max_tokens": 400,
+        }).encode()
+        req = urllib.request.Request(
+            "https://api.groq.com/openai/v1/chat/completions", data=body,
+            headers={"Authorization": "Bearer " + key,
+                     "Content-Type": "application/json",
+                     "User-Agent": "NexaSearch/1.0"})
+        try:
+            with urllib.request.urlopen(req, timeout=25) as res:
+                data = json.loads(res.read().decode())
+            answer = data["choices"][0]["message"]["content"].strip()
+        except Exception as e:
+            last_err = str(e)[:120]
+    if not answer and gemini_key:
+        model = os.environ.get("GEMINI_MODEL", "gemini-2.0-flash")
+        body = json.dumps({
+            "contents": [{"parts": [{"text": prompt}]}],
+            "generationConfig": {"temperature": 0.4,
+                                 "maxOutputTokens": 400},
+        }).encode()
+        req = urllib.request.Request(
+            "https://generativelanguage.googleapis.com/v1beta/models/"
+            + model + ":generateContent", data=body,
+            headers={"x-goog-api-key": gemini_key,
+                     "Content-Type": "application/json",
+                     "User-Agent": "NexaSearch/1.0"})
+        try:
+            with urllib.request.urlopen(req, timeout=25) as res:
+                data = json.loads(res.read().decode())
+            answer = data["candidates"][0]["content"]["parts"][0][
+                "text"].strip()
+        except Exception as e:
+            last_err = str(e)[:120]
+    if not answer:
         return JSONResponse(
-            {"error": "AI service jawab nahi de rahi: " + str(e)[:120]},
+            {"error": "AI service jawab nahi de rahi: " + last_err},
             status_code=502)
     return {"query": q, "answer": answer,
             "sources": [{"title": r["title"], "url": r["url"]}
