@@ -381,7 +381,7 @@ def images(q: str = Query(..., min_length=1)):
     out = []
     try:
         url = "https://api.openverse.org/v1/images/?" + urllib.parse.urlencode(
-            {"q": q, "page_size": 40, "filter_dead": "false"})
+            {"q": q, "page_size": 40})
         data = _j.loads(urllib.request.urlopen(
             urllib.request.Request(url, headers=headers), timeout=15).read())
         for r in data.get("results", []):
