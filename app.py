@@ -173,6 +173,9 @@ def search(q: str = Query(..., min_length=1), limit: int = 20):
     return {"query": q, "count": len(results), "results": results}
 
 
+AI_CACHE: dict = {}
+
+
 @app.get("/ai")
 def ai_answer(q: str = Query(..., min_length=1), lang: str = "auto"):
     """Asli AI jawab (Groq free tier). Key Vercel env GROQ_API_KEY me hai."""
@@ -184,7 +187,11 @@ def ai_answer(q: str = Query(..., min_length=1), lang: str = "auto"):
     if not key and not gemini_key:
         return JSONResponse(
             {"error": "AI key abhi nahi lagi"}, status_code=503)
-    top = search(q=q, limit=5)["results"]
+    cache_key = q.strip().lower() + "|" + lang
+    cached = AI_CACHE.get(cache_key)
+    if cached:
+        return cached
+    top = search(q=q, limit=4)["results"]
     context = "\n\n".join(
         f"[{i + 1}] {r['title']}: {r['snippet'][:220]}"
         for i, r in enumerate(top))
@@ -237,7 +244,7 @@ def ai_answer(q: str = Query(..., min_length=1), lang: str = "auto"):
         body = json.dumps({
             "contents": [{"parts": [{"text": prompt}]}],
             "generationConfig": {"temperature": 0.4,
-                                 "maxOutputTokens": 900},
+                                 "maxOutputTokens": 600},
         }).encode()
         for model in dict.fromkeys(models):
             req = urllib.request.Request(
@@ -268,7 +275,11 @@ def ai_answer(q: str = Query(..., min_length=1), lang: str = "auto"):
         return JSONResponse(
             {"error": "AI service jawab nahi de rahi: " + last_err},
             status_code=502)
-    return {"query": q, "answer": answer,
-            "sources": [{"title": r["title"], "url": r["url"]}
-                        for r in top]}
+    result = {"query": q, "answer": answer,
+              "sources": [{"title": r["title"], "url": r["url"]}
+                          for r in top]}
+    if len(AI_CACHE) > 500:
+        AI_CACHE.clear()
+    AI_CACHE[cache_key] = result
+    return result
 
