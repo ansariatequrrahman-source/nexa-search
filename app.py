@@ -376,18 +376,21 @@ def places(q: str = Query(..., min_length=1), lat: float = 0, lon: float = 0):
 
 @app.get("/images")
 def images(q: str = Query(..., min_length=1)):
-    import urllib.request, urllib.parse, re, html as _h
-    headers = {"User-Agent": "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36"}
+    import urllib.request, urllib.parse, json as _j
+    headers = {"User-Agent": "NexaBrowser/6.9 (nexa search)"}
     out = []
     try:
-        url = "https://www.bing.com/images/search?" + urllib.parse.urlencode({"q": q, "form": "HDRSC2", "cc": "IN", "setlang": "en"})
-        page = urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=15).read().decode("utf-8", "ignore")
-        pat = r'&quot;purl&quot;:&quot;(.*?)&quot;,&quot;murl&quot;:&quot;(.*?)&quot;,&quot;turl&quot;:&quot;(.*?)&quot;.*?&quot;t&quot;:&quot;(.*?)&quot;'
-        for m in re.finditer(pat, page):
-            out.append({"page": _h.unescape(m.group(1)), "image": _h.unescape(m.group(2)),
-                        "thumb": _h.unescape(m.group(3)), "title": _h.unescape(m.group(4))})
-            if len(out) >= 40:
-                break
+        url = "https://api.openverse.org/v1/images/?" + urllib.parse.urlencode(
+            {"q": q, "page_size": 40, "filter_dead": "false"})
+        data = _j.loads(urllib.request.urlopen(
+            urllib.request.Request(url, headers=headers), timeout=15).read())
+        for r in data.get("results", []):
+            if not r.get("url"):
+                continue
+            out.append({"page": r.get("foreign_landing_url") or r["url"],
+                        "image": r["url"],
+                        "thumb": r.get("thumbnail") or r["url"],
+                        "title": r.get("title") or q})
     except Exception:
         pass
     return {"query": q, "count": len(out), "images": out}
