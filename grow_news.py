@@ -46,6 +46,23 @@ FEEDS = [
     ("ESPNcricinfo",
      "https://www.espncricinfo.com/rss/content/story/feeds/0.xml"),
     ("Bollywood Hungama", "https://www.bollywoodhungama.com/feed/"),
+    # India - sabse zyada hissa (user India se hai)
+    ("Indian Express", "https://indianexpress.com/feed/"),
+    ("Hindustan Times",
+     "https://www.hindustantimes.com/feeds/rss/india-news/rssfeed.xml"),
+    ("The Hindu",
+     "https://www.thehindu.com/news/national/feeder/default.rss"),
+    ("Aaj Tak", "https://www.aajtak.in/rssfeeds/?id=home"),
+    ("ABP News", "https://www.abplive.com/home/feed"),
+    ("Dainik Jagran", "https://www.jagran.com/rss/news/national.xml"),
+    ("Amar Ujala", "https://www.amarujala.com/rss/breaking-news.xml"),
+    ("Zee News Hindi", "https://zeenews.india.com/hindi/rss.xml"),
+    ("NDTV Hindi", "https://ndtv.in/rss"),
+    ("India TV", "https://www.indiatv.in/rssnews/topstory.xml"),
+    ("Firstpost",
+     "https://www.firstpost.com/commonfeeds/v1/mfp/rss/india.xml"),
+    ("News18 Hindi",
+     "https://hindi.news18.com/commonfeeds/v1/hin/rss/nation.xml"),
 ]
 
 # (title, url, description) - site-name search par sahi site upar aaye
@@ -141,6 +158,69 @@ SITES = [
      "Netflix movies, TV shows aur web series online dekho."),
     ("Spotify", "https://open.spotify.com/",
      "Spotify music, gaane, podcasts aur playlists suno."),
+    # India websites
+    ("Amazon India", "https://www.amazon.in/",
+     "Amazon.in India online shopping - mobile, fashion, "
+     "electronics, Great Indian Festival sale."),
+    ("Hotstar", "https://www.hotstar.com/",
+     "Disney+ Hotstar - IPL live cricket, movies, web series "
+     "aur TV shows India me dekho."),
+    ("Jio", "https://www.jio.com/",
+     "Jio recharge, plans, JioCinema, JioTV aur Reliance Jio "
+     "services India."),
+    ("Paytm", "https://paytm.com/",
+     "Paytm UPI payment, recharge, bill payment, ticket booking "
+     "aur online shopping India."),
+    ("PhonePe", "https://www.phonepe.com/",
+     "PhonePe UPI app - paise bhejo, recharge, bill payment "
+     "India me."),
+    ("IRCTC Train Ticket", "https://www.irctc.co.in/",
+     "IRCTC Indian Railways train ticket booking, PNR status, "
+     "train schedule aur seat availability."),
+    ("Sarkari Result", "https://www.sarkariresult.com/",
+     "Sarkari Result - sarkari naukri, govt jobs, admit card, "
+     "result aur online form India."),
+    ("IPL Cricket", "https://www.iplt20.com/",
+     "IPL Indian Premier League cricket - live score, schedule, "
+     "points table, teams CSK MI RCB KKR."),
+    ("Aaj Tak News", "https://www.aajtak.in/",
+     "Aaj Tak Hindi news live - Bharat ki taza khabrein, "
+     "cricket, Bollywood aur rajneeti."),
+    ("ABP News Hindi", "https://www.abplive.com/",
+     "ABP News Hindi khabrein live TV, Bharat aur duniya ki "
+     "taza news."),
+    ("Dainik Jagran", "https://www.jagran.com/",
+     "Dainik Jagran Hindi samachar - desh videsh ki khabrein, "
+     "jyotish, cricket."),
+    ("Amar Ujala", "https://www.amarujala.com/",
+     "Amar Ujala Hindi news - taza khabrein, UP, Uttarakhand, "
+     "cricket aur Bollywood."),
+    ("Zee News", "https://zeenews.india.com/hindi",
+     "Zee News Hindi live khabrein, Bharat ki badi news aur "
+     "video."),
+    ("Indian Express", "https://indianexpress.com/",
+     "Indian Express latest India news, politics, cricket, "
+     "entertainment aur opinion."),
+    ("Hindustan Times", "https://www.hindustantimes.com/",
+     "Hindustan Times India news, Delhi, cricket, Bollywood "
+     "aur latest headlines."),
+    ("NDTV News", "https://www.ndtv.com/",
+     "NDTV India latest news, live TV, cricket, Bollywood aur "
+     "elections."),
+    ("Naukri Jobs India", "https://www.naukri.com/",
+     "Naukri.com India jobs - naukri dhoondo, resume banao, "
+     "companies me apply karo."),
+    ("Zomato", "https://www.zomato.com/",
+     "Zomato food delivery, restaurant, khana order karo "
+     "India me."),
+    ("Swiggy", "https://www.swiggy.com/",
+     "Swiggy food delivery aur Instamart grocery India me."),
+    ("BookMyShow", "https://in.bookmyshow.com/",
+     "BookMyShow movie ticket booking, cinema, events aur "
+     "concerts India."),
+    ("MakeMyTrip", "https://www.makemytrip.com/",
+     "MakeMyTrip flight, hotel, train aur holiday booking "
+     "India travel."),
 ]
 
 
