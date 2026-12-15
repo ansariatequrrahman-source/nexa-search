@@ -285,6 +285,31 @@ def ai_answer(q: str = Query(..., min_length=1), lang: str = "auto"):
 
 
 
+
+LOCAL_PLACES = [
+    # Khafji, Saudi Arabia
+    ("Al Rajhi Bank - King Abdullah Road", 28.480344, 48.483908, "King Abdullah Rd, Almuruj, Khafji", "bank al rajhi rajhi"),
+    ("Al Rajhi Bank - King Abdulaziz Street", 28.425002, 48.484054, "King Abdulaziz St, Al Hamra, Khafji", "bank al rajhi rajhi"),
+    ("Al Rajhi ATM - Government Departments", 28.452126, 48.497029, "Government Departments, Khafji 39261", "atm al rajhi rajhi bank"),
+    ("Al Rajhi ATM - Prince Mohammed Bin Fahd", 28.416770, 48.476656, "Prince Mohammed Bin Fahd St, Khafji", "atm al rajhi rajhi bank"),
+    ("Tahweel Al Rajhi Money Transfer", 28.424500, 48.483500, "King Abdulaziz St, Khafji", "money transfer tahweel al rajhi exchange"),
+    ("Riyadh Bank Khafji", 28.418184, 48.518283, "King Khaled St, Khafji", "bank riyadh"),
+    ("Khafji General Hospital", 28.420164, 48.471745, "Khafji, Eastern Province", "hospital clinic emergency"),
+    ("KJO Hospital Khafji", 28.417692, 48.515068, "Khafji Joint Operations, Khafji", "hospital clinic"),
+    ("Al-Khafji Private Hospital Balsam", 28.438000, 48.492000, "Khafji", "hospital clinic private balsam"),
+    ("Noon Hotel Khafji", 28.437197, 48.494843, "Khafji 39261", "hotel noon suites stay"),
+    ("Raoum Inn Khafji", 28.450039, 48.490154, "Khafji", "hotel raoum inn suites stay"),
+    ("Al Wael Hotel Khafji", 28.440000, 48.491000, "Khafji", "hotel wael stay"),
+    ("Farm Superstores Khafji", 28.428000, 48.480000, "Prince Naif Road, Al Jawharah, Khafji", "supermarket shop grocery farm store market"),
+    ("Abdullah Al Othaim Markets Khafji", 28.430000, 48.478000, "Khafji", "supermarket shop grocery othaim store market mall"),
+    ("Khafji Consumer Cooperative Society", 28.426000, 48.482000, "Khafji", "supermarket shop grocery store market"),
+    ("Well Petrol Station Khafji", 28.462000, 48.492000, "King Abdullah Road, Al Rayyan, Khafji", "petrol station fuel gas well"),
+    ("Al Romansia Restaurant Khafji", 28.419500, 48.477000, "Khafji", "restaurant food romansia"),
+    ("Bab Khyber Al Bokhari Restaurant", 28.418232, 48.476150, "Khafji", "restaurant food bokhari"),
+    ("Khafji Court", 28.457897, 48.495720, "Khafji", "court government"),
+    ("Ras Al Khafji Airport", 28.375000, 48.510000, "Ras Al Khafji", "airport flight"),
+]
+
 @app.get("/places")
 def places(q: str = Query(..., min_length=1), lat: float = 0, lon: float = 0):
     """Paas ki jagah list: Photon + Nominatim free data, distance ke saath."""
@@ -334,5 +359,16 @@ def places(q: str = Query(..., min_length=1), lat: float = 0, lon: float = 0):
                         "distance_km":round(d,1),"type":r.get("type","")})
     except Exception:
         pass
+    # Apni local list (Khafji jaise area jahan free map data kam hai)
+    qwords=set(q.lower().split())
+    for name, la, lo, addr, keys in LOCAL_PLACES:
+        d=dist(lat,lon,la,lo)
+        if d>60: continue
+        if qwords & set(keys.split()) or q.lower() in name.lower():
+            key=(name.lower(),round(la,3),round(lo,3))
+            if key in seen: continue
+            seen.add(key)
+            out.append({"name":name,"lat":la,"lon":lo,"address":addr,
+                        "distance_km":round(d,1),"type":"local"})
     out.sort(key=lambda x:x["distance_km"])
     return {"query":q,"count":len(out[:8]),"places":out[:8]}
