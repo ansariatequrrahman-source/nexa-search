@@ -33,3 +33,5 @@ users -> searches -> ads se paisa -> bada server -> zyada crawling.
 - `requirements.txt` — packages ki list
 
 Index: 1888 pages (English/Urdu/Hindi/Arabic), live https://nexa-search-zeta.vercel.app
+
+AI Answer live check 2026-12-15
