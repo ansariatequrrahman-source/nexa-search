@@ -190,9 +190,9 @@ def ai_answer(q: str = Query(..., min_length=1)):
         except Exception as e:
             last_err = str(e)[:120]
     if not answer and gemini_key:
-        models = [os.environ.get("GEMINI_MODEL", "gemini-2.5-flash"),
-                  "gemini-flash-latest", "gemini-2.5-flash-lite",
-                  "gemini-2.0-flash-lite", "gemini-1.5-flash"]
+        models = [os.environ.get("GEMINI_MODEL", "gemini-3.5-flash"),
+                  "gemini-3.5-flash-lite", "gemini-3.6-flash",
+                  "gemini-flash-latest"]
         body = json.dumps({
             "contents": [{"parts": [{"text": prompt}]}],
             "generationConfig": {"temperature": 0.4,
@@ -200,7 +200,7 @@ def ai_answer(q: str = Query(..., min_length=1)):
         }).encode()
         for model in dict.fromkeys(models):
             req = urllib.request.Request(
-                "https://generativelanguage.googleapis.com/v1/models/"
+                "https://generativelanguage.googleapis.com/v1beta/models/"
                 + model + ":generateContent", data=body,
                 headers={"x-goog-api-key": gemini_key,
                          "Content-Type": "application/json",
@@ -226,26 +226,3 @@ def ai_answer(q: str = Query(..., min_length=1)):
             "sources": [{"title": r["title"], "url": r["url"]}
                         for r in top]}
 
-
-@app.get("/ai-models")
-def ai_models():
-    import urllib.request
-    key = os.environ.get("GEMINI_API_KEY", "").strip()
-    if not key:
-        return {"error": "key nahi"}
-    req = urllib.request.Request(
-        "https://generativelanguage.googleapis.com/v1beta/models",
-        headers={"x-goog-api-key": key, "User-Agent": "NexaSearch/1.0"})
-    try:
-        with urllib.request.urlopen(req, timeout=20) as res:
-            data = json.loads(res.read().decode())
-        return {"models": [m["name"] for m in data.get("models", [])
-                           if "generateContent" in
-                           m.get("supportedGenerationMethods", [])]}
-    except Exception as e:
-        detail = ""
-        try:
-            detail = e.read().decode()[:300]
-        except Exception:
-            pass
-        return {"error": str(e)[:120], "detail": detail}
