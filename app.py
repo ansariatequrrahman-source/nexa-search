@@ -257,9 +257,9 @@ def ai_answer(q: str = Query(..., min_length=1), lang: str = "auto"):
     cached = AI_CACHE.get(cache_key)
     if cached:
         return cached
-    top = search(q=q, limit=4)["results"]
+    top = search(q=q, limit=3)["results"]
     context = "\n\n".join(
-        f"[{i + 1}] {r['title']}: {r['snippet'][:220]}"
+        f"[{i + 1}] {r['title']}: {r['snippet'][:140]}"
         for i, r in enumerate(top))
     prompt = (
         "Tum NEXA SEARCH ke AI assistant ho. User ke sawal ka seedha, "
@@ -310,7 +310,9 @@ def ai_answer(q: str = Query(..., min_length=1), lang: str = "auto"):
         body = json.dumps({
             "contents": [{"parts": [{"text": prompt}]}],
             "generationConfig": {"temperature": 0.4,
-                                 "maxOutputTokens": 600},
+                                 "maxOutputTokens": 350,
+                                 "thinkingConfig":
+                                     {"thinkingBudget": 0}},
         }).encode()
         for model in dict.fromkeys(models):
             req = urllib.request.Request(
@@ -320,7 +322,7 @@ def ai_answer(q: str = Query(..., min_length=1), lang: str = "auto"):
                          "Content-Type": "application/json",
                          "User-Agent": "NexaSearch/1.0"})
             try:
-                with urllib.request.urlopen(req, timeout=13) as res:
+                with urllib.request.urlopen(req, timeout=10) as res:
                     data = json.loads(res.read().decode())
                 parts = data["candidates"][0]["content"]["parts"]
                 answer = "".join(p.get("text", "") for p in parts).strip()
