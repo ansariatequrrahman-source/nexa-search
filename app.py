@@ -225,3 +225,27 @@ def ai_answer(q: str = Query(..., min_length=1)):
     return {"query": q, "answer": answer,
             "sources": [{"title": r["title"], "url": r["url"]}
                         for r in top]}
+
+
+@app.get("/ai-models")
+def ai_models():
+    import urllib.request
+    key = os.environ.get("GEMINI_API_KEY", "").strip()
+    if not key:
+        return {"error": "key nahi"}
+    req = urllib.request.Request(
+        "https://generativelanguage.googleapis.com/v1beta/models",
+        headers={"x-goog-api-key": key, "User-Agent": "NexaSearch/1.0"})
+    try:
+        with urllib.request.urlopen(req, timeout=20) as res:
+            data = json.loads(res.read().decode())
+        return {"models": [m["name"] for m in data.get("models", [])
+                           if "generateContent" in
+                           m.get("supportedGenerationMethods", [])]}
+    except Exception as e:
+        detail = ""
+        try:
+            detail = e.read().decode()[:300]
+        except Exception:
+            pass
+        return {"error": str(e)[:120], "detail": detail}
