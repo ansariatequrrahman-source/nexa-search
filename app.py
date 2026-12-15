@@ -126,6 +126,8 @@ def search(q: str = Query(..., min_length=1), limit: int = 20):
             title_tokens = tokenize(d["title"])
             if title_tokens and qset == {title_tokens[0]}:
                 final[i] += 0.5
+            if set(title_tokens) == qset:
+                final[i] += 1.0
             host = d["url"].split("/")[2].lower() if "://" in d["url"] else ""
             if any(t in host.replace(".", "").replace("-", "")
                    for t in qset if len(t) >= 4):
