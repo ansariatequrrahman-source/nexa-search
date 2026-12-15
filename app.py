@@ -376,6 +376,114 @@ LOCAL_PLACES = [
     ("Ras Al Khafji Airport", 28.375000, 48.510000, "Ras Al Khafji", "airport flight"),
 ]
 
+
+MOVIE_CACHE: dict = {}
+
+@app.get("/movie")
+def movie(q: str = Query(..., min_length=1)):
+    """Movie search par cast card: poster, cast, director, saal, genre."""
+    key = q.strip().lower()
+    if key in MOVIE_CACHE:
+        return MOVIE_CACHE[key]
+    import urllib.parse, urllib.request
+    def get_json(url):
+        req = urllib.request.Request(
+            url, headers={"User-Agent": "NexaSearchBot/1.0"})
+        with urllib.request.urlopen(req, timeout=12) as r:
+            return json.loads(r.read().decode("utf-8", "ignore"))
+    result = {"found": False}
+    try:
+        query = q if any(w in key for w in
+                         ["film", "movie", "series", "web series"]) \
+            else q + " film"
+        params = urllib.parse.urlencode({
+            "action": "query", "format": "json", "formatversion": "2",
+            "generator": "search", "gsrsearch": query, "gsrlimit": "3",
+            "prop": "extracts|pageprops", "exintro": "1",
+            "explaintext": "1", "exsentences": "3", "exlimit": "max"})
+        data = get_json("https://en.wikipedia.org/w/api.php?" + params)
+        pages = data.get("query", {}).get("pages", [])
+        page = None
+        qwords = [w for w in key.replace("movie", "").replace(
+            "film", "").split() if len(w) > 2]
+        for cand in pages:
+            text = (cand.get("extract") or "").lower()
+            title_low = cand.get("title", "").lower()
+            if qwords and not any(w in title_low for w in qwords):
+                continue
+            if any(w in text for w in
+                   [" film", " movie", "television series",
+                    "web series", "directed by"]):
+                page = cand
+                break
+        if page:
+            title = page["title"]
+            qid = page.get("pageprops", {}).get("wikibase_item", "")
+            poster = ""
+            try:
+                summ = get_json(
+                    "https://en.wikipedia.org/api/rest_v1/page/summary/"
+                    + urllib.parse.quote(title.replace(" ", "_")))
+                poster = (summ.get("thumbnail") or {}).get("source", "")
+            except Exception:
+                pass
+            cast, director, genre, year = [], "", [], ""
+            if qid:
+                ent = get_json(
+                    "https://www.wikidata.org/wiki/Special:EntityData/"
+                    + qid + ".json")
+                claims = list(ent["entities"].values())[0].get("claims", {})
+                def ids(prop, n=10):
+                    out = []
+                    for c in claims.get(prop, [])[:n]:
+                        v = c.get("mainsnak", {}).get(
+                            "datavalue", {}).get("value", {})
+                        if isinstance(v, dict) and v.get("id"):
+                            out.append(v["id"])
+                    return out
+                cast_ids = ids("P161", 10)
+                dir_ids = ids("P57", 2)
+                genre_ids = ids("P136", 4)
+                for c in claims.get("P577", []):
+                    v = c.get("mainsnak", {}).get(
+                        "datavalue", {}).get("value", {})
+                    if isinstance(v, dict) and v.get("time"):
+                        year = v["time"][1:5]
+                        break
+                all_ids = cast_ids + dir_ids + genre_ids
+                labels = {}
+                if all_ids:
+                    lab = get_json(
+                        "https://www.wikidata.org/w/api.php?action="
+                        "wbgetentities&format=json&props=labels"
+                        "&languages=en&ids=" + "|".join(all_ids))
+                    for eid, e in lab.get("entities", {}).items():
+                        labels[eid] = e.get("labels", {}).get(
+                            "en", {}).get("value", "")
+                cast = [labels.get(i, "") for i in cast_ids]
+                cast = [c for c in cast if c]
+                director = labels.get(dir_ids[0], "") if dir_ids else ""
+                genre = [labels.get(i, "") for i in genre_ids]
+                genre = [g for g in genre if g]
+            result = {
+                "found": True,
+                "title": title.split(" (")[0],
+                "poster": poster,
+                "year": year,
+                "director": director,
+                "genre": genre,
+                "cast": cast,
+                "about": (page.get("extract") or "")[:400],
+                "url": "https://en.wikipedia.org/wiki/"
+                       + urllib.parse.quote(title.replace(" ", "_")),
+            }
+    except Exception:
+        result = {"found": False}
+    if len(MOVIE_CACHE) > 500:
+        MOVIE_CACHE.clear()
+    MOVIE_CACHE[key] = result
+    return result
+
 @app.get("/places")
 def places(q: str = Query(..., min_length=1), lat: float = 0, lon: float = 0):
     """Paas ki jagah list: Photon + Nominatim free data, distance ke saath."""
