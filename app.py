@@ -196,7 +196,7 @@ def ai_answer(q: str = Query(..., min_length=1)):
         body = json.dumps({
             "contents": [{"parts": [{"text": prompt}]}],
             "generationConfig": {"temperature": 0.4,
-                                 "maxOutputTokens": 260},
+                                 "maxOutputTokens": 900},
         }).encode()
         for model in dict.fromkeys(models):
             req = urllib.request.Request(
@@ -208,9 +208,14 @@ def ai_answer(q: str = Query(..., min_length=1)):
             try:
                 with urllib.request.urlopen(req, timeout=13) as res:
                     data = json.loads(res.read().decode())
-                answer = data["candidates"][0]["content"]["parts"][0][
-                    "text"].strip()
-                break
+                parts = data["candidates"][0]["content"]["parts"]
+                answer = "".join(p.get("text", "") for p in parts).strip()
+                # Adhoora/kata hua jawab (jaise sirf "India ka") qabool
+                # mat karo; agle model se dobara koshish karo.
+                if len(answer) >= 30:
+                    break
+                last_err += " | " + model + ": adhoora jawab"
+                answer = None
             except Exception as e:
                 detail = ""
                 try:
