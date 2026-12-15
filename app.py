@@ -93,7 +93,19 @@ def health():
 
 
 @app.get("/search")
+SEARCH_CACHE: dict = {}
+
 def search(q: str = Query(..., min_length=1), limit: int = 20):
+    cache_key = (q.strip().lower(), limit)
+    if cache_key in SEARCH_CACHE:
+        return SEARCH_CACHE[cache_key]
+    result = _search_uncached(q, limit)
+    if len(SEARCH_CACHE) > 1000:
+        SEARCH_CACHE.clear()
+    SEARCH_CACHE[cache_key] = result
+    return result
+
+def _search_uncached(q: str, limit: int = 20):
     if not docs or bm25 is None:
         return {"query": q, "count": 0, "results": [],
                 "note": "Index khaali hai, pehle crawler chalao"}
