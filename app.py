@@ -87,6 +87,25 @@ def home():
     }
 
 
+@app.get("/countries")
+def countries():
+    counts = {"india": 0, "pakistan": 0, "saudi": 0, "world": 0}
+    for d in docs:
+        hay = (d["title"] + " " + d["url"]).lower()
+        if any(w in hay for w in ["india", "indian", ".in/", "hindi",
+                                  "bollywood", "delhi", "mumbai"]):
+            counts["india"] += 1
+        elif any(w in hay for w in ["pakistan", "pakistani", ".pk/",
+                                    "urdu", "lahore", "karachi"]):
+            counts["pakistan"] += 1
+        elif any(w in hay for w in ["saudi", "riyadh", "jeddah",
+                                    "makkah", "madinah", ".sa/", "arab"]):
+            counts["saudi"] += 1
+        else:
+            counts["world"] += 1
+    return {"total": len(docs), "countries": counts}
+
+
 @app.get("/health")
 def health():
     return {"ok": True, "indexed_pages": len(docs)}
@@ -95,17 +114,18 @@ def health():
 @app.get("/search")
 SEARCH_CACHE: dict = {}
 
-def search(q: str = Query(..., min_length=1), limit: int = 20):
-    cache_key = (q.strip().lower(), limit)
+def search(q: str = Query(..., min_length=1), limit: int = 20,
+           country: str = ""):
+    cache_key = (q.strip().lower(), limit, country.lower())
     if cache_key in SEARCH_CACHE:
         return SEARCH_CACHE[cache_key]
-    result = _search_uncached(q, limit)
+    result = _search_uncached(q, limit, country.lower())
     if len(SEARCH_CACHE) > 1000:
         SEARCH_CACHE.clear()
     SEARCH_CACHE[cache_key] = result
     return result
 
-def _search_uncached(q: str, limit: int = 20):
+def _search_uncached(q: str, limit: int = 20, country: str = ""):
     if not docs or bm25 is None:
         return {"query": q, "count": 0, "results": [],
                 "note": "Index khaali hai, pehle crawler chalao"}
@@ -157,6 +177,30 @@ def _search_uncached(q: str, limit: int = 20):
             continue
         if 0 <= age <= 14:
             final[i] += 0.05 * (1 - age / 14)
+    # Country ke hisab se alag hissa: India / Pakistan / Saudi / World
+    country_words = {
+        "india": ["india", "indian", ".in/", "hindi", "bollywood",
+                  "delhi", "mumbai", "bharat"],
+        "pakistan": ["pakistan", "pakistani", ".pk/", "urdu",
+                     "lahore", "karachi"],
+        "saudi": ["saudi", "riyadh", "jeddah", "makkah", "madinah",
+                  ".sa/", "khafji", "dammam"],
+    }
+    wanted = country if country in country_words else ""
+    if not wanted:
+        ql = q.lower()
+        for name, words in country_words.items():
+            if any(w in ql for w in words):
+                wanted = name
+                break
+    if wanted:
+        words = country_words[wanted]
+        for i, d in enumerate(docs):
+            if final[i] <= 0:
+                continue
+            hay = (d["title"] + " " + d["url"]).lower()
+            if any(w in hay for w in words):
+                final[i] += 0.25
     order = np.argsort(final)[::-1][:limit]
 
     # Sawal ki language = results ki language.
