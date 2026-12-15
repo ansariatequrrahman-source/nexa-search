@@ -111,8 +111,9 @@ def health():
     return {"ok": True, "indexed_pages": len(docs)}
 
 
-@app.get("/search")
 SEARCH_CACHE: dict = {}
+
+@app.get("/search")
 
 def search(q: str = Query(..., min_length=1), limit: int = 20,
            country: str = ""):
