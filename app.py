@@ -98,6 +98,12 @@ def search(q: str = Query(..., min_length=1), limit: int = 20):
         return {"query": q, "count": 0, "results": [],
                 "note": "Index khaali hai, pehle crawler chalao"}
     tokens = tokenize(q)
+    stop = {"kya", "hai", "hain", "kaise", "kon", "kaun", "kab",
+            "kahan", "kyun", "mein", "ka", "ki", "ke", "ko", "se",
+            "aur", "bhi", "nahi", "mera", "meri", "tum", "aap"}
+    strong = [t for t in tokens if t not in stop]
+    if strong:
+        tokens = strong
     bm25_scores = np.array(bm25.get_scores(tokens), dtype=float)
     if bm25_scores.max() > 0:
         bm25_scores = bm25_scores / bm25_scores.max()
@@ -132,16 +138,36 @@ def search(q: str = Query(..., min_length=1), limit: int = 20):
             final[i] += 0.05 * (1 - age / 14)
     order = np.argsort(final)[::-1][:limit]
 
+    # Sawal ki language = results ki language.
+    # Hindi wali English (Roman Hindi) sawal -> Roman Hindi title/snippet,
+    # English sawal -> English title/snippet.
+    roman_words = {"kaise", "kya", "hai", "hain", "kon", "kaun", "kab",
+                   "kahan", "kyun", "mera", "meri", "mujhe", "tum",
+                   "aap", "karna", "kare", "karo", "chahiye", "wala",
+                   "wali", "mein", "batao", "dekhe", "dekhna", "bhai",
+                   "aaj", "kal", "abhi", "bahut", "accha", "theek",
+                   "ho", "gaya", "raha", "rahi", "bhi", "nahi", "aur"}
+    roman_query = bool(qset & roman_words)
     results = []
     for i in order:
         if final[i] <= 0:
             continue
         d = docs[int(i)]
+        title = d["title"]
+        snippet = re.sub(r"^From Wikipedia, the free encyclopedia\s*", "",
+                         d["text"].split(" Keywords:")[0])[:220].strip()
+        if roman_query and " Keywords:" in d["text"]:
+            roman = d["text"].split(" Keywords:", 1)[1].strip()
+            # "Roman Title. Roman description..." format hai
+            if ". " in roman:
+                title, snippet = roman.split(". ", 1)
+                if snippet.startswith(title + ". "):
+                    snippet = snippet[len(title) + 2:]
+                snippet = snippet[:220].strip()
         results.append({
-            "title": d["title"],
+            "title": title,
             "url": d["url"],
-            "snippet": re.sub(r"^From Wikipedia, the free encyclopedia\s*", "",
-                              d["text"].split(" Keywords:")[0])[:220].strip(),
+            "snippet": snippet,
             "score": round(float(final[i]), 4),
         })
     return {"query": q, "count": len(results), "results": results}
