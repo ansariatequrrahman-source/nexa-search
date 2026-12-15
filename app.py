@@ -283,3 +283,56 @@ def ai_answer(q: str = Query(..., min_length=1), lang: str = "auto"):
     AI_CACHE[cache_key] = result
     return result
 
+
+
+@app.get("/places")
+def places(q: str = Query(..., min_length=1), lat: float = 0, lon: float = 0):
+    """Paas ki jagah list: Photon + Nominatim free data, distance ke saath."""
+    import urllib.request, urllib.parse, json as _json, math
+    def dist(a,b,c,d):
+        R=6371; x=math.radians(c-a); y=math.radians(d-b)
+        h=math.sin(x/2)**2+math.cos(math.radians(a))*math.cos(math.radians(c))*math.sin(y/2)**2
+        return 2*R*math.asin(math.sqrt(h))
+    out=[]; seen=set()
+    headers={"User-Agent":"NexaBrowser/6.8 (nexa search)"}
+    # Photon
+    try:
+        url="https://photon.komoot.io/api/?"+urllib.parse.urlencode(
+            {"q":q,"lat":lat,"lon":lon,"limit":30})
+        req=urllib.request.Request(url,headers=headers)
+        data=_json.loads(urllib.request.urlopen(req,timeout=12).read())
+        for f in data.get("features",[]):
+            pr=f.get("properties",{}); co=f.get("geometry",{}).get("coordinates",[])
+            if len(co)<2 or not pr.get("name"): continue
+            d=dist(lat,lon,co[1],co[0])
+            if d>60: continue
+            key=(pr["name"].lower(),round(co[1],3),round(co[0],3))
+            if key in seen: continue
+            seen.add(key)
+            addr=", ".join([x for x in [pr.get("street"),pr.get("city"),pr.get("state")] if x])
+            out.append({"name":pr["name"],"lat":co[1],"lon":co[0],
+                        "address":addr,"distance_km":round(d,1),
+                        "type":pr.get("osm_value","")})
+    except Exception:
+        pass
+    # Nominatim viewbox
+    try:
+        vb=f"{lon-0.35},{lat+0.3},{lon+0.35},{lat-0.3}"
+        url="https://nominatim.openstreetmap.org/search?"+urllib.parse.urlencode(
+            {"format":"jsonv2","limit":20,"q":q,"viewbox":vb,"bounded":1,
+             "addressdetails":1})
+        req=urllib.request.Request(url,headers=headers)
+        data=_json.loads(urllib.request.urlopen(req,timeout=12).read())
+        for r in data:
+            la,lo=float(r["lat"]),float(r["lon"]); d=dist(lat,lon,la,lo)
+            name=r.get("name") or r.get("display_name","Place").split(",")[0]
+            key=(name.lower(),round(la,3),round(lo,3))
+            if key in seen or d>60: continue
+            seen.add(key)
+            out.append({"name":name,"lat":la,"lon":lo,
+                        "address":r.get("display_name","")[:110],
+                        "distance_km":round(d,1),"type":r.get("type","")})
+    except Exception:
+        pass
+    out.sort(key=lambda x:x["distance_km"])
+    return {"query":q,"count":len(out[:8]),"places":out[:8]}
