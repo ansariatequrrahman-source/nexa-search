@@ -200,7 +200,7 @@ def ai_answer(q: str = Query(..., min_length=1)):
         }).encode()
         for model in dict.fromkeys(models):
             req = urllib.request.Request(
-                "https://generativelanguage.googleapis.com/v1beta/models/"
+                "https://generativelanguage.googleapis.com/v1/models/"
                 + model + ":generateContent", data=body,
                 headers={"x-goog-api-key": gemini_key,
                          "Content-Type": "application/json",
