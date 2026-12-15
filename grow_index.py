@@ -17,7 +17,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 UA = {"User-Agent": "NexaSearchBot/1.0 (+https://nexa.search)"}
 TEXT_CAP = 3000
 # Har language se zyada se zyada itne naye pages
-QUOTA = {"en": 650, "ur": 230, "hi": 230, "ar": 190}
+QUOTA = {"en": 900, "ur": 350, "hi": 500, "ar": 250}
 
 # English categories (categorymembers)
 EN_CATEGORIES = [
