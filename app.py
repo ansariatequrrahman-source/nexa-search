@@ -372,3 +372,51 @@ def places(q: str = Query(..., min_length=1), lat: float = 0, lon: float = 0):
                         "distance_km":round(d,1),"type":"local"})
     out.sort(key=lambda x:x["distance_km"])
     return {"query":q,"count":len(out[:8]),"places":out[:8]}
+
+
+@app.get("/images")
+def images(q: str = Query(..., min_length=1)):
+    import urllib.request, urllib.parse, re, html as _h
+    headers = {"User-Agent": "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36"}
+    out = []
+    try:
+        url = "https://www.bing.com/images/search?" + urllib.parse.urlencode({"q": q, "form": "HDRSC2", "cc": "IN", "setlang": "en"})
+        page = urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=15).read().decode("utf-8", "ignore")
+        pat = r'&quot;purl&quot;:&quot;(.*?)&quot;,&quot;murl&quot;:&quot;(.*?)&quot;,&quot;turl&quot;:&quot;(.*?)&quot;.*?&quot;t&quot;:&quot;(.*?)&quot;'
+        for m in re.finditer(pat, page):
+            out.append({"page": _h.unescape(m.group(1)), "image": _h.unescape(m.group(2)),
+                        "thumb": _h.unescape(m.group(3)), "title": _h.unescape(m.group(4))})
+            if len(out) >= 40:
+                break
+    except Exception:
+        pass
+    return {"query": q, "count": len(out), "images": out}
+
+
+@app.get("/videos")
+def videos(q: str = Query(..., min_length=1)):
+    import urllib.request, urllib.parse, re, json as _j
+    headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120 Safari/537.36"}
+    out = []
+    seen = set()
+    try:
+        url = "https://www.youtube.com/results?" + urllib.parse.urlencode({"search_query": q})
+        page = urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=15).read().decode("utf-8", "ignore")
+        pat = r'"videoRenderer":\{"videoId":"([\w-]{11})".*?"title":\{"runs":\[\{"text":("(?:[^"\\]|\\.)*")\}'
+        for m in re.finditer(pat, page):
+            vid = m.group(1)
+            if vid in seen:
+                continue
+            seen.add(vid)
+            try:
+                title = _j.loads(m.group(2))
+            except Exception:
+                title = m.group(2)
+            out.append({"id": vid, "title": title,
+                        "url": "https://www.youtube.com/watch?v=" + vid,
+                        "thumb": "https://i.ytimg.com/vi/" + vid + "/hqdefault.jpg"})
+            if len(out) >= 24:
+                break
+    except Exception:
+        pass
+    return {"query": q, "count": len(out), "videos": out}
