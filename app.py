@@ -147,7 +147,7 @@ def search(q: str = Query(..., min_length=1), limit: int = 20):
 
 
 @app.get("/ai")
-def ai_answer(q: str = Query(..., min_length=1)):
+def ai_answer(q: str = Query(..., min_length=1), lang: str = "auto"):
     """Asli AI jawab (Groq free tier). Key Vercel env GROQ_API_KEY me hai."""
     import urllib.request
     from fastapi.responses import JSONResponse
@@ -163,9 +163,13 @@ def ai_answer(q: str = Query(..., min_length=1)):
         for i, r in enumerate(top))
     prompt = (
         "Tum NEXA SEARCH ke AI assistant ho. User ke sawal ka seedha, "
-        "sahi aur chhota jawab do (3-5 lines). Jawab usi language me do "
-        "jis me sawal hai (Hindi sawal to Hindi/Roman Hindi, English to "
-        "English). Neeche diye sources ka istemaal karo, lekin apni "
+        "sahi aur chhota jawab do (3-5 lines). "
+        + ("Answer ONLY in English. Do not mix Hindi or Roman Hindi. "
+           if lang == "en" else
+           "Jawab Hindi (Devanagari) me do. " if lang == "hi" else
+           "Jawab Arabic me do. " if lang == "ar" else
+           "Jawab usi language me do jis me sawal hai. ")
+        + "Neeche diye sources ka istemaal karo, lekin apni "
         "maloomat bhi jod sakte ho. Jhooti maloomat mat do; pakka na ho "
         "to keh do.\n\nSawal: " + q + "\n\nSources:\n" + context)
     answer = None
