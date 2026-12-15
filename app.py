@@ -144,3 +144,48 @@ def search(q: str = Query(..., min_length=1), limit: int = 20):
             "score": round(float(final[i]), 4),
         })
     return {"query": q, "count": len(results), "results": results}
+
+
+@app.get("/ai")
+def ai_answer(q: str = Query(..., min_length=1)):
+    """Asli AI jawab (Groq free tier). Key Vercel env GROQ_API_KEY me hai."""
+    import urllib.request
+    from fastapi.responses import JSONResponse
+
+    key = os.environ.get("GROQ_API_KEY", "").strip()
+    if not key:
+        return JSONResponse(
+            {"error": "AI key abhi nahi lagi"}, status_code=503)
+    top = search(q=q, limit=5)["results"]
+    context = "\n\n".join(
+        f"[{i + 1}] {r['title']} ({r['url']})\n{r['snippet']}"
+        for i, r in enumerate(top))
+    prompt = (
+        "Tum NEXA SEARCH ke AI assistant ho. User ke sawal ka seedha, "
+        "sahi aur chhota jawab do (3-5 lines). Jawab usi language me do "
+        "jis me sawal hai (Hindi sawal to Hindi/Roman Hindi, English to "
+        "English). Neeche diye sources ka istemaal karo, lekin apni "
+        "maloomat bhi jod sakte ho. Jhooti maloomat mat do; pakka na ho "
+        "to keh do.\n\nSawal: " + q + "\n\nSources:\n" + context)
+    body = json.dumps({
+        "model": os.environ.get("GROQ_MODEL", "llama-3.3-70b-versatile"),
+        "messages": [{"role": "user", "content": prompt}],
+        "temperature": 0.4,
+        "max_tokens": 400,
+    }).encode()
+    req = urllib.request.Request(
+        "https://api.groq.com/openai/v1/chat/completions", data=body,
+        headers={"Authorization": "Bearer " + key,
+                 "Content-Type": "application/json",
+                 "User-Agent": "NexaSearch/1.0"})
+    try:
+        with urllib.request.urlopen(req, timeout=25) as res:
+            data = json.loads(res.read().decode())
+        answer = data["choices"][0]["message"]["content"].strip()
+    except Exception as e:
+        return JSONResponse(
+            {"error": "AI service jawab nahi de rahi: " + str(e)[:120]},
+            status_code=502)
+    return {"query": q, "answer": answer,
+            "sources": [{"title": r["title"], "url": r["url"]}
+                        for r in top]}
