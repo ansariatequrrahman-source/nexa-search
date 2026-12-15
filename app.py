@@ -398,14 +398,20 @@ def movie(q: str = Query(..., min_length=1)):
             else q + " film"
         params = urllib.parse.urlencode({
             "action": "query", "format": "json", "formatversion": "2",
-            "generator": "search", "gsrsearch": query, "gsrlimit": "3",
+            "generator": "search", "gsrsearch": query, "gsrlimit": "10",
             "prop": "extracts|pageprops", "exintro": "1",
             "explaintext": "1", "exsentences": "3", "exlimit": "max"})
         data = get_json("https://en.wikipedia.org/w/api.php?" + params)
         pages = data.get("query", {}).get("pages", [])
         page = None
         qwords = [w for w in key.replace("movie", "").replace(
-            "film", "").split() if len(w) > 2]
+            "film", "").split() if len(w) > 1]
+        # Exact title wala pehle (Pushpa 2, Stree 2 jaisi nayi movie)
+        pages.sort(key=lambda c: (
+            0 if c.get("title", "").lower().split(" (")[0]
+            .startswith(key.replace(" movie", ""))
+            else 1 if all(w in c.get("title", "").lower()
+                          for w in qwords) else 2))
         for cand in pages:
             text = (cand.get("extract") or "").lower()
             title_low = cand.get("title", "").lower()
