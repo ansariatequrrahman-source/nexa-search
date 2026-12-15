@@ -190,25 +190,34 @@ def ai_answer(q: str = Query(..., min_length=1)):
         except Exception as e:
             last_err = str(e)[:120]
     if not answer and gemini_key:
-        model = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
+        models = [os.environ.get("GEMINI_MODEL", "gemini-2.5-flash"),
+                  "gemini-flash-latest", "gemini-2.5-flash-lite",
+                  "gemini-2.0-flash-lite", "gemini-1.5-flash"]
         body = json.dumps({
             "contents": [{"parts": [{"text": prompt}]}],
             "generationConfig": {"temperature": 0.4,
                                  "maxOutputTokens": 400},
         }).encode()
-        req = urllib.request.Request(
-            "https://generativelanguage.googleapis.com/v1beta/models/"
-            + model + ":generateContent", data=body,
-            headers={"x-goog-api-key": gemini_key,
-                     "Content-Type": "application/json",
-                     "User-Agent": "NexaSearch/1.0"})
-        try:
-            with urllib.request.urlopen(req, timeout=25) as res:
-                data = json.loads(res.read().decode())
-            answer = data["candidates"][0]["content"]["parts"][0][
-                "text"].strip()
-        except Exception as e:
-            last_err = str(e)[:120]
+        for model in dict.fromkeys(models):
+            req = urllib.request.Request(
+                "https://generativelanguage.googleapis.com/v1beta/models/"
+                + model + ":generateContent", data=body,
+                headers={"x-goog-api-key": gemini_key,
+                         "Content-Type": "application/json",
+                         "User-Agent": "NexaSearch/1.0"})
+            try:
+                with urllib.request.urlopen(req, timeout=25) as res:
+                    data = json.loads(res.read().decode())
+                answer = data["candidates"][0]["content"]["parts"][0][
+                    "text"].strip()
+                break
+            except Exception as e:
+                detail = ""
+                try:
+                    detail = e.read().decode()[:200]
+                except Exception:
+                    pass
+                last_err = model + ": " + str(e)[:80] + " " + detail
     if not answer:
         return JSONResponse(
             {"error": "AI service jawab nahi de rahi: " + last_err},
