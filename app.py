@@ -190,8 +190,8 @@ def ai_answer(q: str = Query(..., min_length=1)):
         except Exception as e:
             last_err = str(e)[:120]
     if not answer and gemini_key:
-        models = [os.environ.get("GEMINI_MODEL", "gemini-3.5-flash"),
-                  "gemini-3.5-flash-lite", "gemini-3.6-flash",
+        models = [os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite"),
+                  "gemini-3.5-flash", "gemini-3.6-flash",
                   "gemini-flash-latest"]
         body = json.dumps({
             "contents": [{"parts": [{"text": prompt}]}],
