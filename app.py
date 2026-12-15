@@ -15,6 +15,7 @@ Phir browser me: http://localhost:8000/search?q=pakistan+cricket
 import json
 import os
 import re
+from datetime import date
 
 import numpy as np
 from fastapi import FastAPI, Query
@@ -109,6 +110,26 @@ def search(q: str = Query(..., min_length=1), limit: int = 20):
 
     # BM25 60% + semantic 40%
     final = 0.6 * bm25_scores + 0.4 * semantic_scores
+
+    # Site-name search (youtube, geo news) par asal site sab se upar
+    qset = set(tokens)
+    for i, d in enumerate(docs):
+        if d.get("source") == "site" and qset and \
+                qset <= set(tokenize(d["title"])):
+            final[i] += 0.35
+
+    # Recent news ko halka boost (date field wali entries, 14 din tak)
+    today = date.today()
+    for i, d in enumerate(docs):
+        raw = d.get("date")
+        if not raw or final[i] <= 0:
+            continue
+        try:
+            age = (today - date.fromisoformat(raw)).days
+        except Exception:
+            continue
+        if 0 <= age <= 14:
+            final[i] += 0.05 * (1 - age / 14)
     order = np.argsort(final)[::-1][:limit]
 
     results = []
