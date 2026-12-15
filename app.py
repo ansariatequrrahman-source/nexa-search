@@ -123,6 +123,13 @@ def search(q: str = Query(..., min_length=1), limit: int = 20):
         if d.get("source") == "site" and qset and \
                 qset <= set(tokenize(d["title"])):
             final[i] += 0.35
+            title_tokens = tokenize(d["title"])
+            if title_tokens and qset == {title_tokens[0]}:
+                final[i] += 0.5
+            host = d["url"].split("/")[2].lower() if "://" in d["url"] else ""
+            if any(t in host.replace(".", "").replace("-", "")
+                   for t in qset if len(t) >= 4):
+                final[i] += 0.4
 
     # Recent news ko halka boost (date field wali entries, 14 din tak)
     today = date.today()
