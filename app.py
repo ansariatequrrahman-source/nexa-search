@@ -140,7 +140,8 @@ def search(q: str = Query(..., min_length=1), limit: int = 20):
         results.append({
             "title": d["title"],
             "url": d["url"],
-            "snippet": re.sub(r"^From Wikipedia, the free encyclopedia\s*", "", d["text"])[:220].strip(),
+            "snippet": re.sub(r"^From Wikipedia, the free encyclopedia\s*", "",
+                              d["text"].split(" Keywords:")[0])[:220].strip(),
             "score": round(float(final[i]), 4),
         })
     return {"query": q, "count": len(results), "results": results}
