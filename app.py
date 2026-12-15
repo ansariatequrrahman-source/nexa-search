@@ -170,7 +170,15 @@ def ai_answer(q: str = Query(..., min_length=1), lang: str = "auto"):
            "Roman Hindi question (Hindi written in English letters, "
            "like 'kaise ho', 'kya hai', 'kon hai') -> answer in Roman "
            "Hindi only. Devanagari Hindi question -> Devanagari Hindi. "
-           "Arabic question -> Arabic. Urdu question -> Urdu. ")
+           "Arabic question -> Arabic. Urdu question -> Urdu. "
+           "If the question is a single word or its language is "
+           "unclear (like 'Hotstar' or 'flipkart'), answer in "
+           + ("English only. " if lang == "en" else
+              "Hindi (Devanagari) only. " if lang == "hi" else
+              "Arabic only. " if lang == "ar" else
+              "the same language as the sources. ")
+           + "Ignore the language of the sources when choosing "
+           "your answer language. ")
         + "Neeche diye sources ka istemaal karo, lekin apni "
         "maloomat bhi jod sakte ho. Jhooti maloomat mat do; pakka na ho "
         "to keh do.\n\nSawal: " + q + "\n\nSources:\n" + context)
