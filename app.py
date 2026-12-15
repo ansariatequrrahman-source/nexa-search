@@ -217,7 +217,7 @@ def ai_answer(q: str = Query(..., min_length=1)):
                     detail = e.read().decode()[:200]
                 except Exception:
                     pass
-                last_err = model + ": " + str(e)[:80] + " " + detail
+                last_err += " | " + model + ": " + detail[:160]
     if not answer:
         return JSONResponse(
             {"error": "AI service jawab nahi de rahi: " + last_err},
