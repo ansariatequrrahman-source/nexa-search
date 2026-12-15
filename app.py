@@ -159,7 +159,7 @@ def ai_answer(q: str = Query(..., min_length=1)):
             {"error": "AI key abhi nahi lagi"}, status_code=503)
     top = search(q=q, limit=5)["results"]
     context = "\n\n".join(
-        f"[{i + 1}] {r['title']} ({r['url']})\n{r['snippet']}"
+        f"[{i + 1}] {r['title']}: {r['snippet'][:220]}"
         for i, r in enumerate(top))
     prompt = (
         "Tum NEXA SEARCH ke AI assistant ho. User ke sawal ka seedha, "
@@ -196,7 +196,7 @@ def ai_answer(q: str = Query(..., min_length=1)):
         body = json.dumps({
             "contents": [{"parts": [{"text": prompt}]}],
             "generationConfig": {"temperature": 0.4,
-                                 "maxOutputTokens": 400},
+                                 "maxOutputTokens": 260},
         }).encode()
         for model in dict.fromkeys(models):
             req = urllib.request.Request(
@@ -206,7 +206,7 @@ def ai_answer(q: str = Query(..., min_length=1)):
                          "Content-Type": "application/json",
                          "User-Agent": "NexaSearch/1.0"})
             try:
-                with urllib.request.urlopen(req, timeout=25) as res:
+                with urllib.request.urlopen(req, timeout=13) as res:
                     data = json.loads(res.read().decode())
                 answer = data["candidates"][0]["content"]["parts"][0][
                     "text"].strip()
