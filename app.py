@@ -164,11 +164,13 @@ def ai_answer(q: str = Query(..., min_length=1), lang: str = "auto"):
     prompt = (
         "Tum NEXA SEARCH ke AI assistant ho. User ke sawal ka seedha, "
         "sahi aur chhota jawab do (3-5 lines). "
-        + ("Answer ONLY in English. Do not mix Hindi or Roman Hindi. "
-           if lang == "en" else
-           "Jawab Hindi (Devanagari) me do. " if lang == "hi" else
-           "Jawab Arabic me do. " if lang == "ar" else
-           "Jawab usi language me do jis me sawal hai. ")
+        + ("Reply in the SAME language and style as the question. "
+           "English question -> answer only in English, no Hindi mix. "
+           "Example: 'How are you' -> 'I am fine.' "
+           "Roman Hindi question (Hindi written in English letters, "
+           "like 'kaise ho', 'kya hai', 'kon hai') -> answer in Roman "
+           "Hindi only. Devanagari Hindi question -> Devanagari Hindi. "
+           "Arabic question -> Arabic. Urdu question -> Urdu. ")
         + "Neeche diye sources ka istemaal karo, lekin apni "
         "maloomat bhi jod sakte ho. Jhooti maloomat mat do; pakka na ho "
         "to keh do.\n\nSawal: " + q + "\n\nSources:\n" + context)
