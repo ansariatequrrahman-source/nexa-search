@@ -490,6 +490,51 @@ def movie(q: str = Query(..., min_length=1)):
     MOVIE_CACHE[key] = result
     return result
 
+
+@app.post("/ai-image")
+async def ai_image(payload: dict):
+    """Photo + sawal: Gemini vision se jawab."""
+    import urllib.request
+    from fastapi.responses import JSONResponse
+    gemini_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    if not gemini_key:
+        return JSONResponse({"error": "AI key nahi lagi"}, status_code=503)
+    image_b64 = payload.get("image", "")
+    mime = payload.get("mime", "image/jpeg")
+    question = payload.get("q", "") or "Is photo me kya hai? Detail me batao."
+    if not image_b64 or len(image_b64) > 6_000_000:
+        return JSONResponse({"error": "Photo nahi aayi ya bahut badi hai"},
+                            status_code=400)
+    prompt = (question + " Jawab usi language me do jis me sawal hai. "
+              "Roman Hindi sawal -> Roman Hindi jawab. English -> English.")
+    body = json.dumps({
+        "contents": [{"parts": [
+            {"text": prompt},
+            {"inline_data": {"mime_type": mime, "data": image_b64}}]}],
+        "generationConfig": {"temperature": 0.4, "maxOutputTokens": 500},
+    }).encode()
+    models = [os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite"),
+              "gemini-3.5-flash", "gemini-flash-latest"]
+    last_err = ""
+    for model in dict.fromkeys(models):
+        req = urllib.request.Request(
+            "https://generativelanguage.googleapis.com/v1beta/models/"
+            + model + ":generateContent", data=body,
+            headers={"x-goog-api-key": gemini_key,
+                     "Content-Type": "application/json",
+                     "User-Agent": "NexaSearch/1.0"})
+        try:
+            with urllib.request.urlopen(req, timeout=25) as res:
+                data = json.loads(res.read().decode())
+            parts = data["candidates"][0]["content"]["parts"]
+            answer = "".join(x.get("text", "") for x in parts).strip()
+            if answer:
+                return {"answer": answer}
+        except Exception as e:
+            last_err = str(e)[:160]
+    return JSONResponse({"error": "Photo jawab nahi aaya: " + last_err},
+                        status_code=502)
+
 @app.get("/places")
 def places(q: str = Query(..., min_length=1), lat: float = 0, lon: float = 0):
     """Paas ki jagah list: Photon + Nominatim free data, distance ke saath."""
