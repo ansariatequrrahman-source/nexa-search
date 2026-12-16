@@ -72,6 +72,72 @@ def load_index() -> None:
         doc_embeddings = None
 
 
+
+# ---- Upstash Redis permanent live pages (optional, env se) ----
+import time as _time
+import urllib.request as _urlreq
+
+_live_cache = {"at": 0.0, "pages": []}
+
+def _redis_env():
+    return (os.environ.get("UPSTASH_REDIS_REST_URL", "").rstrip("/"),
+            os.environ.get("UPSTASH_REDIS_REST_TOKEN", ""))
+
+def save_live_pages(items):
+    url_base, token = _redis_env()
+    valid = []
+    for it in items[:50]:
+        url = str(it.get("url", "")).strip()
+        title = str(it.get("title", "")).strip()[:200]
+        snippet = str(it.get("snippet", "")).strip()[:500]
+        if url.startswith("http") and title:
+            valid.append({"title": title, "url": url,
+                          "snippet": snippet})
+    if not valid or not url_base or not token:
+        return valid
+    try:
+        body = json.dumps([["HSET", "nexa_live_pages", v["url"],
+                            json.dumps(v)] for v in valid]).encode()
+        req = _urlreq.Request(url_base + "/pipeline", data=body,
+            headers={"Authorization": "Bearer " + token,
+                     "Content-Type": "application/json"},
+            method="POST")
+        with _urlreq.urlopen(req, timeout=5) as r:
+            r.read()
+        _live_cache["at"] = 0.0
+    except Exception:
+        pass
+    return valid
+
+def get_live_pages():
+    now = _time.time()
+    if now - _live_cache["at"] < 60:
+        return _live_cache["pages"]
+    url_base, token = _redis_env()
+    pages = []
+    if url_base and token:
+        try:
+            req = _urlreq.Request(
+                url_base + "/hvals/nexa_live_pages",
+                headers={"Authorization": "Bearer " + token})
+            with _urlreq.urlopen(req, timeout=5) as r:
+                data = json.loads(r.read().decode())
+            for raw in data.get("result") or []:
+                try:
+                    pages.append(json.loads(raw))
+                except Exception:
+                    pass
+        except Exception:
+            pages = _live_cache["pages"]
+    _live_cache["at"] = now
+    _live_cache["pages"] = pages
+    return pages
+
+def live_count():
+    static_urls = {d["url"] for d in docs}
+    return sum(1 for v in get_live_pages()
+               if v.get("url") not in static_urls)
+
 @app.on_event("startup")
 def startup() -> None:
     load_index()
@@ -81,7 +147,7 @@ def startup() -> None:
 def home():
     return {
         "name": "NEXA SEARCH API",
-        "indexed_pages": len(docs),
+        "indexed_pages": len(docs) + live_count(),
         "semantic": embedder is not None,
         "try": "/search?q=pakistan+cricket",
     }
@@ -108,7 +174,7 @@ def countries():
 
 @app.get("/health")
 def health():
-    return {"ok": True, "indexed_pages": len(docs)}
+    return {"ok": True, "indexed_pages": len(docs) + live_count()}
 
 
 SEARCH_CACHE: dict = {}
@@ -239,6 +305,26 @@ def _search_uncached(q: str, limit: int = 20, country: str = ""):
             "snippet": snippet,
             "score": round(float(final[i]), 4),
         })
+    # Upstash live pages bhi search me (dedupe by url)
+    seen_urls = {r["url"] for r in results}
+    ql = q.lower()
+    for v in get_live_pages():
+        if v.get("url") in seen_urls:
+            continue
+        hay = (v.get("title", "") + " " +
+               v.get("snippet", "")).lower()
+        score = sum(2 if t in v.get("title", "").lower() else 1
+                    for t in tokens if t in hay)
+        if ql in v.get("title", "").lower():
+            score += 5
+        if score > 0:
+            results.append({"title": v.get("title", ""),
+                            "url": v["url"],
+                            "snippet": v.get("snippet", "")[:220],
+                            "score": round(0.3 + score * 0.05, 4)})
+            seen_urls.add(v["url"])
+    results.sort(key=lambda r: -r["score"])
+    results = results[:limit]
     return {"query": q, "count": len(results), "results": results}
 
 
@@ -542,7 +628,8 @@ async def ai_image(payload: dict):
 @app.post("/ingest")
 async def ingest(payload: dict):
     """Browser se aaye naye results index me jodo (auto-index)."""
-    items = payload.get("items", [])[:15]
+    items = payload.get("items", [])[:50]
+    save_live_pages(items)
     seen = {d["url"] for d in docs}
     added = 0
     for it in items:
@@ -557,7 +644,9 @@ async def ingest(payload: dict):
         added += 1
     if added:
         SEARCH_CACHE.clear()
-    return {"added": added, "total": len(docs)}
+    return {"ok": True, "added": added,
+            "indexed_pages": len(docs) + live_count(),
+            "total": len(docs) + live_count()}
 
 @app.get("/places")
 def places(q: str = Query(..., min_length=1), lat: float = 0, lon: float = 0):
