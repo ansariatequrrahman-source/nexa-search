@@ -761,3 +761,5 @@ def videos(q: str = Query(..., min_length=1)):
     except Exception:
         pass
     return {"query": q, "count": len(out), "videos": out}
+
+# Upstash env live
