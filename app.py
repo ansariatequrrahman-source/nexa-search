@@ -174,7 +174,23 @@ def countries():
 
 @app.get("/health")
 def health():
-    return {"ok": True, "indexed_pages": len(docs) + live_count()}
+    url_base, token = _redis_env()
+    redis_ok = False
+    redis_error = ""
+    if url_base and token:
+        try:
+            req = _urlreq.Request(
+                url_base + "/ping",
+                headers={"Authorization": "Bearer " + token})
+            with _urlreq.urlopen(req, timeout=5) as r:
+                redis_ok = b"PONG" in r.read()
+        except Exception as e:
+            redis_error = type(e).__name__ + ": " + str(e)[:120]
+    return {"ok": True, "indexed_pages": len(docs) + live_count(),
+            "static_pages": len(docs),
+            "live_pages": len(get_live_pages()),
+            "redis_env": bool(url_base and token),
+            "redis_ok": redis_ok, "redis_error": redis_error}
 
 
 SEARCH_CACHE: dict = {}
