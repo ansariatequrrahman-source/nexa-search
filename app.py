@@ -80,8 +80,17 @@ import urllib.request as _urlreq
 _live_cache = {"at": 0.0, "pages": []}
 
 def _redis_env():
-    return (os.environ.get("UPSTASH_REDIS_REST_URL", "").rstrip("/"),
-            os.environ.get("UPSTASH_REDIS_REST_TOKEN", ""))
+    url = os.environ.get("UPSTASH_REDIS_REST_URL", "").strip()
+    token = os.environ.get("UPSTASH_REDIS_REST_TOKEN", "").strip()
+    # Agar poori .env paste ho gayi ho to andar se sahi hissa nikalo
+    import re as _re
+    m = _re.search(r'UPSTASH_REDIS_REST_URL="?([^"\s]+)', url)
+    if m:
+        url = m.group(1)
+    m = _re.search(r'UPSTASH_REDIS_REST_TOKEN="?([^"\s]+)', token)
+    if m:
+        token = m.group(1)
+    return (url.rstrip("/"), token.strip('"'))
 
 def save_live_pages(items):
     url_base, token = _redis_env()
