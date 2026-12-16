@@ -22,6 +22,82 @@ TOPICS["hi"] += ["भारत सरकारी योजना","भारत
 TOPICS["ur"] += ["پاکستان حکومت اسکیم","پاکستان نوکری امتحان","اسلامی دعا نماز"]
 TOPICS["ar"] += ["السعودية حكومة خدمة","السعودية وظيفة تعليم","الإسلام دعاء صلاة"]
 
+# Batch 2026-12-16: India sabse zyada, phir Pakistan, Saudi/Arab, World
+TOPICS["en"] += [
+ # India: padhai, jobs, sarkari, health, paisa, safar, khana, tech, cricket
+ "Uttar Pradesh district city","Maharashtra district city","Bihar district city",
+ "West Bengal district city","Madhya Pradesh district city","Tamil Nadu district city",
+ "Rajasthan district city","Karnataka district city","Gujarat district city",
+ "Andhra Pradesh district city","Telangana district city","Kerala district city",
+ "Punjab India district city","Haryana district city","Assam district city",
+ "Odisha district city","Jharkhand district city","Chhattisgarh district city",
+ "Uttarakhand district city","Himachal Pradesh district city","Goa town beach",
+ "Jammu Kashmir city valley","Indian Institute of Technology","Indian Institute of Management",
+ "National Institute of Technology India","AIIMS hospital India","Indian medical college",
+ "Indian engineering college","UPSC civil services exam India","SSC exam India",
+ "NEET exam India","JEE exam India","GATE exam India","Indian board examination",
+ "Indian scholarship scheme student","PM Kisan scheme India","Ayushman Bharat scheme",
+ "Jan Dhan Yojana India","Indian pension scheme","Indian ration card scheme",
+ "Aadhaar card India","PAN card India tax","Indian passport office","Indian driving licence",
+ "Indian income tax return","GST India tax","Reserve Bank of India","State Bank of India",
+ "Indian mutual fund investment","Indian stock exchange NSE BSE","Indian insurance company",
+ "Indian Railways train","Vande Bharat Express train","Indian metro railway city",
+ "Indian highway expressway project","Indian airport terminal","Indian airline company",
+ "Indian street food dish","South Indian food dosa idli","North Indian curry dish",
+ "Indian sweet mithai dessert","Indian spice masala","Indian tea chai variety",
+ "Indian cricket stadium","Indian Premier League team player","Ranji Trophy cricket India",
+ "Indian women cricketer","Indian kabaddi player team","Indian hockey player",
+ "Indian badminton player","Indian wrestler boxer","Indian Olympic medalist",
+ "Bollywood film director producer","Indian television serial actor","Indian web series",
+ "Indian playback singer song","Indian classical musician raga","Indian folk dance form",
+ "Indian temple architecture","Indian mosque dargah","Indian gurudwara church",
+ "Indian national park wildlife sanctuary","Indian tiger elephant reserve",
+ "Indian river Ganga Yamuna","Indian Himalaya mountain peak","Indian monsoon climate",
+ "Indian agriculture crop farming","Indian farmer irrigation","Indian dairy milk cooperative",
+ "Indian IT company Bengaluru Hyderabad","Indian startup unicorn founder",
+ "Indian mobile app company","Indian e-commerce company","Indian online education company",
+ "Indian smartphone user internet","Indian space satellite launch","Chandrayaan Mangalyaan mission",
+ # Pakistan
+ "Punjab Pakistan district city","Sindh district city","Khyber Pakhtunkhwa district city",
+ "Balochistan district city","Pakistani university Lahore Karachi","Pakistani hospital Karachi Lahore",
+ "Pakistan cricket stadium player","Pakistan Super League team","Pakistani drama actor actress",
+ "Pakistani singer song music","Pakistan railway train station","Pakistan bank finance",
+ "Pakistan government scheme Ehsaas","Pakistan exam board education","Pakistani food dish recipe",
+ "Pakistan mountain valley tourism","Pakistan mosque shrine","Urdu novel writer poet Pakistan",
+ # Saudi / Arab / Islam
+ "Riyadh Saudi Arabia district","Jeddah Saudi Arabia","Makkah Madinah Saudi Arabia",
+ "Saudi Arabia Vision 2030 project","Saudi Arabia university Riyadh Jeddah",
+ "Saudi Arabia hospital health","Saudi Arabia bank finance","Saudi Arabia airport airline",
+ "Saudi Arabia football player club","Saudi Arabia desert tourism heritage",
+ "Saudi Arabia food dish cuisine","Saudi Arabia iqama visa work","Hajj Umrah pilgrimage guide",
+ "Islamic prayer dua namaz","Quran translation tafsir","Hadith collection Sahih Bukhari",
+ "Prophet Muhammad biography seerah","Islamic calendar Ramadan Eid","Zakat charity Islam",
+ "Arabic grammar vocabulary learning","Gulf Arab country tourism city",
+ # World useful
+ "artificial intelligence chatbot ChatGPT","machine learning deep learning",
+ "video editing software app","photo editing app software","YouTube creator video",
+ "Instagram social media app","WhatsApp messaging app","online money earning job",
+ "freelancing remote work job","English speaking learning course","computer programming language",
+ "web development coding tutorial","mobile app development Android","cyber security hacking safety",
+ "electric car battery charging","solar panel renewable energy","human health disease symptom treatment",
+ "diabetes blood pressure treatment","heart disease health care","child health vaccination",
+ "weight loss diet exercise","yoga meditation mental health","world football World Cup team",
+ "cricket World Cup match player","Olympic Games athlete medal","famous tourist destination world",
+ "world capital city travel guide","hotel booking travel tips","airline flight travel",
+ "recipe cooking food dish","baking cake bread recipe","vegetarian healthy food recipe",
+]
+TOPICS["hi"] += ["उत्तर प्रदेश जिला शहर","महाराष्ट्र जिला शहर","बिहार जिला शहर","राजस्थान जिला शहर",
+ "भारत सरकारी नौकरी परीक्षा","भारत बैंक योजना पैसा","भारत अस्पताल स्वास्थ्य इलाज",
+ "भारत रेलवे स्टेशन ट्रेन","भारत क्रिकेट स्टेडियम खिलाड़ी","हिंदी फिल्म गाना अभिनेता",
+ "भारत खाना रेसिपी मिठाई","भारत मंदिर त्योहार पूजा","भारत किसान खेती फसल",
+ "भारत विश्वविद्यालय कॉलेज शिक्षा","भारत मोबाइल ऐप टेक्नोलॉजी"]
+TOPICS["ur"] += ["پنجاب پاکستان ضلع شہر","سندھ ضلع شہر","پاکستان کرکٹ کھلاڑی اسٹیڈیم",
+ "پاکستان یونیورسٹی تعلیم","پاکستان ہسپتال صحت علاج","پاکستان بینک پیسہ",
+ "پاکستان کھانا ترکیب","اردو ناول کہانی مصنف","اسلامی تاریخ خلافت","نماز دعا روزہ حج"]
+TOPICS["ar"] += ["الرياض السعودية حي","جدة مكة المدينة السعودية","السعودية جامعة مستشفى",
+ "السعودية بنك مال وظيفة","الحج العمرة مكة","القرآن تفسير ترجمة",
+ "الحديث صحيح البخاري","رمضان عيد صلاة دعاء","طعام عربي وصفة","كرة قدم السعودية نادي"]
+
 def api(lang,params):
     params={**params,"format":"json","formatversion":"2"}
     url=f"https://{lang}.wikipedia.org/w/api.php?"+urllib.parse.urlencode(params)
