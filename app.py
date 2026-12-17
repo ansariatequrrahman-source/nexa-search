@@ -288,6 +288,7 @@ def get_live_processed():
             "host": host, "path": path,
             "stem": host.split(".")[0],
         })
+    items.sort(key=lambda v: v["url"])  # tie par order hamesha ek jaisa
     _live_processed["src"] = pages
     _live_processed["items"] = items
     return items
