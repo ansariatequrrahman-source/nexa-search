@@ -480,6 +480,396 @@ def expand_hinglish(q: str):
     return content, expanded
 
 
+# ---- NEXA Brain: intent samajh (Google jaisa) ----
+# Spelling theek karo, user kya chahta hai pehchano (download, kharidna,
+# naukri, khabar, mausam, ticket...), sawal/trending samjho, aur usi
+# category ki website upar lao. Rule-based hai, tez hai, Gemini quota
+# nahi khata. AI jawab /ai se alag aata hai.
+_SPELL_FIX = {
+    "youtub": "youtube", "yutube": "youtube", "youtbe": "youtube",
+    "yuotube": "youtube", "yotube": "youtube", "youtubr": "youtube",
+    "facebok": "facebook", "facbook": "facebook", "faceboook": "facebook",
+    "fb": "facebook", "flipcart": "flipkart", "flipkat": "flipkart",
+    "flipkrt": "flipkart", "amazn": "amazon", "amzon": "amazon",
+    "amazone": "amazon", "watshapp": "whatsapp", "watsapp": "whatsapp",
+    "whatsap": "whatsapp", "whatapp": "whatsapp", "whatsup": "whatsapp",
+    "instgram": "instagram", "insta": "instagram", "instagrm": "instagram",
+    "gogle": "google", "gooogle": "google", "goggle": "google",
+    "twiter": "twitter", "tweeter": "twitter", "telegrm": "telegram",
+    "telgram": "telegram", "snapcht": "snapchat", "snapchatt": "snapchat",
+    "netflx": "netflix", "netfilx": "netflix", "hotstaar": "hotstar",
+    "hotster": "hotstar", "primevedio": "prime video",
+    "spotfy": "spotify", "spotifiy": "spotify", "gmailcom": "gmail",
+    "gamil": "gmail", "yahoomail": "yahoo mail", "linkdin": "linkedin",
+    "linkedln": "linkedin", "pintrest": "pinterest",
+    "meeshoapp": "meesho", "myntraa": "myntra", "ajioo": "ajio",
+    "snapdealapp": "snapdeal", "paytmapp": "paytm", "phonepay": "phonepe",
+    "phonpe": "phonepe", "gpayapp": "google pay", "zomatoapp": "zomato",
+    "swigy": "swiggy", "swiggi": "swiggy", "olxapp": "olx",
+    "quikr": "quikr", "naukari": "naukri", "nokri": "naukri",
+    "irct": "irctc", "irtc": "irctc", "makemytripapp": "makemytrip",
+    "oyorooms": "oyo", "redbusapp": "redbus", "chatgptapp": "chatgpt",
+    "chatgtp": "chatgpt", "geminiapp": "gemini", "wikipidia": "wikipedia",
+    "wikepedia": "wikipedia", "cricbuzzapp": "cricbuzz",
+    "cricbuz": "cricbuzz", "espninfo": "espncricinfo",
+    "absherapp": "absher", "qiwaapp": "qiwa", "noonapp": "noon",
+    "temuapp": "temu", "sheinapp": "shein", "alibabaapp": "alibaba",
+    "darazapp": "daraz", "darazz": "daraz", "jazzcashapp": "jazzcash",
+    "easypaisaapp": "easypaisa", "uidia": "uidai", "adhar": "aadhaar",
+    "aadharcard": "aadhaar card", "pancard": "pan card",
+    "voterid": "voter id", "drivinglicence": "driving licence",
+    "downlod": "download", "dowload": "download", "downlaod": "download",
+    "donload": "download", "vedio": "video", "vidoe": "video",
+    "moive": "movie", "movei": "movie", "flim": "film",
+    "songs": "song", "gaane": "gaana", "wallpapr": "wallpaper",
+    "ringtune": "ringtone", "statuss": "status", "cricketmatch": "cricket match",
+    "weathar": "weather", "wether": "weather", "mausm": "mausam",
+    "namz": "namaz", "namaaz": "namaz", "azaan": "azaan",
+    "recahrge": "recharge", "rechage": "recharge", "tickt": "ticket",
+    "tiket": "ticket", "bokking": "booking", "bookng": "booking",
+    "hotell": "hotel", "hotal": "hotel", "resturant": "restaurant",
+    "restorant": "restaurant", "hospitel": "hospital",
+    "hospittal": "hospital", "medicin": "medicine", "docter": "doctor",
+    "examm": "exam", "reslut": "result", "admisssion": "admission",
+    "schol": "school", "collage": "college", "univercity": "university",
+    "goverment": "government", "govtjob": "government job",
+    "sarkarijob": "sarkari naukri", "onlin": "online",
+    "fre": "free", "phonne": "phone", "moblie": "mobile",
+    "leptop": "laptop", "labtop": "laptop", "computar": "computer",
+    "internat": "internet", "wifii": "wifi", "andriod": "android",
+    "iphonee": "iphone", "samsng": "samsung", "redmii": "redmi",
+    "realmee": "realme", "vivvo": "vivo", "oppomobile": "oppo",
+}
+# Aam shabd jinhe spelling-correction kabhi na chhede
+_COMMON_WORDS = {
+    "movie", "video", "photo", "song", "music", "game", "news",
+    "weather", "cricket", "football", "school", "college", "hotel",
+    "train", "flight", "ticket", "booking", "online", "free",
+    "download", "watch", "play", "price", "today", "live", "score",
+    "result", "exam", "job", "jobs", "bank", "hospital", "doctor",
+    "medicine", "recipe", "story", "cartoon", "wallpaper", "status",
+    "banana", "apple", "mango", "orange", "india", "pakistan",
+    "saudi", "delhi", "mumbai", "karachi", "lahore", "riyadh",
+    "gold", "silver", "petrol", "diesel", "dollar", "rupee",
+    "namaz", "quran", "dua", "ramadan", "eid", "love", "birthday",
+    "morning", "night", "happy", "best", "top", "new", "old",
+    "near", "me", "how", "what", "why", "when", "where", "who",
+    "meaning", "lyrics", "translate", "login", "account", "care",
+    "customer", "number", "recharge", "bill", "payment", "apply",
+    "form", "admission", "course", "learn", "study", "english",
+    "hindi", "urdu", "arabic", "image", "picture", "editor",
+    "maker", "generator", "converter", "calculator", "calendar",
+    "clock", "time", "date", "day", "year", "world", "people",
+}
+# (intent, trigger shabd/phrase, expansion terms, boost keywords, boost hosts)
+_INTENTS = [
+    ("download_app", ["download", "install", "apk", "app download"],
+     "download app official play store apk",
+     ["download", "app", "play store", "apk"],
+     ["play.google.com", "apps.apple.com"]),
+    ("watch", ["watch", "dekhna", "dekho", "streaming", "online dekho",
+               "movie", "film", "web series", "serial", "episode"],
+     "watch online streaming movie film series",
+     ["watch", "streaming", "movie", "ott"],
+     ["netflix", "hotstar", "primevideo", "zee5", "sonyliv",
+      "jiocinema", "youtube", "mxplayer", "voot", "altbalaji"]),
+    ("buy", ["buy", "price", "kharidna", "khareedna", "shopping",
+             "sasta", "offer", "discount", "order", "par phone",
+             "ka price", "kitne ka", "kitne ki"],
+     "buy online shopping price offer order",
+     ["shopping", "buy", "price", "store", "shop"],
+     ["amazon", "flipkart", "meesho", "myntra", "ajio", "noon",
+      "daraz", "snapdeal", "jiomart", "bigbasket", "blinkit"]),
+    ("job", ["job", "jobs", "naukri", "vacancy", "bharti", "rozgar",
+             "hiring", "career", "sarkari naukri", "govt job"],
+     "jobs vacancy hiring careers apply recruitment",
+     ["job", "careers", "vacancy", "recruitment", "hiring"],
+     ["naukri", "linkedin", "indeed", "bayt", "foundit", "shine",
+      "sarkariresult", "freejobalert", "rojgar"]),
+    ("news", ["news", "khabar", "samachar", "headlines", "taaza khabar",
+              "aaj ki khabar", "breaking"],
+     "news today latest headlines breaking",
+     ["news", "headlines"],
+     ["ndtv", "aajtak", "bbc", "dawn", "arynews", "geo", "jang",
+      "arabnews", "aljazeera", "timesofindia", "hindustantimes"]),
+    ("weather", ["weather", "mausam", "temperature", "barish",
+                 "rain forecast", "aaj ka mausam"],
+     "weather forecast temperature today rain",
+     ["weather", "forecast", "mausam"],
+     ["weather.com", "accuweather", "imd", "mausam", "timeanddate"]),
+    ("near_me", ["near me", "nearby", "nazdeek", "paas me", "aas paas",
+                 "mere paas"],
+     "near me nearby location address directions",
+     ["near", "location", "address", "maps"],
+     ["google.com/maps", "maps", "justdial", "zomato"]),
+    ("learn", ["kaise", "how to", "seekhna", "sikhna", "tutorial",
+               "course", "learn", "padhai", "guide"],
+     "learn how to tutorial course guide step by step",
+     ["learn", "course", "tutorial", "guide", "how"],
+     ["youtube", "udemy", "coursera", "khanacademy", "w3schools",
+      "geeksforgeeks", "byjus", "unacademy", "physicswallah"]),
+    ("tool", ["convert", "converter", "banana hai", "banao",
+              "compress", "merge", "calculator", "pdf"],
+     "online tool maker generator converter editor free",
+     ["tool", "maker", "generator", "converter", "editor", "online"],
+     ["ilovepdf", "smallpdf", "sejda", "canva", "remove.bg",
+      "calculator.net"]),
+    ("login", ["login", "log in", "sign in", "account", "khata",
+               "password", "register", "sign up"],
+     "login sign in account official",
+     ["login", "sign in", "account"],
+     []),
+    ("customer_care", ["customer care", "helpline", "toll free",
+                       "support number", "complaint", "shikayat"],
+     "customer care helpline toll free number support complaint",
+     ["customer care", "helpline", "support", "contact"],
+     []),
+    ("result_exam", ["result", "natija", "exam", "pariksha", "admit card",
+                     "answer key", "cut off", "merit list", "board"],
+     "exam result admit card answer key board",
+     ["result", "exam", "admit card", "board"],
+     ["sarkariresult", "results", "cbse", "upmsp", "bseb"]),
+    ("ticket", ["ticket", "booking", "train ticket", "flight ticket",
+                "bus ticket", "irctc", "pnr", "tatkal"],
+     "ticket booking online train flight bus pnr status",
+     ["ticket", "booking", "pnr", "railway"],
+     ["irctc", "makemytrip", "redbus", "goibibo", "easemytrip",
+      "ixigo", "confirmtkt", "railyatri"]),
+    ("recharge_bill", ["recharge", "bill payment", "bijli bill",
+                       "dth recharge", "fastag", "broadband bill"],
+     "recharge bill payment online mobile dth electricity",
+     ["recharge", "bill payment", "payment"],
+     ["paytm", "phonepe", "google pay", "freecharge", "mobikwik",
+      "amazon pay"]),
+    ("translate", ["translate", "translation", "tarjuma", "anuvaad",
+                   "hindi me matlab", "english me kya"],
+     "translate translation hindi english urdu arabic",
+     ["translate", "translation", "dictionary"],
+     ["translate.google", "deepl", "microsoft translator"]),
+    ("meaning", ["meaning", "matlab", "arth", "definition", "mana"],
+     "meaning definition dictionary matlab",
+     ["meaning", "dictionary", "definition"],
+     ["dictionary", "merriam", "oxford", "rekhta", "urdu"]),
+    ("lyrics", ["lyrics", "bol", "gaane ke bol", "song lyrics"],
+     "lyrics song bol words",
+     ["lyrics"],
+     ["genius", "musixmatch", "lyrics"]),
+    ("status_wallpaper", ["status", "wallpaper", "ringtone", "dp",
+                          "profile photo", "shayari status"],
+     "status wallpaper ringtone download hd whatsapp",
+     ["status", "wallpaper", "ringtone"],
+     ["sharechat", "moj", "josh", "pexels", "pixabay", "unsplash"]),
+    ("game", ["game", "khelna", "play game", "online game", "gaming"],
+     "play game online games free gaming",
+     ["game", "games", "play"],
+     ["poki", "crazygames", "miniclip", "y8", "friv", "steam",
+      "epicgames", "play.google.com"]),
+    ("sports_score", ["cricket score", "live score", "match score",
+                      "ipl score", "football score", "score"],
+     "cricket live score match today ipl",
+     ["score", "cricket", "live", "match"],
+     ["cricbuzz", "espncricinfo", "cricinfo", "hotstar", "icc",
+      "bcci", "psl", "ipl"]),
+    ("prayer", ["namaz", "prayer time", "azaan", "azan", "salah",
+                "namaz time", "iftar", "sehri"],
+     "namaz prayer times salah adhan today",
+     ["prayer", "namaz", "salah", "adhan"],
+     ["islamicfinder", "timesprayer", "muslimpro", "salah",
+      "aladhan", "prayer times"]),
+    ("money_rate", ["gold price", "sone ka bhav", "sona ka daam",
+                    "gold rate", "silver price", "chandi ka bhav",
+                    "petrol price", "petrol ka daam", "diesel price",
+                    "dollar rate", "dollar ka rate", "currency rate",
+                    "exchange rate", "share price", "stock price",
+                    "bitcoin price"],
+     "gold price today rate petrol diesel dollar exchange rate",
+     ["gold", "price", "rate", "today", "petrol", "dollar"],
+     ["goodreturns", "bankbazaar", "xe.com", "wise", "moneycontrol",
+      "groww", "zerodha", "coinmarketcap"]),
+    ("food", ["recipe", "khana banana", "food order", "khana order",
+              "restaurant near", "biryani", "cake recipe"],
+     "recipe cooking food order restaurant delivery",
+     ["recipe", "food", "restaurant", "delivery"],
+     ["zomato", "swiggy", "foodpanda", "talabat", "hungerstation",
+      "allrecipes", "hebbarskitchen", "tarladalal"]),
+    ("health", ["hospital", "doctor", "dawa", "dawai", "medicine",
+                "ilaaj", "bimari", "appointment", "clinic"],
+     "hospital doctor medicine appointment treatment pharmacy",
+     ["hospital", "doctor", "medicine", "pharmacy", "clinic"],
+     ["practo", "apollo", "1mg", "pharmeasy", "netmeds", "sehat"]),
+    ("govt", ["aadhaar", "aadhar", "pan card", "voter id", "passport",
+              "driving licence", "ration card", "yojana", "sarkari",
+              "pm kisan", "ayushman", "iqama", "visa status", "absher",
+              "qiwa", "cnic", "bisp"],
+     "government apply online official status card scheme",
+     ["government", "apply", "official", "status", "scheme"],
+     ["uidai", "gov.in", "gov.pk", "gov.sa", "absher", "qiwa",
+      "passportindia", "incometax", "pmkisan", "nadra"]),
+    ("earn", ["paisa kamana", "paise kamana", "earn money",
+              "online earning", "ghar baithe", "freelancing",
+              "youtube se paisa", "work from home"],
+     "earn money online work from home freelancing income",
+     ["earn", "money", "freelancing", "work from home"],
+     ["upwork", "fiverr", "freelancer", "youtube", "meesho"]),
+]
+_GENERIC_STEMS = {
+    "download", "watch", "free", "online", "news", "live", "best",
+    "top", "india", "world", "home", "search", "video", "movie",
+    "music", "song", "game", "games", "shop", "store", "price",
+    "today", "daily", "times", "express", "digital", "smart",
+    "easy", "fast", "quick", "real", "true", "king", "star",
+}
+_QUESTION_WORDS = {
+    "kaise", "kya", "kyun", "kyu", "kab", "kahan", "kon", "kaun",
+    "kitna", "kitni", "kitne", "how", "what", "why", "when", "where",
+    "who", "which", "whose", "whom",
+}
+_TRENDING = {
+    "cricket score": "cricket live score match today",
+    "live cricket": "cricket live score match today",
+    "ipl score": "ipl cricket live score match",
+    "gold price today": "gold rate today price 22 carat 24 carat",
+    "sone ka bhav": "gold rate today price aaj sone ka bhav",
+    "sona ka daam": "gold rate today price",
+    "petrol price today": "petrol diesel price today rate",
+    "petrol ka daam": "petrol diesel price today rate",
+    "namaz time": "namaz prayer times today salah",
+    "weather today": "weather forecast temperature today",
+    "aaj ka mausam": "weather today forecast temperature",
+    "dollar rate": "dollar exchange rate today currency",
+    "dollar ka rate": "dollar exchange rate today currency",
+    "aaj ki khabar": "news today latest headlines",
+    "breaking news": "breaking news today latest headlines",
+    "rashifal": "horoscope today astrology rashifal",
+    "horoscope today": "horoscope astrology today rashifal",
+}
+_site_vocab_cache = {"n": -1, "vocab": set()}
+
+
+def _site_vocab():
+    """Index ki site-naam wali vocabulary (spelling correction ke liye)."""
+    if _site_vocab_cache["n"] == len(docs):
+        return _site_vocab_cache["vocab"]
+    vocab = set()
+    for d in docs:
+        if d.get("source") == "site":
+            for t in tokenize(d["title"]):
+                if len(t) >= 4:
+                    vocab.add(t)
+            host, _ = _host_path(d["url"])
+            stem = host.split(".")[0]
+            if len(stem) >= 4:
+                vocab.add(stem)
+    _site_vocab_cache.update(n=len(docs), vocab=vocab)
+    return vocab
+
+
+def _edit_dist(a: str, b: str, cap: int) -> int:
+    if abs(len(a) - len(b)) > cap:
+        return cap + 1
+    prev = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        cur = [i]
+        for j, cb in enumerate(b, 1):
+            cur.append(min(prev[j] + 1, cur[j - 1] + 1,
+                           prev[j - 1] + (ca != cb)))
+        if min(cur) > cap:
+            return cap + 1
+        prev = cur
+    return prev[-1]
+
+
+def _correct_token(t: str) -> str:
+    if t in _SPELL_FIX:
+        return _SPELL_FIX[t]
+    if len(t) < 5 or t in _COMMON_WORDS or not t.isalpha() \
+            or t in _HINGLISH_FILLER or t in _HINGLISH_MAP \
+            or t in _QUESTION_WORDS:
+        return t
+    vocab = _site_vocab()
+    if t in vocab:
+        return t
+    cap = 1 if len(t) < 7 else 2
+    best, best_d, ties = None, cap + 1, 0
+    for v in vocab:
+        if v[0] != t[0] or abs(len(v) - len(t)) > cap:
+            continue
+        d = _edit_dist(t, v, cap)
+        if d < best_d:
+            best, best_d, ties = v, d, 1
+        elif d == best_d:
+            ties += 1
+    if best and best_d <= cap and ties == 1:
+        return best
+    return t
+
+
+def understand_query(q: str) -> dict:
+    """Query ka matlab samjho: spelling, intent, sawal, trending."""
+    raw = tokenize(q)
+    corrected = []
+    for t in raw:
+        corrected += _correct_token(t).split()
+    corrected_q = " ".join(corrected)
+    ql = " " + corrected_q + " "
+    intents, extra, boost_kw, boost_hosts = [], [], [], []
+    for name, triggers, expansion, kw, hosts in _INTENTS:
+        hit = any((" " + tr + " " in ql) if " " in tr
+                  else tr in corrected for tr in triggers)
+        if hit:
+            intents.append(name)
+            extra += expansion.split()
+            boost_kw += kw
+            boost_hosts += hosts
+    for phrase, expansion in _TRENDING.items():
+        if " " + phrase + " " in ql:
+            extra += expansion.split()
+            if "trending" not in intents:
+                intents.append("trending")
+    is_question = bool(set(raw) & _QUESTION_WORDS) or q.strip().endswith("?")
+    if is_question:
+        intents.append("question")
+    # Related searches: intent ke hisab se kaam ke sujhav
+    related = []
+    base = corrected_q
+    templates = {
+        "download_app": [base + " download free", base + " latest version"],
+        "watch": [base + " watch online", base + " trailer"],
+        "buy": [base + " price", base + " offer", "best " + base],
+        "job": [base + " apply online", "sarkari naukri", base + " vacancy"],
+        "news": [base + " today", "breaking news", "aaj ki khabar"],
+        "weather": ["weather today", "aaj ka mausam", base + " forecast"],
+        "learn": [base + " step by step", base + " free course"],
+        "tool": [base + " free online", base + " without watermark"],
+        "result_exam": [base + " result", base + " admit card"],
+        "ticket": [base + " booking", "pnr status", base + " ticket price"],
+        "sports_score": ["cricket live score", "ipl score", "match today"],
+        "prayer": ["namaz time today", "azaan time", "iftar time"],
+        "money_rate": ["gold price today", "sone ka bhav",
+                       "petrol price today", "dollar rate"],
+        "earn": ["online paisa kamana", "ghar baithe kaam",
+                 "freelancing kaise kare"],
+        "govt": [base + " apply online", base + " status check"],
+        "health": [base + " near me", "doctor appointment online"],
+        "game": [base + " play online", "free online games"],
+    }
+    for name in intents:
+        for r in templates.get(name, []):
+            r = re.sub(r"\b(\w+)( \1\b)+", r"\1", r.strip())
+            if r and r != base and r not in related:
+                related.append(r)
+    return {
+        "corrected_query": corrected_q if corrected_q != " ".join(raw) else "",
+        "corrected_tokens": corrected,
+        "intents": intents,
+        "extra": extra,
+        "boost_kw": sorted(set(boost_kw)),
+        "boost_hosts": sorted(set(boost_hosts)),
+        "is_question": is_question,
+        "related": related[:8],
+    }
+
+
 SEARCH_CACHE: dict = {}
 
 @app.get("/search")
@@ -499,7 +889,10 @@ def _search_uncached(q: str, limit: int = 20, country: str = ""):
     if not docs or bm25 is None:
         return {"query": q, "count": 0, "results": [],
                 "note": "Index khaali hai, pehle crawler chalao"}
-    tokens = tokenize(q)
+    # NEXA Brain: spelling + intent samjho, phir search karo
+    brain = understand_query(q)
+    search_q = brain["corrected_query"] or q
+    tokens = tokenize(search_q)
     stop = {"kya", "hai", "hain", "kaise", "kon", "kaun", "kab",
             "kahan", "kyun", "mein", "ka", "ki", "ke", "ko", "se",
             "aur", "bhi", "nahi", "mera", "meri", "tum", "aap"}
@@ -509,9 +902,11 @@ def _search_uncached(q: str, limit: int = 20, country: str = ""):
     # Hinglish query ho to English matlab wale terms se search karo;
     # tokens (site-name boost ke liye) saaf wale asli shabd rahenge
     expanded_tokens = tokens
-    hinglish = expand_hinglish(q)
+    hinglish = expand_hinglish(search_q)
     if hinglish:
         tokens, expanded_tokens = hinglish
+    if brain["extra"]:
+        expanded_tokens = expanded_tokens + brain["extra"] + brain["extra"]
     bm25_scores = np.array(bm25.get_scores(expanded_tokens), dtype=float)
     if len(bm25_scores) < len(docs):
         bm25_scores = np.pad(bm25_scores,
@@ -592,6 +987,44 @@ def _search_uncached(q: str, limit: int = 20, country: str = ""):
             hay = (d["title"] + " " + d["url"]).lower()
             if any(w in hay for w in words):
                 final[i] += 0.25
+    # Brain boost: intent category ki site upar, sawal par guide/Wikipedia,
+    # site-naam wala shabd host se mile to asal site upar.
+    # Sirf unhi par jo pehle se match kar rahe hain (final > 0),
+    # taaki bekaar results upar na aayen.
+    if brain["intents"] or brain["corrected_query"]:
+        qtokens = set(brain["corrected_tokens"])
+        for i, d in enumerate(docs):
+            if final[i] <= 0:
+                continue
+            host, _ = _host_path(d["url"])
+            hay = (d["title"] + " " + d["url"]).lower()
+            boost = 0.0
+            for h in brain["boost_hosts"]:
+                if h in host or h in d["url"].lower():
+                    boost += 0.45
+                    break
+            kw_hits = sum(1 for k in brain["boost_kw"] if k in hay)
+            boost += min(kw_hits * 0.12, 0.36)
+            stem = host.split(".")[0]
+            if stem in qtokens and len(stem) >= 4 \
+                    and stem not in _GENERIC_STEMS:
+                boost += 0.9
+            title_tokens = tokenize(d["title"])
+            if d.get("source") == "site" and title_tokens \
+                    and title_tokens[0] in qtokens \
+                    and len(title_tokens[0]) >= 4:
+                boost += 0.4
+            if brain["is_question"] and (
+                    d.get("source") == "NEXA Guide"
+                    or "nexa-guide" in d["url"]):
+                boost += 0.3
+            if "wikipedia.org" in host and qtokens and \
+                    qtokens <= set(tokenize(d["title"])):
+                boost += 0.25
+            if any(bad in hay for bad in
+                   ("torrent", "pirated", "cracked", "nulled")):
+                boost -= 1.0
+            final[i] += boost
     # Dedupe (www / trailing-slash wale duplicate) ke baad bhi
     # limit bharne ke liye kuch extra candidates lo
     order = np.argsort(final)[::-1][:max(limit * 3, limit + 20)]
@@ -647,6 +1080,16 @@ def _search_uncached(q: str, limit: int = 20, country: str = ""):
             if host == qdomain[0]:
                 score += 60 if path.rstrip("/") == \
                     qdomain[1].rstrip("/") else 30
+        if score > 0 and brain["intents"]:
+            vhost, _ = _host_path(v.get("url", ""))
+            if any(h in vhost for h in brain["boost_hosts"]):
+                score += 8
+            score += min(sum(1 for k in brain["boost_kw"]
+                             if k in hay) * 2, 6)
+            vst = vhost.split(".")[0]
+            if vst in set(brain["corrected_tokens"]) \
+                    and vst not in _GENERIC_STEMS:
+                score += 10
         if score > 0:
             results.append({"title": v.get("title", ""),
                             "url": v["url"],
@@ -662,7 +1105,10 @@ def _search_uncached(q: str, limit: int = 20, country: str = ""):
         seen_keys.add(key)
         deduped.append(r)
     results = deduped[:limit]
-    return {"query": q, "count": len(results), "results": results}
+    return {"query": q, "count": len(results), "results": results,
+            "corrected_query": brain["corrected_query"],
+            "intent": brain["intents"],
+            "related": brain["related"]}
 
 
 AI_CACHE: dict = {}
