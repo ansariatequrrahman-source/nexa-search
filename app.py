@@ -192,7 +192,11 @@ def _redis_env():
 def save_live_pages(items):
     url_base, token = _redis_env()
     valid = []
+    if not isinstance(items, list):
+        return valid
     for it in items[:50]:
+        if not isinstance(it, dict):
+            continue
         url = str(it.get("url", "")).strip()
         title = str(it.get("title", "")).strip()[:200]
         snippet = str(it.get("snippet", "")).strip()[:500]
@@ -1008,6 +1012,8 @@ SEARCH_CACHE: dict = {}
 
 def search(q: str = Query(..., min_length=1), limit: int = 20,
            country: str = ""):
+    q = q[:500]
+    limit = max(1, min(limit, 100))
     cache_key = (re.sub(r"\s+", " ", q.strip().lower()),
                  limit, country.lower())
     if cache_key in SEARCH_CACHE:
@@ -1439,6 +1445,7 @@ def _instant_answer(q: str, lang: str):
 
 @app.get("/ai")
 def ai_answer(q: str = Query(..., min_length=1), lang: str = "auto"):
+    q = q[:500]
     """Asli AI jawab. Key Vercel env me hai. Ultra fast: instant jawab,
     cache, chhota prompt, persistent connection."""
     import urllib.request
@@ -1572,7 +1579,7 @@ def movie(q: str = Query(..., min_length=1)):
     def get_json(url):
         req = urllib.request.Request(
             url, headers={"User-Agent": "NexaSearchBot/1.0"})
-        with urllib.request.urlopen(req, timeout=12) as r:
+        with urllib.request.urlopen(req, timeout=6) as r:
             return json.loads(r.read().decode("utf-8", "ignore"))
     result = {"found": False}
     try:
@@ -1685,6 +1692,13 @@ async def ai_image(payload: dict):
     image_b64 = payload.get("image", "")
     mime = payload.get("mime", "image/jpeg")
     question = payload.get("q", "") or "Is photo me kya hai? Detail me batao."
+    if not isinstance(image_b64, str) or not isinstance(question, str):
+        return JSONResponse({"error": "Photo sahi nahi aayi"},
+                            status_code=400)
+    if mime not in ("image/jpeg", "image/png", "image/webp",
+                    "image/gif"):
+        mime = "image/jpeg"
+    question = question[:500]
     if not image_b64 or len(image_b64) > 6_000_000:
         return JSONResponse({"error": "Photo nahi aayi ya bahut badi hai"},
                             status_code=400)
@@ -1707,7 +1721,7 @@ async def ai_image(payload: dict):
                      "Content-Type": "application/json",
                      "User-Agent": "NexaSearch/1.0"})
         try:
-            with urllib.request.urlopen(req, timeout=25) as res:
+            with urllib.request.urlopen(req, timeout=15) as res:
                 data = json.loads(res.read().decode())
             parts = data["candidates"][0]["content"]["parts"]
             answer = "".join(x.get("text", "") for x in parts).strip()
@@ -1722,7 +1736,10 @@ async def ai_image(payload: dict):
 @app.post("/ingest")
 async def ingest(payload: dict):
     """Browser se aaye naye results index me jodo (auto-index)."""
-    items = payload.get("items", [])[:50]
+    items = payload.get("items", [])
+    if not isinstance(items, list):
+        items = []
+    items = [it for it in items if isinstance(it, dict)][:50]
     save_live_pages(items)
     seen = {d["url"] for d in docs}
     added = 0
@@ -1746,6 +1763,9 @@ async def ingest(payload: dict):
 def places(q: str = Query(..., min_length=1), lat: float = 0, lon: float = 0):
     """Paas ki jagah list: Photon + Nominatim free data, distance ke saath."""
     import urllib.request, urllib.parse, json as _json, math
+    if not (-90 <= lat <= 90 and -180 <= lon <= 180) or \
+            (lat == 0 and lon == 0):
+        return {"query": q, "count": 0, "places": []}
     def dist(a,b,c,d):
         R=6371; x=math.radians(c-a); y=math.radians(d-b)
         h=math.sin(x/2)**2+math.cos(math.radians(a))*math.cos(math.radians(c))*math.sin(y/2)**2
@@ -1757,7 +1777,7 @@ def places(q: str = Query(..., min_length=1), lat: float = 0, lon: float = 0):
         url="https://photon.komoot.io/api/?"+urllib.parse.urlencode(
             {"q":q,"lat":lat,"lon":lon,"limit":30})
         req=urllib.request.Request(url,headers=headers)
-        data=_json.loads(urllib.request.urlopen(req,timeout=12).read())
+        data=_json.loads(urllib.request.urlopen(req,timeout=6).read())
         for f in data.get("features",[]):
             pr=f.get("properties",{}); co=f.get("geometry",{}).get("coordinates",[])
             if len(co)<2 or not pr.get("name"): continue
@@ -1779,7 +1799,7 @@ def places(q: str = Query(..., min_length=1), lat: float = 0, lon: float = 0):
             {"format":"jsonv2","limit":20,"q":q,"viewbox":vb,"bounded":1,
              "addressdetails":1})
         req=urllib.request.Request(url,headers=headers)
-        data=_json.loads(urllib.request.urlopen(req,timeout=12).read())
+        data=_json.loads(urllib.request.urlopen(req,timeout=6).read())
         for r in data:
             la,lo=float(r["lat"]),float(r["lon"]); d=dist(lat,lon,la,lo)
             name=r.get("name") or r.get("display_name","Place").split(",")[0]
@@ -1815,7 +1835,7 @@ def images(q: str = Query(..., min_length=1)):
         url = "https://api.openverse.org/v1/images/?" + urllib.parse.urlencode(
             {"q": q, "page_size": 20})
         data = _j.loads(urllib.request.urlopen(
-            urllib.request.Request(url, headers=headers), timeout=15).read())
+            urllib.request.Request(url, headers=headers), timeout=8).read())
         for r in data.get("results", []):
             if not r.get("url"):
                 continue
