@@ -539,6 +539,17 @@ _SPELL_FIX = {
     "internat": "internet", "wifii": "wifi", "andriod": "android",
     "iphonee": "iphone", "samsng": "samsung", "redmii": "redmi",
     "realmee": "realme", "vivvo": "vivo", "oppomobile": "oppo",
+    "mosam": "mausam", "mausum": "mausam", "mosum": "mausam",
+    "bnana": "banana", "banna": "banana", "bananahai": "banana hai",
+    "nokari": "naukri", "naukree": "naukri", "nukri": "naukri",
+    "watsp": "whatsapp", "whtsapp": "whatsapp", "whatsaap": "whatsapp",
+    "instagaram": "instagram", "istagram": "instagram",
+    "fecebook": "facebook", "youtubee": "youtube", "yutub": "youtube",
+    "utube": "youtube", "flipkard": "flipkart", "flipcaart": "flipkart",
+    "amazan": "amazon", "amaazon": "amazon", "gogole": "google",
+    "googel": "google", "criket": "cricket",
+    "cricketscore": "cricket score", "namaztime": "namaz time",
+    "goldprice": "gold price", "petrolprice": "petrol price",
 }
 # Aam shabd jinhe spelling-correction kabhi na chhede
 _COMMON_WORDS = {
@@ -608,8 +619,8 @@ _INTENTS = [
      ["learn", "course", "tutorial", "guide", "how"],
      ["youtube", "udemy", "coursera", "khanacademy", "w3schools",
       "geeksforgeeks", "byjus", "unacademy", "physicswallah"]),
-    ("tool", ["convert", "converter", "banana hai", "banao",
-              "compress", "merge", "calculator", "pdf"],
+    ("tool", ["convert", "converter", "compress", "merge",
+              "calculator", "pdf"],
      "online tool maker generator converter editor free",
      ["tool", "maker", "generator", "converter", "editor", "online"],
      ["ilovepdf", "smallpdf", "sejda", "canva", "remove.bg",
@@ -718,6 +729,8 @@ _GENERIC_STEMS = {
     "music", "song", "game", "games", "shop", "store", "price",
     "today", "daily", "times", "express", "digital", "smart",
     "easy", "fast", "quick", "real", "true", "king", "star",
+    "booking", "ticket", "hotels", "hotel", "jobs", "career",
+    "careers", "result", "results", "exam", "school", "college",
 }
 _QUESTION_WORDS = {
     "kaise", "kya", "kyun", "kyu", "kab", "kahan", "kon", "kaun",
