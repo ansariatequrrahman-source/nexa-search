@@ -230,6 +230,256 @@ def health():
             "redis_ok": redis_ok, "redis_error": redis_error}
 
 
+# ---- Hinglish (Roman Hindi) intent expansion ----
+# "mujhe ai se video banana hai" jaisi query ko English search terms me
+# badlo, taaki sahi website mile (Chrome/Google jaisa). "banana hai"
+# matlab banana (fruit) nahi, banana = make/create hai.
+_HINGLISH_FILLER = {
+    "mujhe", "hai", "hain", "chahiye", "chaiye", "kaise", "kya",
+    "mera", "meri", "mere", "me", "mein", "par", "pe", "se", "ko",
+    "ka", "ki", "ke", "aur", "bhi", "wala", "wali", "wale", "kon",
+    "kaun", "kab", "kahan", "kyun", "kyu", "nahi", "nahin", "tum",
+    "aap", "hum", "ye", "yeh", "wo", "woh", "is", "us", "ek",
+    "karna", "karo", "kare", "kar", "karne", "hona", "ho", "gaya",
+    "gayi", "raha", "rahi", "rahe", "tha", "thi", "hoga", "hogi",
+    "batao", "bataye", "dikhao", "bhai", "dost", "accha", "acha",
+    "theek", "bahut", "abhi", "kaisa", "kaisi", "kitna", "kitni",
+    "kitne", "chahta", "chahti", "chahata", "please", "plz", "do",
+    "dena", "lena", "sabse", "kuch", "koi", "apna", "apni", "apne",
+    "iska", "iski", "uska", "uski", "hota", "hoti", "hote", "raho",
+    "dekhe", "suno", "sunao", "bata", "bataiye", "chahie", "hain",
+    "wala", "wali", "liye", "bina", "saath", "sath", "baad", "pehle",
+    "pahle", "phir", "to", "bhi", "hi", "na", "re", "yaar", "yar",
+}
+_HINGLISH_MAP = {
+    "tasveer": "photo image picture", "gaana": "song music",
+    "gana": "song music", "geet": "song music",
+    "naukri": "job jobs careers vacancy hiring",
+    "rozgar": "job employment careers", "bharti": "recruitment jobs vacancy",
+    "paisa": "money earn earning", "paise": "money earn earning",
+    "kamana": "earn earning money income", "kamaye": "earn earning money",
+    "kamai": "earning income money", "khana": "food recipe cooking",
+    "pakwan": "recipe cooking food", "rail": "train railway irctc",
+    "jahaz": "flight plane ticket", "hawai": "flight airline",
+    "mausam": "weather forecast temperature",
+    "barish": "rain weather forecast", "garmi": "temperature weather heat",
+    "thand": "temperature weather cold", "khabar": "news latest",
+    "samachar": "news latest", "taaza": "latest news today",
+    "muft": "free", "ghar": "home house", "makan": "house home rent",
+    "kiraya": "rent house rooms", "aspatal": "hospital",
+    "ilaaj": "treatment hospital doctor", "khata": "account bank",
+    "karz": "loan bank", "pariksha": "exam test",
+    "imtihan": "exam test", "natija": "result exam",
+    "padhai": "study education course", "padhna": "study learn education",
+    "seekhna": "learn course tutorial", "seekho": "learn course",
+    "sikhna": "learn course tutorial", "gaadi": "car",
+    "gadi": "car", "kapde": "clothes clothing fashion shopping",
+    "kapda": "clothes clothing", "joote": "shoes footwear",
+    "jute": "shoes footwear", "dawa": "medicine pharmacy",
+    "dawai": "medicine pharmacy", "bimari": "disease treatment doctor",
+    "vakil": "lawyer legal advocate", "kanoon": "law legal",
+    "shaadi": "marriage wedding matrimony",
+    "shadi": "marriage wedding matrimony",
+    "rishta": "matrimony marriage wedding", "namaz": "prayer salah times",
+    "dua": "dua prayer", "azaan": "adhan prayer times",
+    "azan": "adhan prayer times", "roza": "fasting ramadan",
+    "ramzan": "ramadan fasting", "masjid": "mosque",
+    "aadhaar": "aadhaar uidai card", "aadhar": "aadhaar uidai card",
+    "bijli": "electricity bill payment", "khel": "game games play",
+    "kahani": "story stories", "chutkula": "joke funny",
+    "shayari": "shayari poetry status", "sarkari": "government govt jobs",
+    "sarkar": "government", "yojana": "scheme government apply",
+    "safar": "travel trip booking", "ghumna": "travel tour trip",
+    "yatra": "travel yatra booking", "kharidna": "buy shopping price",
+    "khareedna": "buy shopping price", "kharidari": "shopping buy",
+    "sasta": "cheap price offer shopping", "daam": "price",
+    "keemat": "price", "bechna": "sell", "sona": "gold price today",
+    "chandi": "silver price", "rupya": "rupee currency exchange rate",
+    "aaj": "today latest", "kal": "tomorrow", "dekhna": "watch online",
+    "sunna": "listen song music", "khelna": "play game online",
+    "bachcha": "kids children", "baccha": "kids children",
+    "bachon": "kids children", "pyaar": "love", "mohabbat": "love",
+    "janamdin": "birthday wishes", "subah": "morning wishes",
+    "bhajan": "devotional song bhajan", "mandir": "temple",
+    "jyotish": "astrology horoscope", "rashifal": "horoscope astrology today",
+    "kundli": "kundli horoscope astrology", "sapna": "dream meaning",
+    "wazan": "weight loss diet", "motapa": "weight loss diet",
+    "baal": "hair care", "twacha": "skin care", "chehra": "face skin care",
+    "kaam": "work job", "online": "online", "padho": "study learn",
+    "likhna": "write writing", "bolna": "speaking learn",
+    "samajhna": "learn understand", "jaanna": "know information",
+    "janna": "know information", "dhundhna": "search find",
+    "dhoondhna": "search find", "milega": "get find", "milegi": "get find",
+    "chahiye": "", "banao": "make create generator maker",
+    "banani": "make create generator maker",
+    "banaye": "make create generator maker",
+    "banakar": "make create generator maker",
+    "aayega": "", "aayegi": "",
+}
+_HINGLISH_PHRASES = {
+    "paisa kamana": "earn money online income",
+    "paise kamana": "earn money online income",
+    "paisa kamaye": "earn money online income",
+    "ghar baithe": "work from home online earn money",
+    "photo editing": "photo editor image editing",
+    "video editing": "video editor editing maker",
+    "website banana": "website builder create website maker",
+    "website banao": "website builder create website maker",
+    "app banana": "app builder create app maker",
+    "app banao": "app builder create app maker",
+    "coding seekhna": "learn coding programming course",
+    "english seekhna": "learn english speaking course",
+    "english bolna": "learn english speaking course",
+    "cricket score": "cricket live score match",
+    "bijli bill": "electricity bill payment online",
+    "pan card": "pan card apply online",
+    "hawai jahaz": "flight booking plane ticket airline",
+    "ai se video": "ai video generator maker text to video",
+    "ai video banana": "ai video generator maker",
+    "ai se photo": "ai image generator photo maker",
+    "ai photo banana": "ai image generator photo maker",
+    "logo banana": "logo maker generator design",
+    "logo banao": "logo maker generator design",
+    "resume banana": "resume builder maker cv",
+    "train ticket": "irctc train ticket booking railway",
+    "flight ticket": "flight booking ticket airline",
+    "hotel booking": "hotel booking rooms stay",
+    "khana banana": "recipe cooking food",
+    "gaana sunna": "song music listen online",
+    "movie dekhna": "movie watch online streaming",
+    "film dekhna": "movie watch online streaming",
+    "game khelna": "play game online games",
+    "ticket booking": "ticket booking online",
+    "video banana": "video maker generator create",
+    "photo banana": "photo maker image generator create",
+    "gaana banana": "song maker music generator create",
+    "status banana": "status maker video create",
+    "wallpaper banana": "wallpaper maker generator",
+    "cartoon banana": "cartoon maker animation create",
+    "kahani sunna": "story listen audio",
+    "naukri chahiye": "jobs vacancy hiring careers apply",
+    "job chahiye": "jobs vacancy hiring careers apply",
+    "mausam kaisa": "weather forecast temperature today",
+    "aaj ka mausam": "weather today forecast temperature",
+    "aaj ki khabar": "news today latest headlines",
+    "sona ka daam": "gold price today rate",
+    "petrol ka daam": "petrol price today",
+    "pdf banana": "pdf maker converter create pdf online tool",
+    "pdf banao": "pdf maker converter create pdf online tool",
+    "pdf banana hai": "pdf maker converter create pdf online tool",
+    "photo se pdf": "jpg to pdf converter image to pdf maker",
+    "pdf edit": "pdf editor edit pdf online tool",
+    "pdf merge": "merge pdf combine pdf online tool",
+    "pdf compress": "compress pdf reduce pdf size online",
+}
+# English shabd jo Hinglish query me aaye to unke matlab wale terms jodo
+_ENGLISH_INTENT = {
+    "video": "video maker generator", "photo": "photo image",
+    "image": "image photo generator", "music": "music song",
+    "job": "job jobs vacancy careers", "ticket": "ticket booking",
+    "booking": "booking online", "train": "train railway irctc",
+    "flight": "flight airline ticket booking", "hotel": "hotel booking rooms",
+    "weather": "weather forecast temperature", "news": "news latest today",
+    "cricket": "cricket live score match", "movie": "movie film watch",
+    "film": "film movie watch", "download": "download app",
+    "free": "free online", "hospital": "hospital doctor",
+    "bank": "bank account", "exam": "exam test result",
+    "course": "course learn online", "mobile": "mobile phone price",
+    "laptop": "laptop price buy", "car": "car price buy",
+    "bike": "bike price buy", "clothes": "clothes fashion shopping",
+    "shoes": "shoes footwear shopping", "medicine": "medicine pharmacy",
+    "doctor": "doctor hospital appointment", "lawyer": "lawyer legal",
+    "marriage": "marriage matrimony wedding", "prayer": "prayer times",
+    "visa": "visa apply", "passport": "passport apply seva",
+    "recharge": "recharge online mobile", "internet": "internet broadband",
+    "wifi": "wifi internet broadband", "game": "game games play online",
+    "cartoon": "cartoon animation watch", "story": "story stories",
+    "joke": "joke funny", "status": "status video whatsapp",
+    "wallpaper": "wallpaper download hd", "ringtone": "ringtone download",
+    "editing": "editor editing maker", "logo": "logo design maker",
+    "website": "website builder maker", "app": "app download maker",
+    "coding": "coding programming learn course",
+    "english": "english learn speaking course", "ai": "ai generator tool",
+    "loan": "loan bank apply", "result": "result exam",
+    "admission": "admission apply college school",
+    "school": "school admission", "college": "college admission course",
+    "fees": "fees payment", "form": "form apply online",
+    "apply": "apply online form", "price": "price buy",
+    "buy": "buy shopping price", "sell": "sell online",
+    "rent": "rent house rooms", "gold": "gold price today",
+    "petrol": "petrol price today", "live": "live today",
+    "match": "match live score", "score": "score live",
+    "recipe": "recipe cooking food", "diet": "diet weight loss",
+    "yoga": "yoga exercise health", "gym": "gym fitness exercise",
+    "birthday": "birthday wishes status", "love": "love status shayari",
+    "quran": "quran read listen", "ramadan": "ramadan fasting",
+    "hajj": "hajj yatra apply", "umrah": "umrah package booking",
+    "sim": "sim recharge mobile", "bill": "bill payment online",
+    "ration": "ration card apply", "pan": "pan card apply",
+    "edit": "editor editing", "design": "design maker tool",
+    "generator": "generator maker tool", "maker": "maker generator tool",
+    "pdf": "pdf maker converter editor online tool",
+    "converter": "converter convert online tool",
+    "convert": "convert converter online tool",
+}
+_MAKE_NOUNS = {"video", "photo", "image", "website", "app", "logo",
+               "resume", "khana", "gaana", "gana", "status",
+               "wallpaper", "cartoon", "kahani", "poster", "banner",
+               "thumbnail", "reel", "shorts", "song", "music", "cv",
+               "pdf", "document", "file", "poster"}
+
+
+def expand_hinglish(q: str):
+    """(content_tokens, expanded_tokens) ya None agar Hinglish nahi hai.
+
+    content = filler hataye hue asli shabd (site-name boost ke liye),
+    expanded = BM25/live scoring ke liye English matlab wale terms
+    ke saath (matlab wale terms 2 baar, zyada weight ke liye).
+    """
+    raw = tokenize(q)
+    if not raw:
+        return None
+    ql = " " + " ".join(raw) + " "
+    phrase_hits = [p for p in _HINGLISH_PHRASES if " " + p + " " in ql]
+    # "banana hai/chahiye", "video banana", "kaise banana" = make,
+    # sirf "banana" ya "banana recipe" = fruit, use mat chhedo
+    banana_verb = bool(
+        re.search(r"\bbanana\s+(hai|chahiye|chaiye)\b", ql)
+        or re.search(r"\bkaise\s+banana\b", ql)
+        or any(raw[i] in _MAKE_NOUNS and raw[i + 1] == "banana"
+               for i in range(len(raw) - 1)))
+    hinglish = bool(
+        phrase_hits or banana_verb
+        or set(raw) & (_HINGLISH_FILLER | set(_HINGLISH_MAP)))
+    if not hinglish:
+        return None
+    content = []
+    for t in raw:
+        if t in _HINGLISH_FILLER:
+            continue
+        if t == "banana" and banana_verb:
+            continue
+        if t in ("banao", "banani", "banaye", "banakar"):
+            continue
+        content.append(t)
+    if not content:
+        content = raw
+    expanded = list(content)
+    extra = []
+    for p in phrase_hits:
+        extra += _HINGLISH_PHRASES[p].split()
+    if banana_verb or set(raw) & {"banao", "banani", "banaye", "banakar"}:
+        extra += "make create generator maker".split()
+    for t in raw:
+        if t in _HINGLISH_MAP and _HINGLISH_MAP[t]:
+            extra += _HINGLISH_MAP[t].split()
+        if t in _ENGLISH_INTENT:
+            extra += _ENGLISH_INTENT[t].split()
+    # Matlab wale terms ko do guna weight do
+    expanded += extra + extra
+    return content, expanded
+
+
 SEARCH_CACHE: dict = {}
 
 @app.get("/search")
@@ -256,7 +506,13 @@ def _search_uncached(q: str, limit: int = 20, country: str = ""):
     strong = [t for t in tokens if t not in stop]
     if strong:
         tokens = strong
-    bm25_scores = np.array(bm25.get_scores(tokens), dtype=float)
+    # Hinglish query ho to English matlab wale terms se search karo;
+    # tokens (site-name boost ke liye) saaf wale asli shabd rahenge
+    expanded_tokens = tokens
+    hinglish = expand_hinglish(q)
+    if hinglish:
+        tokens, expanded_tokens = hinglish
+    bm25_scores = np.array(bm25.get_scores(expanded_tokens), dtype=float)
     if len(bm25_scores) < len(docs):
         bm25_scores = np.pad(bm25_scores,
                              (0, len(docs) - len(bm25_scores)))
@@ -377,12 +633,13 @@ def _search_uncached(q: str, limit: int = 20, country: str = ""):
     seen_urls = {_norm_url_key(r["url"]) for r in results}
     ql = q.lower()
     for v in get_live_pages():
-        if _norm_url_key(v.get("url", "")) in seen_urls:
-            continue
+        # Duplicate URL bhi aane do: sort ke baad dedupe zyada score
+        # wala rakhega (live entry ka title/snippet behtar ho sakta hai)
         hay = (v.get("title", "") + " " +
                v.get("snippet", "")).lower()
         score = sum(2 if t in v.get("title", "").lower() else 1
-                    for t in tokens if t in hay)
+                    for t in dict.fromkeys(expanded_tokens) if t in hay)
+        score = min(score, 14)
         if ql in v.get("title", "").lower():
             score += 5
         if qdomain:
