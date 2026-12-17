@@ -1125,48 +1125,253 @@ def _search_uncached(q: str, limit: int = 20, country: str = ""):
 
 
 AI_CACHE: dict = {}
+_AI_CACHE_TTL = 6 * 3600          # 6 ghante tak jawab yaad rakho
+_AI_CACHE_MAX = 2000
+import threading as _threading
+import time as _time
+
+# Gemini se persistent connection pool: har baar naya TLS handshake nahi,
+# isse har AI jawab tez aata hai.
+_gemini_pool: list = []
+_gemini_pool_lock = _threading.Lock()
+
+
+def _gemini_post(model: str, body: bytes, key: str, timeout: int = 7):
+    import http.client
+    path = "/v1beta/models/" + model + ":generateContent"
+    headers = {"x-goog-api-key": key,
+               "Content-Type": "application/json",
+               "User-Agent": "NexaSearch/1.0"}
+    last_exc = None
+    for _attempt in range(2):
+        with _gemini_pool_lock:
+            conn = _gemini_pool.pop() if _gemini_pool else None
+        if conn is None:
+            conn = http.client.HTTPSConnection(
+                "generativelanguage.googleapis.com", timeout=timeout)
+        try:
+            if conn.sock is not None:
+                conn.sock.settimeout(timeout)
+            conn.request("POST", path, body=body, headers=headers)
+            res = conn.getresponse()
+            data = res.read()
+            if res.status != 200:
+                raise RuntimeError(
+                    "HTTP %s: %s" % (res.status, data[:160].decode(
+                        "utf-8", "replace")))
+            with _gemini_pool_lock:
+                if len(_gemini_pool) < 4:
+                    _gemini_pool.append(conn)
+                else:
+                    conn.close()
+            return json.loads(data.decode())
+        except Exception as e:      # purana connection toota ho to naya banao
+            last_exc = e
+            try:
+                conn.close()
+            except Exception:
+                pass
+    raise last_exc
+
+
+def _ai_cache_key(q: str, lang: str) -> str:
+    norm = re.sub(r"[^a-z0-9\u0600-\u06ff\u0900-\u097f ]+", " ",
+                  q.lower())
+    norm = re.sub(r"\s+", " ", norm).strip()
+    return norm + "|" + lang
+
+
+_HINGLISH_WORDS = {
+    "hai", "hain", "kya", "kaise", "kese", "kyun", "kyu", "kab",
+    "kahan", "kaha", "kitna", "kitne", "kitni", "mujhe", "mera",
+    "meri", "tumhara", "tumhari", "aapka", "apka", "chahiye",
+    "banana", "banao", "karna", "karo", "batao", "wala", "wali",
+    "kaun", "kon", "kisne", "naam", "aaj", "kal", "abhi", "baje",
+    "tarikh", "din", "samay", "waqt", "theek", "accha", "sahi",
+    "ka", "ki", "ke", "aur", "bhi", "nahi", "hota", "hoti",
+}
+
+
+def _detect_ai_lang(q: str, lang: str) -> str:
+    if re.search(r"[\u0600-\u06ff]", q):
+        return "ar"
+    if re.search(r"[\u0900-\u097f]", q):
+        return "hi"
+    words = set(re.findall(r"[a-z]+", q.lower()))
+    if words & _HINGLISH_WORDS:
+        return "hinglish"
+    if lang in ("en", "hi", "ar", "hinglish", "ur"):
+        return lang
+    return "en"
+
+
+def _safe_calc(expr: str):
+    """Sirf number aur + - * / ( ) % ^ wala hisaab, surakshit tareeqe se."""
+    import ast
+    import operator
+    ops = {ast.Add: operator.add, ast.Sub: operator.sub,
+           ast.Mult: operator.mul, ast.Div: operator.truediv,
+           ast.Mod: operator.mod, ast.Pow: operator.pow,
+           ast.USub: operator.neg, ast.UAdd: operator.pos}
+
+    def ev(node):
+        if isinstance(node, ast.Expression):
+            return ev(node.body)
+        if isinstance(node, ast.Constant) and isinstance(
+                node.value, (int, float)):
+            return node.value
+        if isinstance(node, ast.BinOp) and type(node.op) in ops:
+            if isinstance(node.op, ast.Pow) and abs(ev(node.right)) > 12:
+                raise ValueError("pow too big")
+            return ops[type(node.op)](ev(node.left), ev(node.right))
+        if isinstance(node, ast.UnaryOp) and type(node.op) in ops:
+            return ops[type(node.op)](ev(node.operand))
+        raise ValueError("bad expr")
+
+    return ev(ast.parse(expr.replace("^", "**"), mode="eval"))
+
+
+def _instant_answer(q: str, lang: str):
+    """Aam sawalon ka turant jawab, bina AI service ke (millisecond me)."""
+    ql = q.strip().lower().strip("?.! ")
+    L = _detect_ai_lang(q, lang)
+
+    # Calculator: "2+2", "250*18", "what is 15% of 200", "200 ka 15 percent"
+    m = re.fullmatch(
+        r"(?:what is |calculate |kitna hota hai )?(\d+(?:\.\d+)?)\s*"
+        r"(?:%|percent)\s*(?:of|ka)\s*(\d+(?:\.\d+)?)", ql)
+    if not m:
+        m2 = re.fullmatch(
+            r"(\d+(?:\.\d+)?)\s+ka\s+(\d+(?:\.\d+)?)\s*"
+            r"(?:%|percent)", ql)
+        if m2:  # "200 ka 15 percent" -> group order ulta karo
+            class _M:
+                def group(self, i):
+                    return m2.group(2) if i == 1 else m2.group(1)
+            m = _M()
+    if m:
+        val = float(m.group(1)) * float(m.group(2)) / 100.0
+        ans = ("%g" % val)
+        return (f"{m.group(2)} ka {m.group(1)}% = {ans}"
+                if L == "hinglish" else
+                f"{m.group(1)}% of {m.group(2)} = {ans}")
+    expr = re.sub(r"^(what is|calculate|kitna hota hai|jawab)\s+", "",
+                  ql).replace("x", "*").strip()
+    if (re.fullmatch(r"[0-9+\-*/(). %^]+", expr)
+            and re.search(r"\d\s*[-+*/%^]\s*\d", expr)):
+        try:
+            val = _safe_calc(expr)
+            shown = ("%g" % val) if isinstance(val, float) else str(val)
+            return f"{expr.replace('*', '×')} = {shown}"
+        except Exception:
+            pass
+
+    # Samay / tarikh
+    if re.search(r"(what time|current time|kitne baje|samay kya|"
+                 r"waqt kya|time kya|aaj ki date|aaj ki tarikh|"
+                 r"today'?s date|aaj kya din|what day is today|"
+                 r"आज की तारीख|आज क्या दिन|कितने बजे|الوقت|التاريخ)",
+                 ql):
+        try:
+            from datetime import datetime
+            from zoneinfo import ZoneInfo
+            if re.search(r"india|bharat|delhi|mumbai|भारत", ql):
+                tz, place = ZoneInfo("Asia/Kolkata"), "India"
+            elif re.search(r"pakistan|karachi|lahore", ql):
+                tz, place = ZoneInfo("Asia/Karachi"), "Pakistan"
+            else:
+                tz, place = ZoneInfo("Asia/Riyadh"), "Saudi Arabia"
+            now = datetime.now(tz)
+            stamp = now.strftime("%A, %d %B %Y, %I:%M %p")
+            if L == "hinglish":
+                return f"Abhi {place} me {stamp} hai."
+            if L == "hi":
+                return f"अभी {place} में {stamp} है।"
+            if L == "ar":
+                return f"الآن في {place}: {stamp}"
+            return f"It is {stamp} in {place}."
+        except Exception:
+            pass
+
+    # Salaam / haal-chaal
+    if ql in ("hi", "hello", "hey", "assalamualaikum",
+              "assalamu alaikum", "salam", "नमस्ते", "السلام عليكم"):
+        return {"hinglish": "Assalamualaikum! Main NEXA AI hoon. "
+                             "Kya madad karun?",
+                "hi": "नमस्ते! मैं NEXA AI हूँ। क्या मदद करूँ?",
+                "ar": "وعليكم السلام! أنا NEXA AI. كيف أساعدك؟"
+                }.get(L, "Hello! I am NEXA AI. How can I help you?")
+    if re.search(r"(how are you|kaise ho|kese ho|kaise hain|"
+                 r"आप कैसे|कैसे हो|كيف حالك)", ql):
+        return {"hinglish": "Main theek hoon, shukriya! Aap kaise hain?",
+                "hi": "मैं ठीक हूँ, धन्यवाद! आप कैसे हैं?",
+                "ar": "أنا بخير، شكراً! كيف حالك؟"
+                }.get(L, "I am fine, thank you! How are you?")
+
+    # Naam / banane wala
+    if re.search(r"(your name|tumhara naam|aapka naam|apka naam|"
+                 r"tera naam|तुम्हारा नाम|आपका नाम|اسمك)", ql):
+        return {"hinglish": "Mera naam NEXA AI hai. Mujhe Zindagi ne "
+                             "banaya hai.",
+                "hi": "मेरा नाम NEXA AI है। मुझे Zindagi ने बनाया है।",
+                "ar": "اسمي NEXA AI. صنّعني Zindagi."
+                }.get(L, "My name is NEXA AI. I was made by Zindagi.")
+    if re.search(r"(who made you|who created you|kisne banaya|"
+                 r"kisne banai|creator|owner|malik kaun|"
+                 r"किसने बनाया|من صنعك)", ql):
+        return {"hinglish": "Mujhe Zindagi ne banaya hai. NEXA SEARCH "
+                             "aur NEXA BROWSER bhi unhi ke hain.",
+                "hi": "मुझे Zindagi ने बनाया है। NEXA SEARCH और "
+                      "NEXA BROWSER भी उन्हीं के हैं।",
+                "ar": "صنّعني Zindagi. وNEXA SEARCH وNEXA BROWSER له أيضاً."
+                }.get(L, "I was made by Zindagi. NEXA SEARCH and "
+                         "NEXA BROWSER are also his.")
+    return None
 
 
 @app.get("/ai")
 def ai_answer(q: str = Query(..., min_length=1), lang: str = "auto"):
-    """Asli AI jawab (Groq free tier). Key Vercel env GROQ_API_KEY me hai."""
+    """Asli AI jawab. Key Vercel env me hai. Ultra fast: instant jawab,
+    cache, chhota prompt, persistent connection."""
     import urllib.request
     from fastapi.responses import JSONResponse
+
+    # 1) Turant jawab (calculator, samay, salaam...) - millisecond me
+    instant = _instant_answer(q, lang)
+    if instant:
+        return {"query": q, "answer": instant, "sources": [],
+                "instant": True}
+
+    # 2) Cache: wahi sawal dobara = turant jawab
+    cache_key = _ai_cache_key(q, lang)
+    hit = AI_CACHE.get(cache_key)
+    if hit and _time.time() - hit[0] < _AI_CACHE_TTL:
+        return {**hit[1], "cached": True}
 
     key = os.environ.get("GROQ_API_KEY", "").strip()
     gemini_key = os.environ.get("GEMINI_API_KEY", "").strip()
     if not key and not gemini_key:
         return JSONResponse(
             {"error": "AI key abhi nahi lagi"}, status_code=503)
-    cache_key = q.strip().lower() + "|" + lang
-    cached = AI_CACHE.get(cache_key)
-    if cached:
-        return cached
     top = search(q=q, limit=3)["results"]
-    context = "\n\n".join(
-        f"[{i + 1}] {r['title']}: {r['snippet'][:140]}"
+    context = "\n".join(
+        f"[{i + 1}] {r['title']}: {r['snippet'][:100]}"
         for i, r in enumerate(top))
+    fallback_lang = ("English" if lang == "en" else
+                     "Hindi (Devanagari)" if lang == "hi" else
+                     "Arabic" if lang == "ar" else
+                     "the same language as the sources")
     prompt = (
-        "Tum NEXA SEARCH ke AI assistant ho. User ke sawal ka seedha, "
-        "sahi aur chhota jawab do (3-5 lines). "
-        + ("Reply in the SAME language and style as the question. "
-           "English question -> answer only in English, no Hindi mix. "
-           "Example: 'How are you' -> 'I am fine.' "
-           "Roman Hindi question (Hindi written in English letters, "
-           "like 'kaise ho', 'kya hai', 'kon hai') -> answer in Roman "
-           "Hindi only. Devanagari Hindi question -> Devanagari Hindi. "
-           "Arabic question -> Arabic. Urdu question -> Urdu. "
-           "If the question is a single word or its language is "
-           "unclear (like 'Hotstar' or 'flipkart'), answer in "
-           + ("English only. " if lang == "en" else
-              "Hindi (Devanagari) only. " if lang == "hi" else
-              "Arabic only. " if lang == "ar" else
-              "the same language as the sources. ")
-           + "Ignore the language of the sources when choosing "
-           "your answer language. ")
-        + "Neeche diye sources ka istemaal karo, lekin apni "
-        "maloomat bhi jod sakte ho. Jhooti maloomat mat do; pakka na ho "
-        "to keh do.\n\nSawal: " + q + "\n\nSources:\n" + context)
+        "You are NEXA SEARCH's AI assistant. Answer directly in "
+        "2-4 short lines. Reply in the SAME language and style as "
+        "the question: English -> English only, no Hindi mix; "
+        "Roman Hindi (Hindi in English letters, e.g. 'kaise ho') -> "
+        "Roman Hindi only; Devanagari -> Devanagari; Arabic -> "
+        "Arabic; Urdu -> Urdu. Single word or unclear language -> "
+        + fallback_lang + " only. Ignore the sources' language. "
+        "Use the sources plus your own knowledge; do not invent "
+        "facts, say so if unsure.\n\nQuestion: " + q
+        + "\n\nSources:\n" + context)
     answer = None
     last_err = ""
     if key:
@@ -1174,8 +1379,8 @@ def ai_answer(q: str = Query(..., min_length=1), lang: str = "auto"):
             "model": os.environ.get("GROQ_MODEL",
                                     "llama-3.3-70b-versatile"),
             "messages": [{"role": "user", "content": prompt}],
-            "temperature": 0.4,
-            "max_tokens": 400,
+            "temperature": 0.3,
+            "max_tokens": 300,
         }).encode()
         req = urllib.request.Request(
             "https://api.groq.com/openai/v1/chat/completions", data=body,
@@ -1183,7 +1388,7 @@ def ai_answer(q: str = Query(..., min_length=1), lang: str = "auto"):
                      "Content-Type": "application/json",
                      "User-Agent": "NexaSearch/1.0"})
         try:
-            with urllib.request.urlopen(req, timeout=25) as res:
+            with urllib.request.urlopen(req, timeout=8) as res:
                 data = json.loads(res.read().decode())
             answer = data["choices"][0]["message"]["content"].strip()
         except Exception as e:
@@ -1194,34 +1399,21 @@ def ai_answer(q: str = Query(..., min_length=1), lang: str = "auto"):
                   "gemini-flash-latest"]
         body = json.dumps({
             "contents": [{"parts": [{"text": prompt}]}],
-            "generationConfig": {"temperature": 0.4,
-                                 "maxOutputTokens": 350},
+            "generationConfig": {"temperature": 0.3,
+                                 "maxOutputTokens": 240},
         }).encode()
         for model in dict.fromkeys(models):
-            req = urllib.request.Request(
-                "https://generativelanguage.googleapis.com/v1beta/models/"
-                + model + ":generateContent", data=body,
-                headers={"x-goog-api-key": gemini_key,
-                         "Content-Type": "application/json",
-                         "User-Agent": "NexaSearch/1.0"})
             try:
-                with urllib.request.urlopen(req, timeout=10) as res:
-                    data = json.loads(res.read().decode())
+                data = _gemini_post(model, body, gemini_key, timeout=7)
                 parts = data["candidates"][0]["content"]["parts"]
                 answer = "".join(p.get("text", "") for p in parts).strip()
-                # Adhoora/kata hua jawab (jaise sirf "India ka") qabool
-                # mat karo; agle model se dobara koshish karo.
+                # Adhoora/kata hua jawab qabool mat karo
                 if len(answer) >= 30:
                     break
                 last_err += " | " + model + ": adhoora jawab"
                 answer = None
             except Exception as e:
-                detail = ""
-                try:
-                    detail = e.read().decode()[:200]
-                except Exception:
-                    pass
-                last_err += " | " + model + ": " + detail[:160]
+                last_err += " | " + model + ": " + str(e)[:160]
     if not answer:
         return JSONResponse(
             {"error": "AI service jawab nahi de rahi: " + last_err},
@@ -1229,12 +1421,10 @@ def ai_answer(q: str = Query(..., min_length=1), lang: str = "auto"):
     result = {"query": q, "answer": answer,
               "sources": [{"title": r["title"], "url": r["url"]}
                           for r in top]}
-    if len(AI_CACHE) > 500:
-        AI_CACHE.clear()
-    AI_CACHE[cache_key] = result
+    while len(AI_CACHE) >= _AI_CACHE_MAX:
+        AI_CACHE.pop(next(iter(AI_CACHE)), None)
+    AI_CACHE[cache_key] = (_time.time(), result)
     return result
-
-
 
 
 LOCAL_PLACES = [
