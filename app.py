@@ -33,6 +33,16 @@ app.add_middleware(
 
 docs: list[dict] = []
 bm25: BM25Okapi | None = None
+_postings: dict = {}          # term -> (doc idx array, score factor array)
+_doc_title_tokens: list = []
+_doc_title_first: list = []
+_doc_host: list = []
+_doc_path: list = []
+_doc_hay: list = []
+_site_doc_idx: list = []
+_host_to_idx: dict = {}
+_dated_idx: list = []         # (doc idx, date ordinal)
+_meta_ready_for = -1
 embedder = None
 doc_embeddings: np.ndarray | None = None
 
@@ -69,6 +79,64 @@ def _query_domain(q: str) -> tuple[str, str] | None:
     return host, path
 
 
+def _build_fast_index() -> None:
+    """Query-time scan ki jagah pehle se tayyar data: inverted index
+    (sirf match wale docs par score) + doc metadata. Ranking bilkul
+    wahi rehti hai, sirf tez ho jati hai."""
+    global _postings, _doc_title_tokens, _doc_title_first, _doc_host
+    global _doc_path, _doc_hay, _site_doc_idx, _host_to_idx
+    global _dated_idx, _meta_ready_for
+    _postings = {}
+    if bm25 is not None:
+        k1, b, avgdl = bm25.k1, bm25.b, bm25.avgdl
+        raw: dict = {}
+        for i, freqs in enumerate(bm25.doc_freqs):
+            dl = bm25.doc_len[i]
+            denom_base = k1 * (1 - b + b * dl / avgdl)
+            for term, tf in freqs.items():
+                idf = bm25.idf.get(term) or 0
+                if not idf:
+                    continue
+                factor = idf * (tf * (k1 + 1) / (tf + denom_base))
+                raw.setdefault(term, []).append((i, factor))
+        for term, lst in raw.items():
+            _postings[term] = (
+                np.array([x[0] for x in lst], dtype=np.int32),
+                np.array([x[1] for x in lst], dtype=float))
+    _doc_title_tokens, _doc_title_first = [], []
+    _doc_host, _doc_path, _doc_hay = [], [], []
+    _site_doc_idx, _host_to_idx, _dated_idx = [], {}, []
+    for i, d in enumerate(docs):
+        tt = tokenize(d["title"])
+        _doc_title_tokens.append(set(tt))
+        _doc_title_first.append(tt[0] if tt else "")
+        host, path = _host_path(d["url"])
+        _doc_host.append(host)
+        _doc_path.append(path)
+        _doc_hay.append((d["title"] + " " + d["url"]).lower())
+        _host_to_idx.setdefault(host, []).append(i)
+        if d.get("source") == "site":
+            _site_doc_idx.append(i)
+        raw_date = d.get("date")
+        if raw_date:
+            try:
+                _dated_idx.append(
+                    (i, date.fromisoformat(raw_date).toordinal()))
+            except Exception:
+                pass
+    _meta_ready_for = len(docs)
+
+
+def _fast_bm25_scores(expanded_tokens):
+    from collections import Counter
+    scores = np.zeros(len(docs))
+    for tok, cnt in Counter(expanded_tokens).items():
+        p = _postings.get(tok)
+        if p is not None:
+            np.add.at(scores, p[0], p[1] * cnt)
+    return scores
+
+
 def load_index() -> None:
     global docs, bm25, embedder, doc_embeddings
     docs = []
@@ -83,6 +151,7 @@ def load_index() -> None:
         return
     corpus = [tokenize((d["title"] + " ") * 3 + d["text"]) for d in docs]
     bm25 = BM25Okapi(corpus)
+    _build_fast_index()
     print(f"BM25 index ready: {len(docs)} pages")
     if os.environ.get("NEXA_SEMANTIC", "1") == "0":
         print("Semantic band (NEXA_SEMANTIC=0); sirf BM25 chalega")
@@ -146,10 +215,31 @@ def save_live_pages(items):
         pass
     return valid
 
+_live_refreshing = {"on": False}
+
+
 def get_live_pages():
     now = _time.time()
     if now - _live_cache["at"] < 60:
         return _live_cache["pages"]
+    if _live_cache["pages"] and not _live_refreshing["on"]:
+        # Purana data turant do, peeche se fresh lao (search ruke nahi)
+        _live_refreshing["on"] = True
+        import threading as _th
+
+        def _refresh():
+            try:
+                _live_cache["at"] = 0.0
+                _fetch_live_pages()
+            finally:
+                _live_refreshing["on"] = False
+        _th.Thread(target=_refresh, daemon=True).start()
+        return _live_cache["pages"]
+    return _fetch_live_pages()
+
+
+def _fetch_live_pages():
+    now = _time.time()
     url_base, token = _redis_env()
     pages = []
     if url_base and token:
@@ -169,6 +259,35 @@ def get_live_pages():
     _live_cache["at"] = now
     _live_cache["pages"] = pages
     return pages
+
+_live_processed = {"src": None, "items": []}
+
+
+def get_live_processed():
+    """Live pages ka pehle se tayyar roop (lowercase, host, stem),
+    taaki har search me dobara hisaab na ho."""
+    pages = get_live_pages()
+    if _live_processed["src"] is pages:
+        return _live_processed["items"]
+    items = []
+    for v in pages:
+        url = v.get("url", "")
+        if not url:
+            continue
+        title = v.get("title", "")
+        snippet = v.get("snippet", "")
+        host, path = _host_path(url)
+        items.append({
+            "title": title, "url": url, "snippet": snippet,
+            "title_lower": title.lower(),
+            "hay": (title + " " + snippet).lower(),
+            "host": host, "path": path,
+            "stem": host.split(".")[0],
+        })
+    _live_processed["src"] = pages
+    _live_processed["items"] = items
+    return items
+
 
 def live_count():
     static_urls = {d["url"] for d in docs}
@@ -889,12 +1008,13 @@ SEARCH_CACHE: dict = {}
 
 def search(q: str = Query(..., min_length=1), limit: int = 20,
            country: str = ""):
-    cache_key = (q.strip().lower(), limit, country.lower())
+    cache_key = (re.sub(r"\s+", " ", q.strip().lower()),
+                 limit, country.lower())
     if cache_key in SEARCH_CACHE:
         return SEARCH_CACHE[cache_key]
     result = _search_uncached(q, limit, country.lower())
-    if len(SEARCH_CACHE) > 1000:
-        SEARCH_CACHE.clear()
+    while len(SEARCH_CACHE) >= 2000:
+        SEARCH_CACHE.pop(next(iter(SEARCH_CACHE)), None)
     SEARCH_CACHE[cache_key] = result
     return result
 
@@ -920,7 +1040,9 @@ def _search_uncached(q: str, limit: int = 20, country: str = ""):
         tokens, expanded_tokens = hinglish
     if brain["extra"]:
         expanded_tokens = expanded_tokens + brain["extra"] + brain["extra"]
-    bm25_scores = np.array(bm25.get_scores(expanded_tokens), dtype=float)
+    if _meta_ready_for != len(docs):
+        _build_fast_index()
+    bm25_scores = _fast_bm25_scores(expanded_tokens)
     if len(bm25_scores) < len(docs):
         bm25_scores = np.pad(bm25_scores,
                              (0, len(docs) - len(bm25_scores)))
@@ -938,19 +1060,18 @@ def _search_uncached(q: str, limit: int = 20, country: str = ""):
 
     # Site-name search (youtube, geo news) par asal site sab se upar
     qset = set(tokens)
-    for i, d in enumerate(docs):
-        if d.get("source") == "site" and qset and \
-                qset <= set(tokenize(d["title"])):
-            final[i] += 0.35
-            title_tokens = tokenize(d["title"])
-            if title_tokens and qset == {title_tokens[0]}:
-                final[i] += 0.5
-            if set(title_tokens) == qset:
-                final[i] += 1.0
-            host = d["url"].split("/")[2].lower() if "://" in d["url"] else ""
-            if any(t in host.replace(".", "").replace("-", "")
-                   for t in qset if len(t) >= 4):
-                final[i] += 0.4
+    if qset:
+        for i in _site_doc_idx:
+            if qset <= _doc_title_tokens[i]:
+                final[i] += 0.35
+                if _doc_title_first[i] and qset == {_doc_title_first[i]}:
+                    final[i] += 0.5
+                if _doc_title_tokens[i] == qset:
+                    final[i] += 1.0
+                host = _doc_host[i]
+                if any(t in host.replace(".", "").replace("-", "")
+                       for t in qset if len(t) >= 4):
+                    final[i] += 0.4
 
     # Domain query (trello.com) par wahi site sab se upar.
     # Bina iske 'com' token fast.com/shaadi.com ko upar le aata tha
@@ -958,22 +1079,16 @@ def _search_uncached(q: str, limit: int = 20, country: str = ""):
     qdomain = _query_domain(q)
     if qdomain:
         qhost, qpath = qdomain
-        for i, d in enumerate(docs):
-            host, path = _host_path(d["url"])
-            if host == qhost:
-                final[i] += 3.0 if path.rstrip("/") == qpath.rstrip("/") \
-                    else 1.5
+        for i in _host_to_idx.get(qhost, []):
+            final[i] += 3.0 if _doc_path[i].rstrip("/") == \
+                qpath.rstrip("/") else 1.5
 
     # Recent news ko halka boost (date field wali entries, 14 din tak)
-    today = date.today()
-    for i, d in enumerate(docs):
-        raw = d.get("date")
-        if not raw or final[i] <= 0:
+    today_ord = date.today().toordinal()
+    for i, ord_ in _dated_idx:
+        if final[i] <= 0:
             continue
-        try:
-            age = (today - date.fromisoformat(raw)).days
-        except Exception:
-            continue
+        age = today_ord - ord_
         if 0 <= age <= 14:
             final[i] += 0.05 * (1 - age / 14)
     # Country ke hisab se alag hissa: India / Pakistan / Saudi / World
@@ -994,11 +1109,8 @@ def _search_uncached(q: str, limit: int = 20, country: str = ""):
                 break
     if wanted:
         words = country_words[wanted]
-        for i, d in enumerate(docs):
-            if final[i] <= 0:
-                continue
-            hay = (d["title"] + " " + d["url"]).lower()
-            if any(w in hay for w in words):
+        for i in np.nonzero(final > 0)[0]:
+            if any(w in _doc_hay[i] for w in words):
                 final[i] += 0.25
     # Brain boost: intent category ki site upar, sawal par guide/Wikipedia,
     # site-naam wala shabd host se mile to asal site upar.
@@ -1006,11 +1118,10 @@ def _search_uncached(q: str, limit: int = 20, country: str = ""):
     # taaki bekaar results upar na aayen.
     if brain["intents"] or brain["corrected_query"]:
         qtokens = set(brain["corrected_tokens"])
-        for i, d in enumerate(docs):
-            if final[i] <= 0:
-                continue
-            host, _ = _host_path(d["url"])
-            hay = (d["title"] + " " + d["url"]).lower()
+        for i in np.nonzero(final > 0)[0]:
+            d = docs[i]
+            host = _doc_host[i]
+            hay = _doc_hay[i]
             boost = 0.0
             for h in brain["boost_hosts"]:
                 if h in host or h in d["url"].lower():
@@ -1022,17 +1133,16 @@ def _search_uncached(q: str, limit: int = 20, country: str = ""):
             if stem in qtokens and len(stem) >= 4 \
                     and stem not in _GENERIC_STEMS:
                 boost += 0.9
-            title_tokens = tokenize(d["title"])
-            if d.get("source") == "site" and title_tokens \
-                    and title_tokens[0] in qtokens \
-                    and len(title_tokens[0]) >= 4:
+            first_tok = _doc_title_first[i]
+            if d.get("source") == "site" and first_tok \
+                    and first_tok in qtokens and len(first_tok) >= 4:
                 boost += 0.4
             if brain["is_question"] and (
                     d.get("source") == "NEXA Guide"
                     or "nexa-guide" in d["url"]):
                 boost += 0.3
             if "wikipedia.org" in host and qtokens and \
-                    qtokens <= set(tokenize(d["title"])):
+                    qtokens <= _doc_title_tokens[i]:
                 boost += 0.25
             if any(bad in hay for bad in
                    ("torrent", "pirated", "cracked", "nulled")):
@@ -1076,39 +1186,37 @@ def _search_uncached(q: str, limit: int = 20, country: str = ""):
         })
     # Upstash live pages bhi search me (dedupe by normalized url,
     # taaki trello.com aur trello.com/ dono na dikhen)
-    seen_urls = {_norm_url_key(r["url"]) for r in results}
     ql = q.lower()
-    for v in get_live_pages():
-        # Duplicate URL bhi aane do: sort ke baad dedupe zyada score
-        # wala rakhega (live entry ka title/snippet behtar ho sakta hai)
-        hay = (v.get("title", "") + " " +
-               v.get("snippet", "")).lower()
-        score = sum(2 if t in v.get("title", "").lower() else 1
-                    for t in dict.fromkeys(expanded_tokens) if t in hay)
-        score = min(score, 14)
-        if ql in v.get("title", "").lower():
+    uniq_tokens = list(dict.fromkeys(expanded_tokens))
+    corrected_set = set(brain["corrected_tokens"])
+    for v in get_live_processed():
+        hay = v["hay"]
+        title_lower = v["title_lower"]
+        score = 0
+        for t in uniq_tokens:
+            if t in hay:
+                score += 2 if t in title_lower else 1
+                if score >= 14:
+                    score = 14
+                    break
+        if ql in title_lower:
             score += 5
-        if qdomain:
-            host, path = _host_path(v.get("url", ""))
-            if host == qdomain[0]:
-                score += 60 if path.rstrip("/") == \
-                    qdomain[1].rstrip("/") else 30
+        if qdomain and v["host"] == qdomain[0]:
+            score += 60 if v["path"].rstrip("/") == \
+                qdomain[1].rstrip("/") else 30
         if score > 0 and brain["intents"]:
-            vhost, _ = _host_path(v.get("url", ""))
-            if any(h in vhost for h in brain["boost_hosts"]):
+            if any(h in v["host"] for h in brain["boost_hosts"]):
                 score += 8
             score += min(sum(1 for k in brain["boost_kw"]
                              if k in hay) * 2, 6)
-            vst = vhost.split(".")[0]
-            if vst in set(brain["corrected_tokens"]) \
-                    and vst not in _GENERIC_STEMS:
+            if v["stem"] in corrected_set \
+                    and v["stem"] not in _GENERIC_STEMS:
                 score += 10
         if score > 0:
-            results.append({"title": v.get("title", ""),
+            results.append({"title": v["title"],
                             "url": v["url"],
-                            "snippet": v.get("snippet", "")[:220],
+                            "snippet": v["snippet"][:220],
                             "score": round(0.3 + score * 0.05, 4)})
-            seen_urls.add(_norm_url_key(v["url"]))
     results.sort(key=lambda r: -r["score"])
     deduped, seen_keys = [], set()
     for r in results:
