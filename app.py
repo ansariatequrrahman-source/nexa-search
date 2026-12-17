@@ -41,6 +41,34 @@ def tokenize(text: str) -> list[str]:
     return re.findall(r"[a-z0-9\u0600-\u06ff\u0900-\u097f]+", text.lower())
 
 
+def _host_path(url: str) -> tuple[str, str]:
+    u = url.strip().lower()
+    u = re.sub(r"^https?://", "", u)
+    host, _, path = u.partition("/")
+    if host.startswith("www."):
+        host = host[4:]
+    return host, ("/" + path if path else "")
+
+
+def _norm_url_key(url: str) -> str:
+    host, path = _host_path(url)
+    return host + path.rstrip("/")
+
+
+def _query_domain(q: str) -> tuple[str, str] | None:
+    """'trello.com' / 'https://www.trello.com/' jaisi query pehchano."""
+    u = q.strip().lower()
+    u = re.sub(r"^https?://", "", u).rstrip("/")
+    if " " in u or "." not in u:
+        return None
+    host, path = _host_path(u)
+    if not re.fullmatch(r"[a-z0-9-]+(\.[a-z0-9-]+)+", host):
+        return None
+    if not re.fullmatch(r"[a-z]{2,}", host.rsplit(".", 1)[1]):
+        return None
+    return host, path
+
+
 def load_index() -> None:
     global docs, bm25, embedder, doc_embeddings
     docs = []
@@ -260,6 +288,18 @@ def _search_uncached(q: str, limit: int = 20, country: str = ""):
                    for t in qset if len(t) >= 4):
                 final[i] += 0.4
 
+    # Domain query (trello.com) par wahi site sab se upar.
+    # Bina iske 'com' token fast.com/shaadi.com ko upar le aata tha
+    # aur asli site top results se bahar reh jati thi.
+    qdomain = _query_domain(q)
+    if qdomain:
+        qhost, qpath = qdomain
+        for i, d in enumerate(docs):
+            host, path = _host_path(d["url"])
+            if host == qhost:
+                final[i] += 3.0 if path.rstrip("/") == qpath.rstrip("/") \
+                    else 1.5
+
     # Recent news ko halka boost (date field wali entries, 14 din tak)
     today = date.today()
     for i, d in enumerate(docs):
@@ -296,7 +336,9 @@ def _search_uncached(q: str, limit: int = 20, country: str = ""):
             hay = (d["title"] + " " + d["url"]).lower()
             if any(w in hay for w in words):
                 final[i] += 0.25
-    order = np.argsort(final)[::-1][:limit]
+    # Dedupe (www / trailing-slash wale duplicate) ke baad bhi
+    # limit bharne ke liye kuch extra candidates lo
+    order = np.argsort(final)[::-1][:max(limit * 3, limit + 20)]
 
     # Sawal ki language = results ki language.
     # Hindi wali English (Roman Hindi) sawal -> Roman Hindi title/snippet,
@@ -330,11 +372,12 @@ def _search_uncached(q: str, limit: int = 20, country: str = ""):
             "snippet": snippet,
             "score": round(float(final[i]), 4),
         })
-    # Upstash live pages bhi search me (dedupe by url)
-    seen_urls = {r["url"] for r in results}
+    # Upstash live pages bhi search me (dedupe by normalized url,
+    # taaki trello.com aur trello.com/ dono na dikhen)
+    seen_urls = {_norm_url_key(r["url"]) for r in results}
     ql = q.lower()
     for v in get_live_pages():
-        if v.get("url") in seen_urls:
+        if _norm_url_key(v.get("url", "")) in seen_urls:
             continue
         hay = (v.get("title", "") + " " +
                v.get("snippet", "")).lower()
@@ -342,14 +385,26 @@ def _search_uncached(q: str, limit: int = 20, country: str = ""):
                     for t in tokens if t in hay)
         if ql in v.get("title", "").lower():
             score += 5
+        if qdomain:
+            host, path = _host_path(v.get("url", ""))
+            if host == qdomain[0]:
+                score += 60 if path.rstrip("/") == \
+                    qdomain[1].rstrip("/") else 30
         if score > 0:
             results.append({"title": v.get("title", ""),
                             "url": v["url"],
                             "snippet": v.get("snippet", "")[:220],
                             "score": round(0.3 + score * 0.05, 4)})
-            seen_urls.add(v["url"])
+            seen_urls.add(_norm_url_key(v["url"]))
     results.sort(key=lambda r: -r["score"])
-    results = results[:limit]
+    deduped, seen_keys = [], set()
+    for r in results:
+        key = _norm_url_key(r["url"])
+        if key in seen_keys:
+            continue
+        seen_keys.add(key)
+        deduped.append(r)
+    results = deduped[:limit]
     return {"query": q, "count": len(results), "results": results}
 
 
