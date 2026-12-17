@@ -1007,6 +1007,193 @@ def understand_query(q: str) -> dict:
     }
 
 
+# ---- Live search suggestions (ultra fast, server-side) ----
+# Type karte hi sujhav: popular searches + index ki site-naam +
+# Hinglish phrases. Prefix index pehle se tayyar, bisect se <50ms.
+_POPULAR_SEARCHES = [
+    "youtube", "youtube download", "youtube video download",
+    "whatsapp", "whatsapp download", "whatsapp status",
+    "instagram", "instagram download", "instagram reels download",
+    "facebook", "facebook login", "facebook download",
+    "flipkart", "flipkart sale", "flipkart mobile offer",
+    "amazon", "amazon sale", "amazon prime video",
+    "google", "gmail login", "google maps", "google translate",
+    "chatgpt", "gemini ai", "ai video banana hai",
+    "mujhe ai se video banana hai", "ai photo banana hai",
+    "ai image generator free", "ai video generator free",
+    "mujhe pdf banana hai", "pdf banana hai", "pdf converter online free",
+    "pdf to word converter", "word to pdf", "photo to pdf",
+    "cricket score", "cricket live score", "ipl score", "ipl live score",
+    "india vs pakistan match", "cricket news",
+    "gold price today", "sone ka bhav", "sona ka daam aaj",
+    "petrol price today", "petrol ka daam", "diesel price today",
+    "namaz time", "namaz time today", "azaan time", "iftar time",
+    "weather today", "aaj ka mausam", "mausam kaisa hai",
+    "dollar rate", "dollar ka rate", "riyal rate today",
+    "aaj ki khabar", "breaking news", "india news today",
+    "naukri chahiye", "sarkari naukri", "govt job vacancy",
+    "online paisa kamana", "ghar baithe kaam", "freelancing kaise kare",
+    "train ticket booking", "pnr status", "irctc login",
+    "flight ticket booking", "hotel booking", "bus ticket booking",
+    "movie download", "new movie 2026", "bollywood movie",
+    "web series watch online", "hotstar", "netflix", "prime video",
+    "gaana download", "new song 2026", "mp3 song download",
+    "photo editing app", "video editing app", "logo banana hai",
+    "website banana hai", "app banana hai", "resume banana hai",
+    "english seekhna hai", "coding seekhna hai", "computer course",
+    "aadhaar card download", "pan card apply online",
+    "ration card list", "pm kisan status", "voter id download",
+    "bijli bill check", "mobile recharge offer", "jio recharge plan",
+    "bank balance check", "atm near me", "hospital near me",
+    "restaurant near me", "petrol pump near me", "masjid near me",
+    "exam result", "board result", "admit card download",
+    "shayari status", "wallpaper download", "ringtone download",
+    "free online games", "car game download", "cartoon video",
+    "khana banana recipe", "biryani recipe", "cake banana hai",
+    "weight loss tips", "doctor appointment online",
+    "saudi visa check", "iqama check", "absher login",
+    "pakistan news", "india news", "saudi news",
+    "calculator", "age calculator", "emi calculator",
+    "translate hindi to english", "english to hindi meaning",
+]
+_suggest_state = {"n": -1, "keys": [], "items": []}
+_SUGGEST_CACHE: dict = {}
+
+
+def _build_suggest_index():
+    if _suggest_state["n"] == len(docs):
+        return
+    entries = {}  # lower text -> (text, weight)
+
+    def add(text, weight):
+        t = re.sub(r"\s+", " ", (text or "").strip())
+        if not t or len(t) > 60:
+            return
+        k = t.lower()
+        if k not in entries or entries[k][1] < weight:
+            entries[k] = (t, weight)
+
+    for i, p in enumerate(_POPULAR_SEARCHES):
+        add(p, 1000 - i)
+    for phrase in _TRENDING:
+        add(phrase, 900)
+    seen_hosts = set()
+    for d in docs:
+        if d.get("source") != "site":
+            continue
+        host, _ = _host_path(d["url"])
+        if host in seen_hosts:
+            continue
+        seen_hosts.add(host)
+        title = re.split(r"\s[-|]\s", d["title"])[0].strip()
+        if 2 <= len(title) <= 40:
+            add(title, 500)
+            add(title.lower(), 499)
+        stem = host.split(".")[0]
+        if len(stem) >= 3:
+            add(stem, 480)
+    items = sorted(entries.items())  # (lower, (text, weight))
+    _suggest_state.update(
+        n=len(docs), keys=[k for k, _ in items],
+        items=[v for _, v in items])
+    _SUGGEST_CACHE.clear()
+
+
+def _prefix_matches(prefix, limit=40):
+    import bisect
+    _build_suggest_index()
+    keys = _suggest_state["keys"]
+    lo = bisect.bisect_left(keys, prefix)
+    out = []
+    i = lo
+    while i < len(keys) and keys[i].startswith(prefix) and len(out) < 400:
+        out.append(_suggest_state["items"][i])
+        i += 1
+    out.sort(key=lambda x: -x[1])
+    return out[:limit]
+
+
+def suggest_queries(q: str, limit: int = 8) -> list:
+    qn = re.sub(r"\s+", " ", (q or "").strip().lower())[:80]
+    if not qn:
+        return _POPULAR_SEARCHES[:limit]
+    if qn in _SUGGEST_CACHE:
+        return _SUGGEST_CACHE[qn][:limit]
+    found = {}  # lower -> (text, score)
+
+    def offer(text, score):
+        k = text.lower()
+        if k == qn:
+            score += 5
+        if k not in found or found[k][1] < score:
+            found[k] = (text, score)
+
+    # 1) Poori query se shuru hone wale popular/site sujhav
+    for text, w in _prefix_matches(qn):
+        offer(text, w)
+    tokens = qn.split()
+    last = tokens[-1]
+    head = " ".join(tokens[:-1])
+    # 2) Aakhri shabd poora karo: "mujhe pdf" -> "mujhe pdf banana hai"
+    if head:
+        for text, w in _prefix_matches(last):
+            first = text.lower().split()[0]
+            offer(head + " " + text.lower(), w - 50)
+            if " " not in text:
+                for tail in ("banana hai", "download", "online free",
+                             "kaise kare", "price", "near me"):
+                    offer(head + " " + first + " " + tail, w - 200)
+        for tail in ("banana hai", "online free", "download",
+                     "kaise kare"):
+            offer(qn + " " + tail, 350)
+    # 3) Spelling galat ho to sahi shabd ke sujhav: yutu -> youtube
+    if len(found) < 4 and len(last) >= 3:
+        fixed = _SPELL_FIX.get(last, "")
+        if not fixed:
+            for k, v in _SPELL_FIX.items():
+                if k.startswith(last) or last.startswith(k):
+                    fixed = v
+                    break
+        cands = [fixed] if fixed else []
+        if not cands:
+            vocab = _site_vocab()
+            scored = []
+            for v in vocab:
+                if v[0] != last[0] or abs(len(v) - len(last)) > 2:
+                    continue
+                d = _edit_dist(last, v[:len(last) + 1], 1)
+                # subsequence bhi: yutu -> youtube (beech ka akshar gayab)
+                it = iter(v[:len(last) + 3])
+                sub = all(c in it for c in last)
+                if (d <= 1 or sub) and v.startswith(last[:1]):
+                    scored.append(v)
+            cands = scored[:5]
+        for c in cands:
+            if not c:
+                continue
+            for text, w in _prefix_matches(c):
+                offer((head + " " + text.lower()).strip(), w - 100)
+    # 4) Site naam mile to aam iraade wale sujhav
+    top = sorted(found.values(), key=lambda x: -x[1])
+    if top and " " not in qn and len(qn) >= 3:
+        base = top[0][0].lower()
+        if " " not in base:
+            for tail in ("download", "login", "online"):
+                offer(base + " " + tail, 300)
+    result = [t for t, _ in
+              sorted(found.values(), key=lambda x: -x[1])][:limit]
+    if len(_SUGGEST_CACHE) >= 2000:
+        _SUGGEST_CACHE.clear()
+    _SUGGEST_CACHE[qn] = result
+    return result
+
+
+@app.get("/suggest")
+def suggest(q: str = Query("", max_length=100), limit: int = 8):
+    limit = max(1, min(limit, 20))
+    return {"query": q, "suggestions": suggest_queries(q, limit)}
+
+
 SEARCH_CACHE: dict = {}
 
 @app.get("/search")
@@ -1233,10 +1420,17 @@ def _search_uncached(q: str, limit: int = 20, country: str = ""):
         seen_keys.add(key)
         deduped.append(r)
     results = deduped[:limit]
+    related = list(brain["related"])
+    if len(related) < 6 and len(q.split()) <= 3:
+        for s_ in suggest_queries(q, 10):
+            if s_.lower() != q.strip().lower() and s_ not in related:
+                related.append(s_)
+            if len(related) >= 8:
+                break
     return {"query": q, "count": len(results), "results": results,
             "corrected_query": brain["corrected_query"],
             "intent": brain["intents"],
-            "related": brain["related"]}
+            "related": related[:8]}
 
 
 AI_CACHE: dict = {}
