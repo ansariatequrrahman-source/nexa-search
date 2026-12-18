@@ -129,16 +129,34 @@ def _build_fast_index() -> None:
                     (i, date.fromisoformat(raw_date).toordinal()))
             except Exception:
                 pass
+    global _vocab_sorted
+    _vocab_sorted = sorted(_postings.keys())
     _meta_ready_for = len(docs)
 
 
+_vocab_sorted: list = []
+
 def _fast_bm25_scores(expanded_tokens):
     from collections import Counter
+    import bisect
     scores = np.zeros(len(docs))
     for tok, cnt in Counter(expanded_tokens).items():
         p = _postings.get(tok)
         if p is not None:
             np.add.at(scores, p[0], p[1] * cnt)
+        elif len(tok) >= 3 and _vocab_sorted:
+            # Partial word: "hosp" -> hospital/hospitals (aadha weight)
+            lo = bisect.bisect_left(_vocab_sorted, tok)
+            added = 0
+            while lo < len(_vocab_sorted) and added < 12:
+                term = _vocab_sorted[lo]
+                if not term.startswith(tok):
+                    break
+                pp = _postings.get(term)
+                if pp is not None:
+                    np.add.at(scores, pp[0], pp[1] * cnt * 0.6)
+                    added += 1
+                lo += 1
     return scores
 
 
@@ -198,6 +216,65 @@ def _redis_env():
     if m:
         token = m.group(1)
     return (url.rstrip("/"), token.strip('"'))
+
+
+# ---- Trending searches (Upstash sorted set, user piece 2026-12-18) ----
+# Sirf query text ka count bachta hai; user/IP kuch save nahi hota.
+_trending_cache = {"at": 0.0, "items": []}
+
+def track_trending(q: str):
+    url_base, token = _redis_env()
+    qn = re.sub(r"\s+", " ", (q or "").strip().lower())
+    if not url_base or not token or len(qn) < 3 or len(qn) > 50:
+        return
+    # Personal lagne wali query trending me nahi: email / lamba number
+    if "@" in qn or re.search(r"\d{6,}", qn) or qn.startswith("http"):
+        return
+    try:
+        body = json.dumps([
+            ["ZINCRBY", "nexa_trending", 1, qn],
+            ["ZREMRANGEBYRANK", "nexa_trending", 0, -101],
+        ]).encode()
+        req = _urlreq.Request(url_base + "/pipeline", data=body,
+            headers={"Authorization": "Bearer " + token,
+                     "Content-Type": "application/json"},
+            method="POST")
+        with _urlreq.urlopen(req, timeout=2) as r:
+            r.read()
+    except Exception:
+        pass
+
+def _track_trending_bg(q: str):
+    # Search slow na ho: background thread me count karo
+    try:
+        import threading as _th
+        _th.Thread(target=track_trending, args=(q,),
+                   daemon=True).start()
+    except Exception:
+        pass
+
+def get_trending(limit: int = 10) -> list:
+    now = _time.time()
+    if _trending_cache["items"] and now - _trending_cache["at"] < 60:
+        return _trending_cache["items"][:limit]
+    url_base, token = _redis_env()
+    items = []
+    if url_base and token:
+        try:
+            req = _urlreq.Request(
+                url_base + "/zrevrange/nexa_trending/0/19",
+                headers={"Authorization": "Bearer " + token})
+            data = json.loads(
+                _urlreq.urlopen(req, timeout=2).read().decode())
+            items = [str(x) for x in (data.get("result") or [])
+                     if str(x).strip()]
+        except Exception:
+            items = []
+    if not items:
+        items = list(_POPULAR_SEARCHES[:20])
+    _trending_cache["at"] = now
+    _trending_cache["items"] = items
+    return items[:limit]
 
 def save_live_pages(items):
     url_base, token = _redis_env()
@@ -291,10 +368,12 @@ def get_live_processed():
         title = v.get("title", "")
         snippet = v.get("snippet", "")
         host, path = _host_path(url)
+        hay = (title + " " + snippet).lower()
         items.append({
             "title": title, "url": url, "snippet": snippet,
             "title_lower": title.lower(),
-            "hay": (title + " " + snippet).lower(),
+            "hay": hay,
+            "hay_words": set(re.findall(r"[a-z0-9]+", hay)),
             "host": host, "path": path,
             "stem": host.split(".")[0],
         })
@@ -1021,6 +1100,10 @@ def _correct_token(t: str) -> str:
     vocab = _site_vocab()
     if t in vocab:
         return t
+    # Adhoora shabd ("resta" -> restaurant) spelling galti nahi hai;
+    # prefix matching use sambhalega, "rest" mat banao
+    if any(v.startswith(t) and len(v) > len(t) for v in vocab):
+        return t
     cap = 1 if len(t) < 7 else 2
     best, best_d, ties = None, cap + 1, 0
     for v in vocab:
@@ -1276,7 +1359,13 @@ _KNOWN_SITE_SUGGEST = {
 def suggest_queries(q: str, limit: int = 8) -> list:
     qn = re.sub(r"\s+", " ", (q or "").strip().lower())[:80]
     if not qn:
-        return _POPULAR_SEARCHES[:limit]
+        merged = []
+        for t in get_trending(10) + _POPULAR_SEARCHES:
+            if t.lower() not in [m.lower() for m in merged]:
+                merged.append(t)
+            if len(merged) >= limit:
+                break
+        return merged[:limit]
     if qn in _SUGGEST_CACHE:
         return _SUGGEST_CACHE[qn][:limit]
     tokens = qn.split()
@@ -1383,6 +1472,11 @@ def suggest_queries(q: str, limit: int = 8) -> list:
                 continue
             for text, w in _prefix_matches(c):
                 offer((head + " " + text.lower()).strip(), w - 100)
+    # 4b) Trending searches: prefix match ho to upar dikhao
+    for i, t in enumerate(get_trending(20)):
+        tl = t.lower()
+        if tl.startswith(qn) and tl != qn:
+            offer(t, 960 - i * 5)
     # 5) Mashhoor site naam par aam iraade wale sujhav
     top = sorted(found.values(), key=lambda x: -x[1])
     if top and " " not in qn and len(qn) >= 3:
@@ -1412,6 +1506,11 @@ def suggest(q: str = Query("", max_length=100), limit: int = 8):
         headers={"Cache-Control": "public, max-age=300"})
 
 
+@app.get("/trending")
+def trending():
+    return {"trending": get_trending(10)}
+
+
 SEARCH_CACHE: dict = {}
 
 @app.get("/search")
@@ -1420,6 +1519,7 @@ def search(q: str = Query(..., min_length=1), limit: int = 20,
            country: str = ""):
     q = q[:500]
     limit = max(1, min(limit, 100))
+    _track_trending_bg(q)
     cache_key = (re.sub(r"\s+", " ", q.strip().lower()),
                  limit, country.lower())
     if cache_key in SEARCH_CACHE:
@@ -1461,6 +1561,10 @@ def _search_uncached(q: str, limit: int = 20, country: str = ""):
             for t in dict.fromkeys(expanded_tokens):
                 if t in v["hay"]:
                     score += 2 if t in v["title_lower"] else 1
+                    # Partial word: "hosp" -> hospital (startswith boost)
+                    if len(t) >= 3 and t not in v["hay_words"] and \
+                            any(w.startswith(t) for w in v["hay_words"]):
+                        score += 1.5
                     if score >= 14:
                         score = 14
                         break
@@ -1670,6 +1774,10 @@ def _search_uncached(q: str, limit: int = 20, country: str = ""):
         for t in uniq_tokens:
             if t in hay:
                 score += 2 if t in title_lower else 1
+                # Partial word: "hosp" -> hospital (startswith boost)
+                if len(t) >= 3 and t not in v["hay_words"] and \
+                        any(w.startswith(t) for w in v["hay_words"]):
+                    score += 1.5
                 if score >= 14:
                     score = 14
                     break
