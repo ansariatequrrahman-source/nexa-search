@@ -1949,6 +1949,27 @@ def ai_answer(q: str = Query(..., min_length=1), lang: str = "auto"):
         return JSONResponse(
             {"error": "AI key abhi nahi lagi"}, status_code=503)
     top = search(q=q, limit=3)["results"]
+    # Agar local index me 2 se kam results milein to live web se context lao
+    # (DuckDuckGo Instant Answer; sahi API URL, user ke piece ka URL adhoora tha)
+    if len(top) < 2:
+        try:
+            import urllib.parse
+            ddg_url = ("https://api.duckduckgo.com/?format=json"
+                       "&no_html=1&skip_disambig=1&q="
+                       + urllib.parse.quote(q))
+            req_w = urllib.request.Request(
+                ddg_url, headers={"User-Agent": "NexaSearch/1.0"})
+            with urllib.request.urlopen(req_w, timeout=4) as res_w:
+                wdata = json.loads(res_w.read().decode())
+            if wdata.get("AbstractText"):
+                top.append({
+                    "title": wdata.get("Heading", q),
+                    "url": wdata.get("AbstractURL",
+                                     "https://duckduckgo.com"),
+                    "snippet": wdata["AbstractText"][:250],
+                })
+        except Exception:
+            pass
     context = "\n".join(
         f"[{i + 1}] {r['title']}: {r['snippet'][:100]}"
         for i, r in enumerate(top))
