@@ -703,6 +703,7 @@ _COMMON_WORDS = {
     "customer", "number", "recharge", "bill", "payment", "apply",
     "form", "admission", "course", "learn", "study", "english",
     "hindi", "urdu", "arabic", "image", "picture", "editor",
+    "app", "apps", "editing", "tool", "tools", "software",
     "maker", "generator", "converter", "calculator", "calendar",
     "clock", "time", "date", "day", "year", "world", "people",
 }
@@ -1340,7 +1341,23 @@ def suggest_queries(q: str, limit: int = 8) -> list:
         elif not roman_query and len(tokens) >= 2 and \
                 tokens[-1] in ("price", "buy"):
             offer(qn + " online", 400)
+    # 3b) Sirf poori query se match hone wale ya relevant
+    #     suggestions do ("editing app" par "editing apple app
+    #     store" jaisa galat jod band) - user piece 2026-12-18
+    if len(found) < 4 and len(tokens) >= 2:
+        for text, w in _prefix_matches(tokens[0]):
+            if qn in text.lower() and text.lower() != qn:
+                offer(text, w - 30)
+    # English tool query par relevant tail: "editing app" ->
+    # best editing app / editing app download (galat jod nahi)
+    if not roman_query and len(tokens) >= 2 and \
+            tokens[-1] in ("app", "apps", "tool", "tools"):
+        offer("best " + qn, 430)
+        offer(qn + " download", 420)
+        offer(qn + " free", 410)
     # 4) Spelling galat ho to sahi shabd ke sujhav: yutu -> youtube
+    #    ("app" jaisa poora shabd _COMMON_WORDS me hai, isliye
+    #    usse "apple" jaisa galat vistaar nahi hota)
     if len(found) < 4 and len(last) >= 3 and last not in _COMMON_WORDS:
         fixed = _SPELL_FIX.get(last, "")
         if not fixed:
