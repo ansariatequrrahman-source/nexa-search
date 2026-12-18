@@ -98,6 +98,62 @@ TOPICS["ar"] += ["الرياض السعودية حي","جدة مكة المدي�
  "السعودية بنك مال وظيفة","الحج العمرة مكة","القرآن تفسير ترجمة",
  "الحديث صحيح البخاري","رمضان عيد صلاة دعاء","طعام عربي وصفة","كرة قدم السعودية نادي"]
 
+# Batch 2026-12-18: India sabse zyada, phir Pakistan, Saudi/Arab, World
+TOPICS["en"] += [
+ "Indian railway station Uttar Pradesh","Indian railway station Maharashtra",
+ "Indian railway station Bihar","Indian railway station West Bengal",
+ "Indian railway station Tamil Nadu","Indian railway station Rajasthan",
+ "Indian town municipality","Indian village panchayat","Indian river tributary dam",
+ "Indian lake reservoir waterfall","Indian mountain pass valley",
+ "Indian national park tiger reserve","Indian bird sanctuary wetland",
+ "Indian university private college","Indian polytechnic institute diploma",
+ "Indian nursing college pharmacy","Indian law college court judge",
+ "Indian agricultural university research","Indian science research institute",
+ "Indian government department ministry","Indian public sector company PSU",
+ "Indian cooperative bank rural","Indian microfinance loan scheme",
+ "Indian women self help group scheme","Indian youth skill development scheme",
+ "Indian digital payment UPI app","Indian food delivery app company",
+ "Indian cab ride app company","Indian travel booking website company",
+ "Indian online job portal company","Indian matrimony website company",
+ "Indian real estate property portal","Indian car bike automobile company",
+ "Indian textile garment industry","Indian pharmaceutical company medicine",
+ "Indian steel cement industry plant","Indian port shipping logistics",
+ "Indian film festival award","Indian music festival concert",
+ "Indian folk art painting craft","Indian handloom saree weaving",
+ "Indian street market bazaar shopping","Indian hill station tourist place",
+ "Indian beach tourist destination","Indian heritage site UNESCO",
+ "Indian cricket domestic tournament","Indian football club league player",
+ "Indian athlete sprinter marathon","Indian chess grandmaster player",
+ "Indian weightlifter wrestler medal","Indian tennis table tennis player",
+ # Pakistan
+ "Pakistani town tehsil district","Pakistan railway station Punjab Sindh",
+ "Pakistani college school education board","Pakistan agriculture crop canal",
+ "Pakistani textile industry export","Pakistan dam river Indus",
+ "Pakistani folk music sufi shrine","Pakistan tourist valley Gilgit Hunza",
+ "Pakistani television drama channel","Pakistan hockey squash player",
+ # Saudi / Arab / Islam
+ "Saudi Arabia town province region","Saudi Arabia mountain valley desert",
+ "Saudi Arabia museum heritage site","Saudi Arabia railway metro transport",
+ "Saudi Arabia port Red Sea city","Arab Gulf island tourism",
+ "Islamic scholar imam history","Mosque famous architecture world",
+ "Ramadan fasting iftar tradition","Eid festival celebration Muslim",
+ # World useful
+ "online education course learning platform","language translation dictionary tool",
+ "photo video editing mobile app","AI image generator tool website",
+ "resume CV builder job interview","personal finance saving investment",
+ "home workout exercise plan","healthy recipe breakfast lunch dinner",
+ "smartphone camera review technology","laptop computer buying guide",
+ "internet safety password privacy","space telescope planet discovery",
+]
+TOPICS["hi"] += ["भारत रेलवे स्टेशन शहर","भारत पहाड़ी पर्यटन स्थल",
+ "भारत राष्ट्रीय उद्यान वन्यजीव","भारत सरकारी विभाग मंत्रालय",
+ "भारत डिजिटल भुगतान ऐप","भारत फिल्म महोत्सव पुरस्कार",
+ "भारत लोक कला हस्तशिल्प","भारत क्रिकेट टूर्नामेंट टीम"]
+TOPICS["ur"] += ["پاکستان ریلوے اسٹیشن شہر","پاکستان زراعت فصل نہر",
+ "پاکستان سیاحت وادی پہاڑ","پاکستانی لوک موسیقی صوفی"]
+TOPICS["ar"] += ["السعودية متحف تراث موقع","السعودية سكة حديد نقل",
+ "الإسلام عالم إمام تاريخ","مسجد عمارة مشهورة عالم"]
+
 def api(lang,params):
     params={**params,"format":"json","formatversion":"2"}
     url=f"https://{lang}.wikipedia.org/w/api.php?"+urllib.parse.urlencode(params)
