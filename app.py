@@ -3740,6 +3740,31 @@ import xml.etree.ElementTree as _ET
 from concurrent.futures import ThreadPoolExecutor as _ThreadPoolExecutor
 
 
+def _extract_rss_image(item):
+    # 1. Standard media / enclosure / custom image tags
+    for elem in item.iter():
+        tag = elem.tag.split("}")[-1].lower()
+        if tag in ("thumbnail", "content", "enclosure", "image", "storyimage", "fullimage"):
+            u = (elem.attrib.get("url") or elem.attrib.get("href") or (elem.text or "")).strip()
+            if u.startswith("//"):
+                u = "https:" + u
+            if u.startswith("http"):
+                return u
+    # 2. Description / content HTML ke andar <img src="...">
+    for field in ("description",
+                  "{http://purl.org/rss/1.0/modules/content/}encoded",
+                  "{http://purl.org}encoded"):
+        raw = item.findtext(field) or ""
+        m = re.search(r'<img[^>]+src=["\']([^"\']+)["\']', raw, re.I)
+        if m:
+            u = m.group(1).strip()
+            if u.startswith("//"):
+                u = "https:" + u
+            if u.startswith("http"):
+                return u
+    return ""
+
+
 def _fetch_single_feed(feed_info):
     source_name, urls = feed_info
     if isinstance(urls, str):
@@ -3753,13 +3778,7 @@ def _fetch_single_feed(feed_info):
             for item in root.findall(".//item")[:8]:
                 title = (item.findtext("title") or "").strip()
                 link = (item.findtext("link") or "").strip()
-                img = ""
-                for elem in item.iter():
-                    if elem.tag.endswith(("thumbnail", "content", "enclosure")):
-                        u = elem.attrib.get("url", "")
-                        if u.startswith("http"):
-                            img = u
-                            break
+                img = _extract_rss_image(item)
                 if title and link.startswith("http"):
                     out.append({
                         "title": title,
