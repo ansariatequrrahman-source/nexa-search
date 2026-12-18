@@ -1660,6 +1660,206 @@ def _apply_recommend(results: list, brain: dict, limit: int) -> list:
     return (curated + rest + junk)[:limit]
 
 
+# ---- Upcoming movies: all-world Wikipedia lists ----
+# "upcoming movies / aane wali movies / nayi movies 2026" par
+# Wikipedia ki saal-wali film lists sabse upar: generic query par
+# all-world list pehle, desh/bhasha naam ho to wahi list pehle.
+# Har URL en.wikipedia.org par 200 verify karke joda gaya hai
+# (2026-12-18); jo page hai hi nahi (Turkish/Egyptian/Arabic/
+# Punjabi/German/Italian 2026) wo nahi joda — unke liye all-world
+# list hi upar aati hai. Sirf jaankari wale page, koi piracy nahi.
+_UPCOMING_PAGES = {
+    "world26": ("Upcoming Movies 2026 - All World Films (Wikipedia)",
+        "https://en.wikipedia.org/wiki/2026_in_film",
+        "2026 ki all world upcoming movies aur films ki poori list Wikipedia par - Hollywood, Bollywood, Indian, Pakistani, Korean, Japanese aur duniya bhar ki aane wali movies release date ke saath."),
+    "world27": ("Upcoming Movies 2027 - All World Films (Wikipedia)",
+        "https://en.wikipedia.org/wiki/2027_in_film",
+        "2027 ki all world upcoming movies aur films ki list Wikipedia par - duniya bhar ki aane wali movies release date ke saath."),
+    "indian26": ("Upcoming Indian Movies 2026 (Wikipedia)",
+        "https://en.wikipedia.org/wiki/List_of_Indian_films_of_2026",
+        "2026 ki upcoming Indian movies ki list Wikipedia par - Hindi, Tamil, Telugu, Malayalam, Kannada sab bhasha ki aane wali Indian films."),
+    "hindi26": ("Upcoming Hindi Movies 2026 - Bollywood (Wikipedia)",
+        "https://en.wikipedia.org/wiki/List_of_Hindi_films_of_2026",
+        "2026 ki upcoming Hindi Bollywood movies ki list Wikipedia par - aane wali Hindi films release date ke saath."),
+    "american26": ("Upcoming Hollywood Movies 2026 (Wikipedia)",
+        "https://en.wikipedia.org/wiki/List_of_American_films_of_2026",
+        "2026 ki upcoming Hollywood American movies ki list Wikipedia par - aane wali English films release date ke saath."),
+    "pakistani26": ("Upcoming Pakistani Movies 2026 (Wikipedia)",
+        "https://en.wikipedia.org/wiki/List_of_Pakistani_films_of_2026",
+        "2026 ki upcoming Pakistani Urdu movies ki list Wikipedia par - aane wali Pakistani films."),
+    "british26": ("Upcoming British Movies 2026 (Wikipedia)",
+        "https://en.wikipedia.org/wiki/List_of_British_films_of_2026",
+        "2026 ki upcoming British UK movies ki list Wikipedia par."),
+    "korean26": ("Upcoming Korean Movies 2026 (Wikipedia)",
+        "https://en.wikipedia.org/wiki/List_of_South_Korean_films_of_2026",
+        "2026 ki upcoming South Korean movies ki list Wikipedia par - aane wali Korean films."),
+    "japanese26": ("Upcoming Japanese Movies 2026 (Wikipedia)",
+        "https://en.wikipedia.org/wiki/List_of_Japanese_films_of_2026",
+        "2026 ki upcoming Japanese movies aur anime films ki list Wikipedia par."),
+    "chinese26": ("Upcoming Chinese Movies 2026 (Wikipedia)",
+        "https://en.wikipedia.org/wiki/List_of_Chinese_films_of_2026",
+        "2026 ki upcoming Chinese movies ki list Wikipedia par."),
+    "bangladeshi26": ("Upcoming Bangladeshi Movies 2026 (Wikipedia)",
+        "https://en.wikipedia.org/wiki/List_of_Bangladeshi_films_of_2026",
+        "2026 ki upcoming Bangladeshi movies ki list Wikipedia par."),
+    "tamil26": ("Upcoming Tamil Movies 2026 (Wikipedia)",
+        "https://en.wikipedia.org/wiki/List_of_Tamil_films_of_2026",
+        "2026 ki upcoming Tamil movies ki list Wikipedia par - aane wali Tamil films."),
+    "telugu26": ("Upcoming Telugu Movies 2026 (Wikipedia)",
+        "https://en.wikipedia.org/wiki/List_of_Telugu_films_of_2026",
+        "2026 ki upcoming Telugu movies ki list Wikipedia par - aane wali Telugu films."),
+    "malayalam26": ("Upcoming Malayalam Movies 2026 (Wikipedia)",
+        "https://en.wikipedia.org/wiki/List_of_Malayalam_films_of_2026",
+        "2026 ki upcoming Malayalam movies ki list Wikipedia par."),
+    "kannada26": ("Upcoming Kannada Movies 2026 (Wikipedia)",
+        "https://en.wikipedia.org/wiki/List_of_Kannada_films_of_2026",
+        "2026 ki upcoming Kannada movies ki list Wikipedia par."),
+    "marathi26": ("Upcoming Marathi Movies 2026 (Wikipedia)",
+        "https://en.wikipedia.org/wiki/List_of_Marathi_films_of_2026",
+        "2026 ki upcoming Marathi movies ki list Wikipedia par."),
+    "bengali26": ("Upcoming Bengali Movies 2026 (Wikipedia)",
+        "https://en.wikipedia.org/wiki/List_of_Bengali_films_of_2026",
+        "2026 ki upcoming Bengali movies ki list Wikipedia par."),
+    "french26": ("Upcoming French Movies 2026 (Wikipedia)",
+        "https://en.wikipedia.org/wiki/List_of_French_films_of_2026",
+        "2026 ki upcoming French movies ki list Wikipedia par."),
+    "spanish26": ("Upcoming Spanish Movies 2026 (Wikipedia)",
+        "https://en.wikipedia.org/wiki/List_of_Spanish_films_of_2026",
+        "2026 ki upcoming Spanish movies ki list Wikipedia par."),
+    "philippine26": ("Upcoming Philippine Movies 2026 (Wikipedia)",
+        "https://en.wikipedia.org/wiki/List_of_Philippine_films_of_2026",
+        "2026 ki upcoming Philippine Filipino movies ki list Wikipedia par."),
+    "indian27": ("Upcoming Indian Movies 2027 (Wikipedia)",
+        "https://en.wikipedia.org/wiki/List_of_Indian_films_of_2027",
+        "2027 ki upcoming Indian movies ki list Wikipedia par - aane wali Indian films."),
+    "hindi27": ("Upcoming Hindi Movies 2027 - Bollywood (Wikipedia)",
+        "https://en.wikipedia.org/wiki/List_of_Hindi_films_of_2027",
+        "2027 ki upcoming Hindi Bollywood movies ki list Wikipedia par."),
+    "american27": ("Upcoming Hollywood Movies 2027 (Wikipedia)",
+        "https://en.wikipedia.org/wiki/List_of_American_films_of_2027",
+        "2027 ki upcoming Hollywood American movies ki list Wikipedia par."),
+    "animated27": ("Upcoming Animated Movies 2027 (Wikipedia)",
+        "https://en.wikipedia.org/wiki/List_of_animated_films_of_2027",
+        "2027 ki upcoming animated cartoon movies ki list Wikipedia par."),
+}
+_UPCOMING_GENERIC = ["world26", "indian26", "hindi26", "american26",
+                     "pakistani26", "british26", "korean26",
+                     "japanese26", "chinese26", "bangladeshi26"]
+_UPCOMING_GENERIC27 = ["world27", "indian27", "hindi27",
+                       "american27", "animated27", "world26",
+                       "indian26", "hindi26", "american26",
+                       "pakistani26"]
+# Query me ye shabd aaye to wahi desh/bhasha ki list pehle.
+_UPCOMING_SPECIFIC = [
+    (("hindi", "bollywood"), "hindi"),
+    (("tamil",), "tamil26"), (("telugu",), "telugu26"),
+    (("malayalam",), "malayalam26"), (("kannada",), "kannada26"),
+    (("marathi",), "marathi26"), (("bengali",), "bengali26"),
+    (("indian", "india"), "indian"),
+    (("hollywood", "american", "america", "usa"), "american"),
+    (("pakistani", "pakistan", "urdu"), "pakistani26"),
+    (("korean", "korea"), "korean26"),
+    (("japanese", "japan", "anime"), "japanese26"),
+    (("chinese", "china"), "chinese26"),
+    (("british", "uk", "england"), "british26"),
+    (("bangladeshi", "bangladesh"), "bangladeshi26"),
+    (("french", "france"), "french26"),
+    (("spanish", "spain"), "spanish26"),
+    (("philippine", "filipino", "philippines"), "philippine26"),
+    (("animated", "animation", "cartoon"), "animated"),
+]
+
+
+# Shah Rukh Khan ki upcoming film "King" (Siddharth Anand, Suhana
+# Khan) — Wikipedia page 200 verify kiya gaya. Sirf movie-intent
+# query par upar aaye; bare "king" par nahi (wo aam search rahe).
+_KING_PAGE = (
+    "King Movie 2026 - Shah Rukh Khan Upcoming Film (Wikipedia)",
+    "https://en.wikipedia.org/wiki/King_(2026_film)",
+    "King movie - Shah Rukh Khan (SRK) ki upcoming Hindi action "
+    "thriller film, director Siddharth Anand, Suhana Khan, "
+    "Abhishek Bachchan, Deepika Padukone. King film 2026 release, "
+    "cast aur jaankari Wikipedia par.")
+
+
+def _detect_king_movie(corrected_q: str, corrected_tokens: list):
+    tokset = set(corrected_tokens)
+    srk = ("shah rukh" in corrected_q or "shahrukh" in corrected_q
+           or "srk" in tokset)
+    movie_word = bool(tokset & {"movie", "movies", "film", "films"})
+    king_intent = "king" in tokset and (
+        movie_word or srk or "upcoming" in tokset
+        or "2026" in tokset)
+    srk_upcoming = srk and (
+        "upcoming" in tokset or "aane wali" in corrected_q
+        or "aane wala" in corrected_q
+        or (bool(tokset & {"nayi", "naye", "new"}) and movie_word))
+    if not (king_intent or srk_upcoming):
+        return None
+    sites = [_KING_PAGE, _UPCOMING_PAGES["hindi26"],
+             _UPCOMING_PAGES["indian26"], _UPCOMING_PAGES["world26"]]
+    expansion = ("king movie shah rukh khan srk upcoming film 2026 "
+                 "siddharth anand suhana khan wikipedia")
+    return ("king_movie", "King movie Shah Rukh Khan",
+            expansion, sites)
+
+
+def _detect_upcoming_movies(corrected_q: str, corrected_tokens: list):
+    """Upcoming-movie query pehchano. Return recommend-jaisa tuple
+    (category, label, expansion, sites) ya None. Sirf upcoming /
+    aane wali / nayi / saal-list wali query par lage — 'King movie'
+    jaisi aam movie search par nahi."""
+    tokset = set(corrected_tokens)
+    ql = " " + corrected_q + " "
+    movie_word = bool(tokset & {"movie", "movies", "film", "films",
+                                 "picture"})
+    if not movie_word:
+        return None
+    year27 = "2027" in tokset
+    year = bool(tokset & {"2026", "2027"})
+    trigger = (
+        "upcoming" in tokset
+        or "aane wali" in corrected_q or "aane wala" in corrected_q
+        or "aane wale" in corrected_q
+        or bool(tokset & {"nayi", "naye"}) 
+        or ("new" in tokset and (year or "list" in tokset))
+        or (year and bool(tokset & {"list", "release", "releases",
+                                     "releasing"}))
+        or "release date" in corrected_q and year
+    )
+    if not trigger:
+        return None
+    specific = ""
+    for words, key in _UPCOMING_SPECIFIC:
+        if tokset & set(words):
+            specific = key
+            break
+    keys = []
+    if specific == "hindi":
+        keys.append("hindi27" if year27 else "hindi26")
+    elif specific == "indian":
+        keys.append("indian27" if year27 else "indian26")
+    elif specific == "american":
+        keys.append("american27" if year27 else "american26")
+    elif specific == "animated":
+        keys.append("animated27")
+    elif specific:
+        keys.append(specific)
+    keys += _UPCOMING_GENERIC27 if year27 else _UPCOMING_GENERIC
+    seen, sites = set(), []
+    for k in keys:
+        if k in seen or k not in _UPCOMING_PAGES:
+            continue
+        seen.add(k)
+        sites.append(_UPCOMING_PAGES[k])
+        if len(sites) >= 10:
+            break
+    label = "upcoming movies 2027" if year27 else "upcoming movies 2026"
+    expansion = ("upcoming movies films wikipedia list release dates "
+                 "all world aane wali movies nayi movies")
+    return ("upcoming_movies", label, expansion, sites)
+
+
 _GENERIC_STEMS = {
     "download", "watch", "free", "online", "news", "live", "best",
     "top", "india", "world", "home", "search", "video", "movie",
@@ -1907,8 +2107,12 @@ def understand_query(q: str) -> dict:
     is_question = bool(set(raw) & _QUESTION_WORDS) or q.strip().endswith("?")
     if is_question:
         intents.append("question")
+    # Upcoming movies: Wikipedia all-world list pehle (recommend
+    # se pehle, taaki "best upcoming movies" par bhi list aaye)
     # Recommendation intent: "best X" / "X wala app" par curated tools
-    recommend = _detect_recommend(corrected_q, corrected)
+    recommend = _detect_king_movie(corrected_q, corrected) \
+        or _detect_upcoming_movies(corrected_q, corrected) \
+        or _detect_recommend(corrected_q, corrected)
     recommend_cat, recommend_label, recommend_sites = "", "", []
     if recommend:
         recommend_cat, recommend_label, _rexp, recommend_sites = recommend
@@ -1955,7 +2159,19 @@ def understand_query(q: str) -> dict:
             _r = entity[0] + " " + _t
             if _r != base and _r not in related:
                 related.append(_r)
-    if recommend_cat:
+    if recommend_cat == "king_movie":
+        for r in ("king movie shah rukh khan",
+                  "shah rukh khan upcoming movie",
+                  "upcoming hindi movies", "upcoming movies"):
+            if r != base and r not in related:
+                related.append(r)
+    elif recommend_cat == "upcoming_movies":
+        for r in ("upcoming movies", "upcoming hindi movies",
+                  "hollywood upcoming movies", "aane wali movies",
+                  "2026 movies list"):
+            if r != base and r not in related:
+                related.append(r)
+    elif recommend_cat:
         for r in ("best " + recommend_label,
                   "free " + recommend_label,
                   recommend_label + " download"):
@@ -2015,6 +2231,8 @@ _POPULAR_SEARCHES = [
     "breaking bad cast", "stranger things cast",
     "squid game season 2", "mirzapur season 3",
     "movie download", "new movie 2026", "bollywood movie",
+    "upcoming movies", "aane wali movies", "upcoming hindi movies",
+    "hollywood upcoming movies", "2026 movies list",
     "web series watch online", "hotstar", "netflix", "prime video",
     "gaana download", "new song 2026", "mp3 song download",
     "photo editing app", "video editing app", "logo banana hai",
@@ -2046,6 +2264,9 @@ _FRESH_TOKENS = {
 }
 _FRESH_PHRASES = (
     "live score", "live match", "live cricket", "live news",
+    "upcoming movie", "upcoming movies", "aane wali movie",
+    "king movie", "srk upcoming", "shah rukh khan upcoming",
+    "aane wali movies", "nayi movies", "new movies 2026",
     "gold price", "silver price", "petrol price", "diesel price",
     "dollar rate", "riyal rate", "exchange rate", "stock price",
     "share price", "prayer time", "abhi ka", "current price",
@@ -2056,7 +2277,12 @@ def _is_fresh_query(q: str) -> bool:
     qn = _WS_RE.sub(" ", (q or "").strip().lower())
     if not qn:
         return False
-    if set(tokenize(qn)) & _FRESH_TOKENS:
+    toks = set(tokenize(qn))
+    if toks & _FRESH_TOKENS:
+        return True
+    # Upcoming movies time-sensitive: list badalti rehti hai
+    if "upcoming" in toks and toks & {"movie", "movies", "film",
+                                       "films"}:
         return True
     return any(ph in qn for ph in _FRESH_PHRASES)
 
