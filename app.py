@@ -3254,6 +3254,29 @@ def _search_uncached(q: str, limit: int = 20, country: str = ""):
         deduped.append(r)
     _boosted = _apply_click_boosts(deduped, q)
     results = _apply_recommend(deduped, brain, limit)
+    # Near-me: sabse upar Google Maps result — touch karte hi Maps
+    # khule (app https maps link ko Maps/web me kholta hai, geo bhi
+    # external hai). Server-side hai, naya version nahi chahiye.
+    if "near_me" in brain.get("intents", []):
+        import urllib.parse as _up2
+        _term, _filt, _cat2 = _normalize_place_query(q)
+        _mq = (_term or q.strip()) + " near me"
+        _murl = ("https://www.google.com/maps/search/?api=1&query=" +
+                 _up2.quote_plus(_mq))
+        _hing = any(w in q.lower() for w in
+                    ("paas", "nazdeek", "dukaan", "medical"))
+        _maps_res = {
+            "title": ("Google Maps me paas ki list dekho" if _hing
+                      else "See nearby places on Google Maps"),
+            "url": _murl,
+            "snippet": ("Touch karo — Google Maps me paas ki jagah, "
+                        "distance aur directions milenge." if _hing
+                        else "Tap to open Google Maps with nearby "
+                             "places, distance and directions."),
+            "score": 999.0, "own": True}
+        results = [_maps_res] + [r for r in results
+                                 if _norm_url_key(r["url"]) !=
+                                 _norm_url_key(_murl)]
     related = list(brain["related"])
     if len(related) < 6 and len(q.split()) <= 3:
         for s_ in suggest_queries(q, 10):
@@ -4031,7 +4054,13 @@ def places(q: str = Query(..., min_length=1), lat: float = 0, lon: float = 0):
             f"{_pl['lat']},{_pl['lon']}")
         _pl["maps_url"] = (
             "https://www.google.com/maps/search/?api=1&query=" +
-            urllib.parse.quote_plus(_pl["name"]))
+            urllib.parse.quote_plus(
+                f"{_pl['name']} {_pl['lat']},{_pl['lon']}"))
+        # url = geo link: Android par touch karte hi Maps app khulta
+        # hai (app geo: ko external bhejta hai); maps_url web fallback.
+        _pl["url"] = (f"geo:{_pl['lat']},{_pl['lon']}?q=" +
+                      urllib.parse.quote_plus(
+                          f"{_pl['name']} {_pl['lat']},{_pl['lon']}"))
     result = {"query":q,"count":len(out[:8]),"places":out[:8],
               "category":_cat,"need_location":False}
     if result["count"]:
