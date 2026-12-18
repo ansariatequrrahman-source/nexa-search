@@ -2061,11 +2061,11 @@ def _is_fresh_query(q: str) -> bool:
     return any(ph in qn for ph in _FRESH_PHRASES)
 
 def _is_popular_query(q: str) -> bool:
-    # Sirf memory me maujood list; iske liye Redis/network nahi chhoote
+    # Sirf tay-shuda popular list ko sabse lambi cache. Trending
+    # query (maslan kisi shakhs ka naam, khabar bhari) ko aam
+    # evergreen wali 15 minute cache milti hai, 1 ghanta nahi.
     qn = _WS_RE.sub(" ", (q or "").strip().lower())
-    if qn in _POPULAR_SET:
-        return True
-    return qn in {t.lower() for t in _trending_cache.get("items", [])}
+    return qn in _POPULAR_SET
 
 def _search_cache_policy(q: str, count: int = -1):
     """(memory_ttl, Cache-Control) query ki taazgi ke hisab se."""
