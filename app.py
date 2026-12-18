@@ -3741,32 +3741,37 @@ from concurrent.futures import ThreadPoolExecutor as _ThreadPoolExecutor
 
 
 def _fetch_single_feed(feed_info):
-    source_name, url = feed_info
-    out = []
-    try:
-        req = _urlreq.Request(url, headers={"User-Agent": "Mozilla/5.0 (compatible; NexaSearch/1.0)"})
-        xml_bytes = _urlreq.urlopen(req, timeout=8).read()
-        root = _ET.fromstring(xml_bytes)
-        for item in root.findall(".//item")[:8]:
-            title = (item.findtext("title") or "").strip()
-            link = (item.findtext("link") or "").strip()
-            img = ""
-            for elem in item.iter():
-                if elem.tag.endswith(("thumbnail", "content", "enclosure")):
-                    u = elem.attrib.get("url", "")
-                    if u.startswith("http"):
-                        img = u
-                        break
-            if title and link.startswith("http"):
-                out.append({
-                    "title": title,
-                    "url": link,
-                    "source": source_name,
-                    "image": img,
-                })
-    except Exception:
-        pass
-    return out
+    source_name, urls = feed_info
+    if isinstance(urls, str):
+        urls = [urls]
+    for url in urls:
+        out = []
+        try:
+            req = _urlreq.Request(url, headers={"User-Agent": "Mozilla/5.0 (compatible; NexaSearch/1.0)"})
+            xml_bytes = _urlreq.urlopen(req, timeout=8).read()
+            root = _ET.fromstring(xml_bytes)
+            for item in root.findall(".//item")[:8]:
+                title = (item.findtext("title") or "").strip()
+                link = (item.findtext("link") or "").strip()
+                img = ""
+                for elem in item.iter():
+                    if elem.tag.endswith(("thumbnail", "content", "enclosure")):
+                        u = elem.attrib.get("url", "")
+                        if u.startswith("http"):
+                            img = u
+                            break
+                if title and link.startswith("http"):
+                    out.append({
+                        "title": title,
+                        "url": link,
+                        "source": source_name,
+                        "image": img,
+                    })
+        except Exception:
+            out = []
+        if out:
+            return out
+    return []
 
 
 @app.get("/news")
@@ -3775,7 +3780,7 @@ def get_discover_news():
     feeds = [
         ("BBC News", "https://feeds.bbci.co.uk/news/world/rss.xml"),
         ("NDTV", "https://feeds.feedburner.com/ndtvnews-top-stories"),
-        ("Arab News", "https://www.arabnews.com/rss.xml"),
+        ("Arab News", ["https://www.arabnews.com/rss.xml", "https://www.arabnews.pk/rss.xml"]),
     ]
     with _ThreadPoolExecutor(max_workers=3) as pool:
         buckets = list(pool.map(_fetch_single_feed, feeds))
