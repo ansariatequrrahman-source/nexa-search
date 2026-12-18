@@ -2158,6 +2158,17 @@ _SYNONYMS = {
     "tasveer": ["photo", "image", "wallpaper"],
     "mustashfa": ["hospital", "clinic"],
     "matam": ["restaurant", "food"],
+    "dukaan": ["shop", "store", "supermarket"],
+    "dukan": ["shop", "store", "supermarket"],
+    "medical": ["pharmacy", "medicine", "chemist"],
+    "dawa": ["pharmacy", "medicine"],
+    "dawai": ["pharmacy", "medicine"],
+    "dawakhana": ["pharmacy", "medicine"],
+    "khana": ["restaurant", "food"],
+    "masjid": ["mosque"],
+    "petrol": ["fuel", "petrol station"],
+    "bazaar": ["market", "shop"],
+    "bazar": ["market", "shop"],
 }
 
 _KNOWN_VOCAB = [
@@ -2197,7 +2208,11 @@ def smart_understand_query(q: str):
     # 3. Intent detection
     intent = "general"
     if any(k in ql for k in ["near me", "nearby", "nazdeek", "paas",
-                             "hospital", "bank", "atm", "restaurant"]):
+                             "hospital", "bank", "atm", "restaurant",
+                             "dukaan", "dukan", "medical", "pharmacy",
+                             "clinic", "shop", "store", "market",
+                             "masjid", "mosque", "hotel", "petrol",
+                             "mustashfa", "matam", "dawa", "khana"]):
         intent = "local"
     elif any(k in ql for k in ["price", "buy", "sasta", "review",
                                "specs", "mobile", "phone"]):
@@ -2295,6 +2310,17 @@ def understand_query(q: str) -> dict:
             intents.append("food")
             extra += "restaurant food delivery order".split()
             boost_hosts += ["zomato", "swiggy", "talabat"]
+        if set(corrected) & {"dukaan", "dukan", "shop", "store",
+                             "market", "bazaar", "bazar"}:
+            extra += "shop store supermarket grocery market".split()
+            boost_kw += ["shop", "store", "supermarket", "grocery"]
+        if set(corrected) & {"medical", "pharmacy", "dawa", "dawai",
+                             "dawakhana", "chemist"}:
+            if "health" not in intents:
+                intents.append("health")
+            extra += "pharmacy medicine chemist medical store".split()
+            boost_kw += ["pharmacy", "medicine", "chemist"]
+            boost_hosts += ["apollo", "1mg", "pharmeasy", "netmeds"]
     elif smart["intent"] == "shopping":
         extra += "buy online shopping price offer".split()
         boost_kw += ["shopping", "buy", "price", "store"]
@@ -3801,6 +3827,71 @@ async def ingest(payload: dict):
 
 _PLACES_CACHE: dict = {}
 
+_PLACE_CATEGORIES = {
+    "hospital": ("hospital", '[amenity~"hospital|clinic"]'),
+    "clinic": ("clinic", '[amenity~"clinic|hospital"]'),
+    "mustashfa": ("hospital", '[amenity~"hospital|clinic"]'),
+    "restaurant": ("restaurant", '[amenity~"restaurant|fast_food|cafe"]'),
+    "matam": ("restaurant", '[amenity~"restaurant|fast_food|cafe"]'),
+    "khana": ("restaurant", '[amenity~"restaurant|fast_food|cafe"]'),
+    "cafe": ("cafe", '[amenity="cafe"]'),
+    "dukaan": ("shop", '[shop]'),
+    "dukan": ("shop", '[shop]'),
+    "shop": ("shop", '[shop]'),
+    "store": ("store", '[shop]'),
+    "market": ("supermarket", '[shop~"supermarket|convenience|mall"]'),
+    "bazaar": ("market", '[shop]'),
+    "bazar": ("market", '[shop]'),
+    "supermarket": ("supermarket", '[shop="supermarket"]'),
+    "medical": ("pharmacy", '[amenity="pharmacy"]'),
+    "pharmacy": ("pharmacy", '[amenity="pharmacy"]'),
+    "chemist": ("pharmacy", '[amenity="pharmacy"]'),
+    "dawa": ("pharmacy", '[amenity="pharmacy"]'),
+    "dawai": ("pharmacy", '[amenity="pharmacy"]'),
+    "dawakhana": ("pharmacy", '[amenity="pharmacy"]'),
+    "atm": ("atm", '[amenity="atm"]'),
+    "bank": ("bank", '[amenity="bank"]'),
+    "hotel": ("hotel", '[tourism="hotel"]'),
+    "masjid": ("mosque", '[amenity="place_of_worship"]'),
+    "mosque": ("mosque", '[amenity="place_of_worship"]'),
+    "petrol": ("petrol station", '[amenity="fuel"]'),
+    "fuel": ("fuel", '[amenity="fuel"]'),
+    "school": ("school", '[amenity="school"]'),
+    "gym": ("gym", '[leisure="fitness_centre"]'),
+    "salon": ("salon", '[shop="hairdresser"]'),
+    "barber": ("barber", '[shop="hairdresser"]'),
+    "bakery": ("bakery", '[shop="bakery"]'),
+    "park": ("park", '[leisure="park"]'),
+    "mall": ("mall", '[shop="mall"]'),
+    "dentist": ("dentist", '[amenity="dentist"]'),
+    "station": ("station", '[railway="station"]'),
+    "airport": ("airport", '[aeroway="aerodrome"]'),
+}
+_PLACE_STOP = {"near", "me", "nearby", "nazdeek", "paas", "aas", "mere",
+               "meri", "ki", "ka", "ke", "ko", "hai", "hain", "kahan",
+               "location", "address", "directions", "amenity", "shop=",
+               "tourism=", "leisure="}
+
+
+def _normalize_place_query(q: str):
+    """Hinglish near-me query -> (search term, overpass filter, category).
+    App purana ho tab bhi server samajh le: 'paas ki dukaan',
+    'medical paas', 'nazdeek restaurant', brand naam barkarar."""
+    words = re.findall(r"[a-z0-9]+", (q or "").lower())
+    cat_word = next((w for w in words if w in _PLACE_CATEGORIES), "")
+    term, filt = _PLACE_CATEGORIES.get(cat_word, ("", ""))
+    brand = [w for w in words
+             if w not in _PLACE_STOP and w != cat_word
+             and w not in _PLACE_CATEGORIES]
+    if brand and term:
+        search = " ".join(brand + [term])
+    elif brand:
+        search = " ".join(brand)
+    else:
+        search = term or " ".join(words)
+    return search.strip(), filt, term
+
+
 
 @app.get("/places")
 def places(q: str = Query(..., min_length=1), lat: float = 0, lon: float = 0):
@@ -3809,10 +3900,16 @@ def places(q: str = Query(..., min_length=1), lat: float = 0, lon: float = 0):
     import urllib.request, urllib.parse, json as _json, math
     import threading as _th
     from fastapi.responses import JSONResponse
+    _search, _osm_filter, _cat = _normalize_place_query(q)
     if not (-90 <= lat <= 90 and -180 <= lon <= 180) or \
             (lat == 0 and lon == 0):
-        return {"query": q, "count": 0, "places": []}
-    _ckey = (q.strip().lower(), round(lat, 3), round(lon, 3))
+        import urllib.parse as _up
+        return {"query": q, "count": 0, "places": [],
+                "need_location": True,
+                "message": "Location allow karo, paas ki list yahin aayegi.",
+                "maps_url": "https://www.google.com/maps/search/" +
+                _up.quote_plus((_search or q) + " near me")}
+    _ckey = (_search, round(lat, 3), round(lon, 3))
     _hit = _PLACES_CACHE.get(_ckey)
     if _hit and _time.time() - _hit[0] < 3600:
         return JSONResponse(
@@ -3829,7 +3926,7 @@ def places(q: str = Query(..., min_length=1), lat: float = 0, lon: float = 0):
     def _fetch_photon():
         try:
             url="https://photon.komoot.io/api/?"+urllib.parse.urlencode(
-                {"q":q,"lat":lat,"lon":lon,"limit":30})
+                {"q":_search,"lat":lat,"lon":lon,"limit":30})
             req=urllib.request.Request(url,headers=headers)
             data=_json.loads(urllib.request.urlopen(req,timeout=4).read())
             for f in data.get("features",[]):
@@ -3848,7 +3945,7 @@ def places(q: str = Query(..., min_length=1), lat: float = 0, lon: float = 0):
         try:
             vb=f"{lon-0.35},{lat+0.3},{lon+0.35},{lat-0.3}"
             url="https://nominatim.openstreetmap.org/search?"+urllib.parse.urlencode(
-                {"format":"jsonv2","limit":20,"q":q,"viewbox":vb,"bounded":1,
+                {"format":"jsonv2","limit":20,"q":_search,"viewbox":vb,"bounded":1,
                  "addressdetails":1})
             req=urllib.request.Request(url,headers=headers)
             data=_json.loads(urllib.request.urlopen(req,timeout=4).read())
@@ -3862,35 +3959,85 @@ def places(q: str = Query(..., min_length=1), lat: float = 0, lon: float = 0):
         except Exception:
             pass
 
+    _overpass = []
+
+    def _fetch_overpass():
+        if not _osm_filter:
+            return
+        try:
+            body = ("[out:json][timeout:4];("
+                    f"node{_osm_filter}(around:12000,{lat},{lon});"
+                    f"way{_osm_filter}(around:12000,{lat},{lon});"
+                    f"relation{_osm_filter}(around:12000,{lat},{lon});"
+                    ");out center 40;")
+            req = urllib.request.Request(
+                "https://overpass-api.de/api/interpreter",
+                data=urllib.parse.urlencode({"data": body}).encode(),
+                headers=headers)
+            data = _json.loads(
+                urllib.request.urlopen(req, timeout=5).read())
+            for el in data.get("elements", []):
+                tags = el.get("tags", {})
+                name = tags.get("name") or tags.get("name:en")
+                if not name:
+                    continue
+                ctr = el.get("center") or el
+                la, lo = ctr.get("lat"), ctr.get("lon")
+                if la is None or lo is None:
+                    continue
+                d = dist(lat, lon, la, lo)
+                if d > 60:
+                    continue
+                addr = ", ".join([x for x in [
+                    tags.get("addr:street"), tags.get("addr:city")]
+                    if x])
+                _overpass.append({
+                    "name": name, "lat": la, "lon": lo,
+                    "address": addr, "distance_km": round(d, 1),
+                    "type": tags.get("amenity") or tags.get("shop")
+                    or _cat})
+        except Exception:
+            pass
+
     _threads = [_th.Thread(target=_fetch_photon, daemon=True),
-                _th.Thread(target=_fetch_nominatim, daemon=True)]
+                _th.Thread(target=_fetch_nominatim, daemon=True),
+                _th.Thread(target=_fetch_overpass, daemon=True)]
     for _t in _threads:
         _t.start()
     for _t in _threads:
-        _t.join(timeout=5)
+        _t.join(timeout=6)
     out=[]; seen=set()
-    for _place in _photon + _nominatim:
+    for _place in _overpass + _photon + _nominatim:
         key=(_place["name"].lower(),round(_place["lat"],3),
              round(_place["lon"],3))
         if key in seen: continue
         seen.add(key)
         out.append(_place)
     # Apni local list (Khafji jaise area jahan free map data kam hai)
-    qwords=set(q.lower().split())
+    qwords=set(_search.lower().split()) | {_cat}
     for name, la, lo, addr, keys in LOCAL_PLACES:
         d=dist(lat,lon,la,lo)
         if d>60: continue
-        if qwords & set(keys.split()) or q.lower() in name.lower():
+        if qwords & set(keys.split()) or _search.lower() in name.lower():
             key=(name.lower(),round(la,3),round(lo,3))
             if key in seen: continue
             seen.add(key)
             out.append({"name":name,"lat":la,"lon":lo,"address":addr,
                         "distance_km":round(d,1),"type":"local"})
     out.sort(key=lambda x:x["distance_km"])
-    result = {"query":q,"count":len(out[:8]),"places":out[:8]}
-    if len(_PLACES_CACHE) >= 1000:
-        _PLACES_CACHE.clear()
-    _PLACES_CACHE[_ckey] = (_time.time(), result)
+    for _pl in out[:8]:
+        _pl["directions_url"] = (
+            "https://www.google.com/maps/dir/?api=1&destination="
+            f"{_pl['lat']},{_pl['lon']}")
+        _pl["maps_url"] = (
+            "https://www.google.com/maps/search/?api=1&query=" +
+            urllib.parse.quote_plus(_pl["name"]))
+    result = {"query":q,"count":len(out[:8]),"places":out[:8],
+              "category":_cat,"need_location":False}
+    if result["count"]:
+        if len(_PLACES_CACHE) >= 1000:
+            _PLACES_CACHE.clear()
+        _PLACES_CACHE[_ckey] = (_time.time(), result)
     return JSONResponse(
         result,
         headers={"Cache-Control": "public, max-age=600, "
