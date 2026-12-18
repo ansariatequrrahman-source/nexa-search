@@ -3744,8 +3744,8 @@ def _fetch_single_feed(feed_info):
     source_name, url = feed_info
     out = []
     try:
-        req = _urlreq.Request(url, headers={"User-Agent": "NexaSearch/1.0"})
-        xml_bytes = _urlreq.urlopen(req, timeout=3.5).read()
+        req = _urlreq.Request(url, headers={"User-Agent": "Mozilla/5.0 (compatible; NexaSearch/1.0)"})
+        xml_bytes = _urlreq.urlopen(req, timeout=8).read()
         root = _ET.fromstring(xml_bytes)
         for item in root.findall(".//item")[:8]:
             title = (item.findtext("title") or "").strip()
