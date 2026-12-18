@@ -18,7 +18,7 @@ import re
 from datetime import date
 
 import numpy as np
-from fastapi import FastAPI, Query
+from fastapi import FastAPI, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from rank_bm25 import BM25Okapi
 
@@ -536,6 +536,10 @@ def live_count():
 @app.on_event("startup")
 def startup() -> None:
     load_index()
+    try:
+        _maybe_prewarm_bg()
+    except Exception:
+        pass
 
 
 @app.get("/")
@@ -1637,7 +1641,8 @@ def _apply_recommend(results: list, brain: dict, limit: int) -> list:
                 entry["url"] = url
                 entry["snippet"] = snippet
         else:
-            entry = {"title": title, "url": url, "snippet": snippet}
+            entry = {"title": title, "url": url,
+                     "snippet": snippet, "own": True}
         entry["score"] = round(9.9 - idx * 0.01, 4)
         curated.append(entry)
     rest, junk = [], []
@@ -2030,8 +2035,76 @@ _POPULAR_SEARCHES = [
     "calculator", "age calculator", "emi calculator",
     "translate hindi to english", "english to hindi meaning",
 ]
+# ---- Cache policy: fresh (news/score/weather) vs evergreen ----
+# Fresh query lambi cache nahi hoti (purani khabar/score na dikhe);
+# evergreen/popular query lambi CDN + memory cache se turant aati hai.
+_FRESH_TOKENS = {
+    "news", "latest", "today", "aaj", "khabar", "samachar", "taaza",
+    "breaking", "headline", "headlines", "weather", "mausam",
+    "score", "scores", "namaz", "azaan", "iftar", "sehri",
+    "sensex", "nifty", "bhav", "daam",
+}
+_FRESH_PHRASES = (
+    "live score", "live match", "live cricket", "live news",
+    "gold price", "silver price", "petrol price", "diesel price",
+    "dollar rate", "riyal rate", "exchange rate", "stock price",
+    "share price", "prayer time", "abhi ka", "current price",
+    "result today", "match today", "vs pakistan", "vs india",
+)
+
+def _is_fresh_query(q: str) -> bool:
+    qn = _WS_RE.sub(" ", (q or "").strip().lower())
+    if not qn:
+        return False
+    if set(tokenize(qn)) & _FRESH_TOKENS:
+        return True
+    return any(ph in qn for ph in _FRESH_PHRASES)
+
+def _is_popular_query(q: str) -> bool:
+    # Sirf memory me maujood list; iske liye Redis/network nahi chhoote
+    qn = _WS_RE.sub(" ", (q or "").strip().lower())
+    if qn in _POPULAR_SET:
+        return True
+    return qn in {t.lower() for t in _trending_cache.get("items", [])}
+
+def _search_cache_policy(q: str, count: int = -1):
+    """(memory_ttl, Cache-Control) query ki taazgi ke hisab se."""
+    if _is_fresh_query(q):
+        return 30, ("public, max-age=15, s-maxage=30, "
+                    "stale-while-revalidate=60")
+    if count == 0:
+        # Khaali result lamba cache nahi: naya ingest jaldi dikhe
+        return 60, ("public, max-age=30, s-maxage=60, "
+                    "stale-while-revalidate=120")
+    if _is_popular_query(q):
+        return 3600, ("public, max-age=300, s-maxage=3600, "
+                      "stale-while-revalidate=7200")
+    return 900, ("public, max-age=120, s-maxage=900, "
+                 "stale-while-revalidate=1800")
+
+def _etag_json(request, payload, cache_control):
+    """JSON + ETag: dobara validate par 304 (body nahi bhejta)."""
+    import hashlib
+    from fastapi.responses import JSONResponse, Response
+    body = json.dumps(payload, ensure_ascii=False,
+                      separators=(",", ":")).encode("utf-8")
+    etag = '"' + hashlib.sha1(body).hexdigest()[:20] + '"'
+    headers = {"Cache-Control": cache_control, "ETag": etag}
+    inm = ""
+    try:
+        inm = request.headers.get("if-none-match", "") if request else ""
+    except Exception:
+        inm = ""
+    if inm and etag in [t.strip() for t in inm.split(",")]:
+        return Response(status_code=304, headers=headers)
+    return Response(content=body, media_type="application/json",
+                    headers=headers)
+
+_POPULAR_SET = {p.lower() for p in _POPULAR_SEARCHES}
 _suggest_state = {"n": -1, "keys": [], "items": []}
-_SUGGEST_CACHE: dict = {}
+_SUGGEST_CACHE: dict = {}  # qn -> (time, [suggestions up to 20])
+_SUGGEST_CACHE_TTL = 1800
+_SUGGEST_CACHE_MAX = 5000
 
 
 def _build_suggest_index():
@@ -2125,8 +2198,9 @@ def suggest_queries(q: str, limit: int = 8) -> list:
             if len(merged) >= limit:
                 break
         return merged[:limit]
-    if qn in _SUGGEST_CACHE:
-        return _SUGGEST_CACHE[qn][:limit]
+    _hit = _SUGGEST_CACHE.get(qn)
+    if _hit and _time.time() - _hit[0] < _SUGGEST_CACHE_TTL:
+        return _hit[1][:limit]
     tokens = qn.split()
     roman_query = bool(set(tokens) & _ROMAN_SUGGEST_WORDS)
     found = {}  # lower -> (text, score)
@@ -2249,21 +2323,29 @@ def suggest_queries(q: str, limit: int = 8) -> list:
     # lekin mashhoor poora naam ("flipkart") pehle rahe
     if len(result) > 1 and qn not in _POPULAR_SEARCHES:
         result = [t for t in result if t.lower() != qn] or result
-    result = result[:limit]
-    if len(_SUGGEST_CACHE) >= 2000:
-        _SUGGEST_CACHE.clear()
-    _SUGGEST_CACHE[qn] = result
-    return result
+    # Poora (20 tak) cache karo, limit sirf return par lago:
+    # pehle chhota limit baad wale bade limit ko kaat deta tha
+    result = result[:20]
+    while len(_SUGGEST_CACHE) >= _SUGGEST_CACHE_MAX:
+        _SUGGEST_CACHE.pop(next(iter(_SUGGEST_CACHE)), None)
+    _SUGGEST_CACHE[qn] = (_time.time(), result)
+    return result[:limit]
 
 
 @app.get("/suggest")
-def suggest(q: str = Query("", max_length=100), limit: int = 8):
-    from fastapi.responses import JSONResponse
+def suggest(request: Request, q: str = Query("", max_length=100),
+            limit: int = 8):
     limit = max(1, min(limit, 20))
-    return JSONResponse(
-        {"query": q, "suggestions": suggest_queries(q, limit)},
-        headers={"Cache-Control": "public, max-age=300, "
-                 "s-maxage=300, stale-while-revalidate=600"})
+    _maybe_prewarm_bg()
+    if not q.strip() or _is_fresh_query(q):
+        cc = ("public, max-age=60, s-maxage=300, "
+              "stale-while-revalidate=600")
+    else:
+        cc = ("public, max-age=600, s-maxage=3600, "
+              "stale-while-revalidate=86400")
+    return _etag_json(
+        request, {"query": q,
+                  "suggestions": suggest_queries(q, limit)}, cc)
 
 
 @app.get("/trending")
@@ -2272,39 +2354,98 @@ def trending():
     return JSONResponse(
         {"trending": get_trending(10)},
         headers={"Cache-Control": "public, max-age=30, "
-                 "s-maxage=30, stale-while-revalidate=120"})
+                 "s-maxage=60, stale-while-revalidate=120"})
 
 
-SEARCH_CACHE: dict = {}
-_SEARCH_CACHE_TTL = 180  # 3 minute: repeat search turant, naya
-                         # ingest bhi jaldi dikhe
+SEARCH_CACHE: dict = {}  # key -> (time, ttl, result)
+_SEARCH_CACHE_MAX = 5000
+_SEARCH_CACHE_VERSION = [0]  # ingest par badhta hai: purani entry bekaar
 
 
 def search(q: str = "", limit: int = 20, country: str = ""):
-    """Internal + route dono ke liye: dict return karta hai."""
+    """Internal + route dono ke liye: dict return karta hai.
+    Cache key me normalized query + limit + country + version hai,
+    isliye ek query ka jawab doosri par kabhi nahi chipakta."""
     q = q[:500]
     limit = max(1, min(limit, 100))
-    cache_key = (_WS_RE.sub(" ", q.strip().lower()),
+    cache_key = (_SEARCH_CACHE_VERSION[0],
+                 _WS_RE.sub(" ", q.strip().lower()),
                  limit, country.lower())
     hit = SEARCH_CACHE.get(cache_key)
-    if hit and _time.time() - hit[0] < _SEARCH_CACHE_TTL:
-        return hit[1]
+    if hit and _time.time() - hit[0] < hit[1]:
+        # LRU: hit wali entry peeche le jao taaki popular na ude
+        SEARCH_CACHE[cache_key] = SEARCH_CACHE.pop(cache_key)
+        return hit[2]
     result = _search_uncached(q, limit, country.lower())
-    while len(SEARCH_CACHE) >= 2000:
+    # Ek hi round trip me render ka sab kuch: har result par
+    # title/url/snippet/score/own pakka (purana app extra field
+    # ignore karta hai, naya app own badge isi se lagata hai)
+    for r in result.get("results", []):
+        r.setdefault("title", "")
+        r.setdefault("url", "")
+        r.setdefault("snippet", "")
+        r.setdefault("score", 0)
+        r.setdefault("own", True)
+    ttl, _cc = _search_cache_policy(q, result.get("count", -1))
+    while len(SEARCH_CACHE) >= _SEARCH_CACHE_MAX:
         SEARCH_CACHE.pop(next(iter(SEARCH_CACHE)), None)
-    SEARCH_CACHE[cache_key] = (_time.time(), result)
+    SEARCH_CACHE[cache_key] = (_time.time(), ttl, result)
     return result
 
 
+# ---- Prewarm: popular/trending query pehle se cache me ----
+# Halka background thread, ek instance par ek baar, max 16 query,
+# fresh query skip, trending tracking nahi, cold start block nahi.
+_prewarm_state = {"started": False}
+
+def _maybe_prewarm_bg():
+    if _prewarm_state["started"]:
+        return
+    if os.environ.get("NEXA_PREWARM", "1") == "0":
+        return
+    _prewarm_state["started"] = True
+    try:
+        import threading as _th
+        _th.Thread(target=_prewarm_run, daemon=True).start()
+    except Exception:
+        pass
+
+def _prewarm_run():
+    try:
+        _time.sleep(0.5)  # pehli asli request ko raasta do
+        queries, seen = [], set()
+        try:
+            cand = list(get_trending(10)) + list(_POPULAR_SEARCHES[:24])
+        except Exception:
+            cand = list(_POPULAR_SEARCHES[:24])
+        for q in cand:
+            qn = _WS_RE.sub(" ", str(q).strip().lower())
+            if (not qn or qn in seen or len(qn) < 3 or len(qn) > 50
+                    or "@" in qn or _is_fresh_query(qn)):
+                continue
+            seen.add(qn)
+            queries.append(qn)
+            if len(queries) >= 16:
+                break
+        for qn in queries:
+            try:
+                search(q=qn, limit=20, country="")
+                suggest_queries(qn, 8)
+            except Exception:
+                pass
+            _time.sleep(0.05)
+    except Exception:
+        pass
+
+
 @app.get("/search")
-def search_route(q: str = Query(..., min_length=1), limit: int = 20,
-                 country: str = ""):
-    from fastapi.responses import JSONResponse
+def search_route(request: Request, q: str = Query(..., min_length=1),
+                 limit: int = 20, country: str = ""):
     _track_trending_bg(q[:500])
-    return JSONResponse(
-        search(q=q, limit=limit, country=country),
-        headers={"Cache-Control": "public, max-age=60, "
-                 "s-maxage=120, stale-while-revalidate=600"})
+    _maybe_prewarm_bg()
+    result = search(q=q, limit=limit, country=country)
+    _ttl, cc = _search_cache_policy(q, result.get("count", -1))
+    return _etag_json(request, result, cc)
 
 def _search_uncached(q: str, limit: int = 20, country: str = ""):
     # NEXA Brain: spelling + intent samjho, phir search karo
@@ -2357,7 +2498,8 @@ def _search_uncached(q: str, limit: int = 20, country: str = ""):
             if score > 0:
                 results0.append({"title": v["title"], "url": v["url"],
                                  "snippet": v["snippet"][:220],
-                                 "score": round(0.3 + score * 0.05, 4)})
+                                 "score": round(0.3 + score * 0.05, 4),
+                                 "own": True})
         results0.sort(key=lambda r: (-r["score"], r["url"]))
         deduped0, seen0 = [], set()
         for r in results0:
@@ -2369,6 +2511,7 @@ def _search_uncached(q: str, limit: int = 20, country: str = ""):
         return {"query": q, "count": len(results0), "results": results0,
                 "corrected_query": brain["corrected_query"],
                 "intent": brain["intents"],
+                "fresh": _is_fresh_query(q),
                 "related": list(brain["related"])[:8]}
     if _meta_ready_for != len(docs):
         if 0 < _meta_ready_for < len(docs) and \
@@ -2543,6 +2686,7 @@ def _search_uncached(q: str, limit: int = 20, country: str = ""):
             "url": d["url"],
             "snippet": snippet,
             "score": round(float(final[i]), 4),
+            "own": True,
         })
     # Upstash live pages bhi search me (dedupe by normalized url,
     # taaki trello.com aur trello.com/ dono na dikhen)
@@ -2589,6 +2733,7 @@ def _search_uncached(q: str, limit: int = 20, country: str = ""):
                                   "url": v["url"],
                                   "snippet": v["snippet"][:220],
                                   "score": round(0.3 + score * 0.05, 4),
+                                  "own": True,
                                   "_key": v["norm_key"]})
     # Live duplicates pehle hatao, phir sirf utne rakho jitne
     # final limit me aa sakte hain (static dedupe ke baad bhi
@@ -2626,6 +2771,7 @@ def _search_uncached(q: str, limit: int = 20, country: str = ""):
     return {"query": q, "count": len(results), "results": results,
             "corrected_query": brain["corrected_query"],
             "intent": brain["intents"],
+            "fresh": _is_fresh_query(q),
             "related": related[:8]}
 
 
@@ -3178,7 +3324,9 @@ async def ingest(payload: dict):
         seen.add(url)
         added += 1
     if added:
+        _SEARCH_CACHE_VERSION[0] += 1
         SEARCH_CACHE.clear()
+        _SUGGEST_CACHE.clear()
     return {"ok": True, "added": added,
             "indexed_pages": len(docs) + live_count(),
             "total": len(docs) + live_count()}
