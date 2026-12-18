@@ -1,4 +1,5 @@
 {
+  "regions": ["fra1"],
   "functions": {
     "app.py": { "includeFiles": "index.jsonl", "maxDuration": 30 }
   }
