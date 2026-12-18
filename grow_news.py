@@ -63,6 +63,33 @@ FEEDS = [
      "https://www.firstpost.com/commonfeeds/v1/mfp/rss/india.xml"),
     ("News18 Hindi",
      "https://hindi.news18.com/commonfeeds/v1/hin/rss/nation.xml"),
+    # Batch 2026-12-18 (sab feeds live test karke jode): India sabse zyada
+    ("Economic Times India",
+     "https://economictimes.indiatimes.com/rssfeedstopstories.cms"),
+    ("Livemint India", "https://www.livemint.com/rss/news"),
+    ("India Today", "https://www.indiatoday.in/rss/home"),
+    ("Scroll India",
+     "https://feeds.feedburner.com/ScrollinArticles.rss"),
+    ("Gadgets 360 India",
+     "https://feeds.feedburner.com/gadgets360-latest"),
+    # Pakistan
+    ("Business Recorder Pakistan",
+     "https://www.brecorder.com/feeds/latest-news"),
+    # Saudi / Arab
+    ("BBC Arabic", "https://feeds.bbci.co.uk/arabic/rss.xml"),
+    # World: tech, paisa, health, khel, science
+    ("BBC Technology",
+     "https://feeds.bbci.co.uk/news/technology/rss.xml"),
+    ("BBC Business", "https://feeds.bbci.co.uk/news/business/rss.xml"),
+    ("BBC Health", "https://feeds.bbci.co.uk/news/health/rss.xml"),
+    ("BBC Sport", "https://feeds.bbci.co.uk/sport/rss.xml"),
+    ("TechCrunch", "https://techcrunch.com/feed/"),
+    ("The Verge", "https://www.theverge.com/rss/index.xml"),
+    ("NASA News", "https://www.nasa.gov/rss/dyn/breaking_news.rss"),
+    ("WHO Health News",
+     "https://www.who.int/rss-feeds/news-english.xml"),
+    ("UN News",
+     "https://news.un.org/feed/subscribe/en/news/all/rss.xml"),
 ]
 
 # (title, url, description) - site-name search par sahi site upar aaye
@@ -508,9 +535,9 @@ def main() -> None:
         for d in all_docs:
             f.write(json.dumps(d, ensure_ascii=False) + "\n")
     size = os.path.getsize(tmp)
-    if size > 15_000_000:
+    if size > 55_000_000:
         os.remove(tmp)
-        sys.exit(f"Index 15MB se bada ({size}) - push nahi kiya")
+        sys.exit(f"Index 55MB se bada ({size}) - push nahi kiya")
     os.replace(tmp, INDEX)
     print(f"Naye jode: {len(added)} {by_source}")
     print(f"Kul: {len(all_docs)} pages, {size/1e6:.1f} MB")
