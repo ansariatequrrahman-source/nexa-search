@@ -3839,15 +3839,15 @@ def get_discover_news():
             if i < len(b) and len(merged) < 18:
                 merged.append(b[i])
 
-    # og:image fallback: sirf un items ke liye jinki RSS photo khaali hai,
-    # sab parallel (1.5s timeout) taaki /news slow na ho
-    missing = [n for n in merged if not n.get("image")]
+    # og:image fallback: sirf top-10 me un items ke liye jinki RSS photo
+    # khaali hai, sab parallel (1.5s timeout) taaki /news slow na ho
+    missing = [item for item in merged[:10] if not item["image"]]
     if missing:
-        with _ThreadPoolExecutor(max_workers=min(6, len(missing))) as pool:
-            og_images = list(pool.map(lambda n: _fetch_og_image(n["url"]), missing))
-        for n, og in zip(missing, og_images):
+        with _ThreadPoolExecutor(max_workers=6) as pool:
+            og_images = list(pool.map(lambda item: _fetch_og_image(item["url"]), missing))
+        for item, og in zip(missing, og_images):
             if og:
-                n["image"] = og
+                item["image"] = og
 
     return JSONResponse(
         content={"news": merged},
