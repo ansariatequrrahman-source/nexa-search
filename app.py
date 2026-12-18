@@ -3733,3 +3733,62 @@ def _videos_uncached(q: str):
     return {"query": q, "count": len(out), "videos": out}
 
 # Upstash env live
+
+
+# ---- Discover news (/news): BBC + NDTV + Arab News RSS, edge-cached ----
+import xml.etree.ElementTree as _ET
+from concurrent.futures import ThreadPoolExecutor as _ThreadPoolExecutor
+
+
+def _fetch_single_feed(feed_info):
+    source_name, url = feed_info
+    out = []
+    try:
+        req = _urlreq.Request(url, headers={"User-Agent": "NexaSearch/1.0"})
+        xml_bytes = _urlreq.urlopen(req, timeout=3.5).read()
+        root = _ET.fromstring(xml_bytes)
+        for item in root.findall(".//item")[:8]:
+            title = (item.findtext("title") or "").strip()
+            link = (item.findtext("link") or "").strip()
+            img = ""
+            for elem in item.iter():
+                if elem.tag.endswith(("thumbnail", "content", "enclosure")):
+                    u = elem.attrib.get("url", "")
+                    if u.startswith("http"):
+                        img = u
+                        break
+            if title and link.startswith("http"):
+                out.append({
+                    "title": title,
+                    "url": link,
+                    "source": source_name,
+                    "image": img,
+                })
+    except Exception:
+        pass
+    return out
+
+
+@app.get("/news")
+def get_discover_news():
+    from fastapi.responses import JSONResponse
+    feeds = [
+        ("BBC News", "https://feeds.bbci.co.uk/news/world/rss.xml"),
+        ("NDTV", "https://feeds.feedburner.com/ndtvnews-top-stories"),
+        ("Arab News", "https://www.arabnews.com/rss.xml"),
+    ]
+    with _ThreadPoolExecutor(max_workers=3) as pool:
+        buckets = list(pool.map(_fetch_single_feed, feeds))
+
+    merged = []
+    for i in range(8):
+        for b in buckets:
+            if i < len(b) and len(merged) < 18:
+                merged.append(b[i])
+
+    return JSONResponse(
+        content={"news": merged},
+        headers={
+            "Cache-Control": "public, max-age=0, s-maxage=900, stale-while-revalidate=1800"
+        },
+    )
