@@ -1414,16 +1414,15 @@ def search(q: str = Query(..., min_length=1), limit: int = 20,
     return result
 
 def _search_uncached(q: str, limit: int = 20, country: str = ""):
-    if not docs or bm25 is None:
-        return {"query": q, "count": 0, "results": [],
-                "note": "Index khaali hai, pehle crawler chalao"}
     # NEXA Brain: spelling + intent samjho, phir search karo
     brain = understand_query(q)
     search_q = brain["corrected_query"] or q
     tokens = tokenize(search_q)
     stop = {"kya", "hai", "hain", "kaise", "kon", "kaun", "kab",
             "kahan", "kyun", "mein", "ka", "ki", "ke", "ko", "se",
-            "aur", "bhi", "nahi", "mera", "meri", "tum", "aap"}
+            "aur", "bhi", "nahi", "mera", "meri", "tum", "aap",
+            "the", "a", "an", "of", "to", "in", "on", "for",
+            "and", "is", "are"}
     strong = [t for t in tokens if t not in stop]
     if strong:
         tokens = strong
@@ -1435,13 +1434,51 @@ def _search_uncached(q: str, limit: int = 20, country: str = ""):
         tokens, expanded_tokens = hinglish
     if brain["extra"]:
         expanded_tokens = expanded_tokens + brain["extra"] + brain["extra"]
+    if not docs or bm25 is None:
+        # Static index khaali ho tab bhi live (Upstash) pages search karo
+        qdomain0 = _query_domain(q)
+        phrase0 = re.sub(r"\s+", " ", search_q.strip().lower())
+        results0 = []
+        for v in get_live_processed():
+            score = 0
+            for t in dict.fromkeys(expanded_tokens):
+                if t in v["hay"]:
+                    score += 2 if t in v["title_lower"] else 1
+                    if score >= 14:
+                        score = 14
+                        break
+            if q.lower() in v["title_lower"]:
+                score += 5
+            if len(phrase0.split()) >= 2 and phrase0 in v["title_lower"]:
+                score += 30
+            if qdomain0 and v["host"] == qdomain0[0]:
+                score += 60 if v["path"].rstrip("/") == \
+                    qdomain0[1].rstrip("/") else 30
+            if score > 0:
+                results0.append({"title": v["title"], "url": v["url"],
+                                 "snippet": v["snippet"][:220],
+                                 "score": round(0.3 + score * 0.05, 4)})
+        results0.sort(key=lambda r: (-r["score"], r["url"]))
+        deduped0, seen0 = [], set()
+        for r in results0:
+            key = _norm_url_key(r["url"])
+            if key not in seen0:
+                seen0.add(key)
+                deduped0.append(r)
+        results0 = deduped0[:limit]
+        return {"query": q, "count": len(results0), "results": results0,
+                "corrected_query": brain["corrected_query"],
+                "intent": brain["intents"],
+                "related": list(brain["related"])[:8]}
     if _meta_ready_for != len(docs):
         _build_fast_index()
     bm25_scores = _fast_bm25_scores(expanded_tokens)
     if len(bm25_scores) < len(docs):
         bm25_scores = np.pad(bm25_scores,
                              (0, len(docs) - len(bm25_scores)))
-    if bm25_scores.max() > 0:
+    elif len(bm25_scores) > len(docs):
+        bm25_scores = bm25_scores[:len(docs)]
+    if len(bm25_scores) and bm25_scores.max() > 0:
         bm25_scores = bm25_scores / bm25_scores.max()
 
     semantic_scores = np.zeros(len(docs))
@@ -1642,7 +1679,7 @@ def _search_uncached(q: str, limit: int = 20, country: str = ""):
                             "url": v["url"],
                             "snippet": v["snippet"][:220],
                             "score": round(0.3 + score * 0.05, 4)})
-    results.sort(key=lambda r: -r["score"])
+    results.sort(key=lambda r: (-r["score"], r["url"]))
     deduped, seen_keys = [], set()
     for r in results:
         key = _norm_url_key(r["url"])
@@ -1937,7 +1974,8 @@ def ai_answer(q: str = Query(..., min_length=1), lang: str = "auto"):
     if not answer and gemini_key:
         models = [os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite"),
                   "gemini-3.5-flash", "gemini-3.6-flash",
-                  "gemini-flash-latest"]
+                  "gemini-flash-latest", "gemini-2.5-flash",
+                  "gemini-2.0-flash", "gemini-1.5-flash"]
         body = json.dumps({
             "contents": [{"parts": [{"text": prompt}]}],
             "generationConfig": {"temperature": 0.3,
@@ -2137,7 +2175,9 @@ async def ai_image(payload: dict):
         "generationConfig": {"temperature": 0.4, "maxOutputTokens": 500},
     }).encode()
     models = [os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite"),
-              "gemini-3.5-flash", "gemini-flash-latest"]
+              "gemini-3.5-flash", "gemini-flash-latest",
+              "gemini-2.5-flash", "gemini-2.0-flash",
+              "gemini-1.5-flash"]
     last_err = ""
     for model in dict.fromkeys(models):
         req = urllib.request.Request(
