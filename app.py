@@ -929,6 +929,10 @@ _COMMON_WORDS = {
     "hindi", "urdu", "arabic", "image", "picture", "editor",
     "app", "apps", "editing", "tool", "tools", "software",
     "maker", "generator", "converter", "calculator", "calendar",
+    "downloader", "billing", "reels", "chatbot", "browser",
+    "launcher", "subtitle", "caption", "invoice", "scanner",
+    "antivirus", "cleaner", "keyboard", "resume", "logo",
+    "editing", "vpn", "status", "wallpaper", "ringtone",
     "clock", "time", "date", "day", "year", "world", "people",
 }
 # (intent, trigger shabd/phrase, expansion terms, boost keywords, boost hosts)
@@ -1082,6 +1086,575 @@ _INTENTS = [
      ["earn", "money", "freelancing", "work from home"],
      ["upwork", "fiverr", "freelancer", "youtube", "meesho"]),
 ]
+# ---- Recommendation intent: "best X" / "sabse accha X" / "X wala app" ----
+# User jab salah maangta hai (best video ai, best editing app, paisa
+# kamane wala app), to asal mashhoor tools/sites sabse upar aayen,
+# Wikipedia ki "list of best-selling..." ya junk redirect nahi.
+# Har category: (naam, label, strong triggers, weak triggers,
+#                expansion terms, [(title, url, snippet), ...])
+# Strong trigger akela kaafi hai; weak trigger ke saath best/top/
+# sabse/accha/wala/free/app jaisa marker chahiye. Sirf asal, legal,
+# mashhoor sites — piracy, betting, fake earning app kabhi nahi.
+_RECOMMEND = [
+    ("ai_video", "AI video generator",
+     ["ai video generator", "video ai generator", "ai video maker",
+      "video banane wala", "ai se video", "video banana hai",
+      "text to video", "ai video banana"],
+     ["video ai", "ai video", "video generator"],
+     "ai video generator maker text to video free online",
+     [("Kling AI Video", "https://klingai.com/", "Kling AI - AI video generator, text to video aur image to video banayein."),
+      ("Runway", "https://runwayml.com/", "Runway - AI video generator aur professional video editing tools."),
+      ("Pika", "https://pika.art/", "Pika - AI video generator, text aur photo se video banayein."),
+      ("Luma Dream Machine", "https://lumalabs.ai/dream-machine", "Luma Dream Machine - AI video generator, realistic AI videos."),
+      ("HeyGen", "https://www.heygen.com/", "HeyGen - AI avatar video maker, bolne wala AI video banayein."),
+      ("Invideo AI", "https://invideo.io/", "Invideo - AI video maker, text se video, reels aur ads banayein."),
+      ("Hailuo AI", "https://hailuoai.video/", "Hailuo AI by MiniMax - AI video generator free."),
+      ("CapCut", "https://www.capcut.com/", "CapCut - free video editor aur AI video tools, reels editing."),
+      ("Google Gemini Veo", "https://gemini.google.com/", "Gemini - Google AI, Veo se AI video banana."),
+      ("OpenAI Sora", "https://openai.com/sora/", "Sora by OpenAI - AI video generator.")]),
+    ("video_editing", "video editing app",
+     ["video editing app", "video editor app", "video edit karna",
+      "reels editing", "video editing software"],
+     ["editing app", "video editing", "video editor", "editing"],
+     "video editor editing app free reels capcut kinemaster",
+     [("CapCut", "https://www.capcut.com/", "CapCut - best free video editing app, reels aur shorts editing."),
+      ("VN Video Editor", "https://www.vlognow.me/", "VN - free video editor app, bina watermark editing."),
+      ("KineMaster", "https://kinemaster.com/", "KineMaster - professional video editing app Android aur iPhone."),
+      ("Filmora", "https://filmora.wondershare.com/", "Filmora - easy video editor PC aur mobile ke liye."),
+      ("Canva Video Editor", "https://www.canva.com/video-editor/", "Canva - online video editor, reels aur ads banayein."),
+      ("InShot", "https://inshot.com/", "InShot - video editor aur photo editor app."),
+      ("DaVinci Resolve", "https://www.blackmagicdesign.com/products/davinciresolve", "DaVinci Resolve - free professional video editing software."),
+      ("Adobe Premiere Pro", "https://www.adobe.com/products/premiere.html", "Premiere Pro - professional video editing software by Adobe."),
+      ("Clipchamp", "https://clipchamp.com/", "Clipchamp - free online video editor by Microsoft.")]),
+    ("photo_editing", "photo editing app",
+     ["photo editing app", "photo editor app", "photo edit karna"],
+     ["photo editing", "photo editor", "image editor"],
+     "photo editor editing app picsart snapseed lightroom free",
+     [("Picsart", "https://picsart.com/", "Picsart - photo editor aur AI image editing app."),
+      ("Adobe Lightroom", "https://lightroom.adobe.com/", "Lightroom - professional photo editing aur presets."),
+      ("Canva Photo Editor", "https://www.canva.com/photo-editor/", "Canva - online photo editor, design aur poster banayein."),
+      ("VSCO", "https://www.vsco.co/", "VSCO - photo editor, filters aur camera app."),
+      ("Remini", "https://remini.ai/", "Remini - AI photo enhancer, purani photo saaf karein."),
+      ("Pixlr", "https://pixlr.com/", "Pixlr - free online photo editor."),
+      ("Fotor", "https://www.fotor.com/", "Fotor - online photo editor aur AI tools."),
+      ("Photopea", "https://www.photopea.com/", "Photopea - free online photo editor, Photoshop jaisa.")]),
+    ("ai_image", "AI image generator",
+     ["ai image generator", "ai photo generator", "ai photo banana",
+      "image generator ai", "photo banana hai ai", "text to image"],
+     ["ai image", "image generator", "ai photo", "ai art"],
+     "ai image generator photo maker text to image free",
+     [("Leonardo AI", "https://leonardo.ai/", "Leonardo AI - AI image generator, photo aur art banayein."),
+      ("Ideogram", "https://ideogram.ai/", "Ideogram - AI image generator, text wala poster banayein."),
+      ("Midjourney", "https://www.midjourney.com/", "Midjourney - AI art aur image generator."),
+      ("Adobe Firefly", "https://firefly.adobe.com/", "Adobe Firefly - AI image generator by Adobe."),
+      ("Bing Image Creator", "https://www.bing.com/images/create", "Bing Image Creator - free AI image generator by Microsoft."),
+      ("Freepik AI", "https://www.freepik.com/ai", "Freepik AI - AI image generator aur design tools."),
+      ("Lexica", "https://lexica.art/", "Lexica - AI image search aur generator."),
+      ("Canva AI Image Generator", "https://www.canva.com/ai-image-generator/", "Canva AI - text se image banayein free.")]),
+    ("ai_chatbot", "AI chatbot",
+     ["ai chatbot", "chatbot ai", "chatgpt jaisa", "ai chat app"],
+     ["chatbot", "ai assistant", "ai tools", "ai tool"],
+     "ai chatbot assistant chatgpt gemini claude free",
+     [("ChatGPT", "https://chatgpt.com/", "ChatGPT by OpenAI - AI chatbot, sawal jawab aur likhai."),
+      ("Google Gemini", "https://gemini.google.com/", "Gemini - Google ka AI assistant aur chatbot."),
+      ("Claude AI", "https://claude.ai/", "Claude by Anthropic - AI chatbot, coding aur likhai."),
+      ("DeepSeek", "https://chat.deepseek.com/", "DeepSeek - free AI chatbot."),
+      ("Perplexity AI", "https://www.perplexity.ai/", "Perplexity - AI search aur jawab sources ke saath."),
+      ("Microsoft Copilot", "https://copilot.microsoft.com/", "Copilot - Microsoft AI assistant."),
+      ("Grok AI", "https://grok.com/", "Grok by xAI - AI chatbot."),
+      ("Meta AI", "https://www.meta.ai/", "Meta AI - Facebook aur WhatsApp wala AI assistant."),
+      ("Poe", "https://poe.com/", "Poe - ek jagah kai AI chatbot try karein.")]),
+    ("browser", "browser",
+     ["browser app", "web browser app", "fast browser"],
+     ["browser", "web browser"],
+     "web browser chrome firefox brave fast secure download",
+     [("Google Chrome", "https://www.google.com/chrome/", "Chrome - Google ka fast web browser Android aur PC."),
+      ("Mozilla Firefox", "https://www.mozilla.org/firefox/", "Firefox - private aur fast web browser."),
+      ("Brave Browser", "https://brave.com/", "Brave - ad block wala private browser."),
+      ("Microsoft Edge", "https://www.microsoft.com/edge", "Edge - Microsoft ka web browser."),
+      ("Opera Browser", "https://www.opera.com/", "Opera - free VPN wala web browser."),
+      ("Arc Browser", "https://arc.net/", "Arc - naya modern web browser."),
+      ("DuckDuckGo Browser", "https://duckduckgo.com/", "DuckDuckGo - private search aur browser."),
+      ("Vivaldi Browser", "https://vivaldi.com/", "Vivaldi - customizable web browser."),
+      ("Tor Browser", "https://www.torproject.org/", "Tor Browser - zyada privacy ke liye browser.")]),
+    ("vpn", "VPN",
+     ["vpn app", "free vpn", "vpn download"],
+     ["vpn"],
+     "vpn free secure private proton windscribe download",
+     [("Proton VPN", "https://protonvpn.com/", "Proton VPN - free plan wala secure VPN, data limit nahi."),
+      ("Windscribe", "https://windscribe.com/", "Windscribe - free VPN 10GB mahina."),
+      ("PrivadoVPN", "https://privadovpn.com/", "PrivadoVPN - free VPN plan ke saath."),
+      ("TunnelBear", "https://www.tunnelbear.com/", "TunnelBear - asaan free VPN app."),
+      ("Hotspot Shield", "https://www.hotspotshield.com/", "Hotspot Shield - free VPN basic plan."),
+      ("Mullvad VPN", "https://mullvad.net/", "Mullvad - privacy wala VPN, account bina email."),
+      ("NordVPN", "https://nordvpn.com/", "NordVPN - mashhoor paid VPN service."),
+      ("Surfshark", "https://surfshark.com/", "Surfshark - sasta VPN, unlimited devices."),
+      ("ExpressVPN", "https://www.expressvpn.com/", "ExpressVPN - fast paid VPN service.")]),
+    ("pdf", "PDF tool",
+     ["pdf banana", "pdf converter", "pdf editor", "pdf tool",
+      "pdf merge", "pdf compress", "word to pdf", "pdf to word"],
+     ["pdf"],
+     "pdf converter editor merge compress online free tool",
+     [("iLovePDF", "https://www.ilovepdf.com/", "iLovePDF - PDF merge, compress, convert online free."),
+      ("Smallpdf", "https://smallpdf.com/", "Smallpdf - PDF converter aur editor online."),
+      ("Sejda PDF", "https://www.sejda.com/", "Sejda - PDF editor aur converter online free."),
+      ("PDF24", "https://www.pdf24.org/", "PDF24 - free PDF tools online."),
+      ("Adobe Acrobat", "https://www.adobe.com/acrobat.html", "Adobe Acrobat - PDF editor aur reader."),
+      ("Foxit PDF", "https://www.foxit.com/", "Foxit - PDF reader aur editor."),
+      ("Soda PDF", "https://www.sodapdf.com/", "Soda PDF - online PDF converter aur editor.")]),
+    ("music", "music app",
+     ["music app", "gaana app", "song app", "music streaming"],
+     ["music", "gaana", "song streaming"],
+     "music streaming app songs spotify jiosaavn free",
+     [("Spotify", "https://www.spotify.com/", "Spotify - music streaming app, gaane aur podcast."),
+      ("YouTube Music", "https://music.youtube.com/", "YouTube Music - gaane aur music videos."),
+      ("JioSaavn", "https://www.jiosaavn.com/", "JioSaavn - Hindi aur Indian gaane online."),
+      ("Gaana", "https://gaana.com/", "Gaana - Hindi gaane aur music app."),
+      ("Apple Music", "https://music.apple.com/", "Apple Music - music streaming service."),
+      ("Amazon Music", "https://music.amazon.in/", "Amazon Music - gaane streaming Prime ke saath."),
+      ("Hungama Music", "https://www.hungama.com/", "Hungama - Bollywood gaane aur music."),
+      ("SoundCloud", "https://soundcloud.com/", "SoundCloud - naye gaane aur artists."),
+      ("Deezer", "https://www.deezer.com/", "Deezer - music streaming app.")]),
+    ("downloader", "downloader",
+     ["reels downloader", "video downloader", "instagram downloader",
+      "tiktok downloader", "reel download", "status download"],
+     ["downloader"],
+     "instagram reels downloader video download online free",
+     [("SnapInsta", "https://snapinsta.app/", "SnapInsta - Instagram reels, video aur photo downloader."),
+      ("iGram", "https://igram.world/", "iGram - Instagram video aur reels downloader."),
+      ("SaveInsta", "https://saveinsta.app/", "SaveInsta - Instagram reels downloader online."),
+      ("SSSTik", "https://ssstik.io/", "SSSTik - TikTok video downloader bina watermark."),
+      ("SnapTik", "https://snaptik.app/", "SnapTik - TikTok downloader online."),
+      ("FastDL", "https://fastdl.app/", "FastDL - Instagram downloader reels aur story.")]),
+    ("earning", "earning app",
+     ["paisa kamana", "paisa kamane", "paise kamana", "paise kamane",
+      "earn money", "online earning", "ghar baithe kaam",
+      "ghar baithe paisa", "freelancing app"],
+     ["earning", "freelancing", "work from home"],
+     "earn money online freelancing upwork fiverr work from home",
+     [("Upwork", "https://www.upwork.com/", "Upwork - freelancing kaam, client se paisa kamayein."),
+      ("Fiverr", "https://www.fiverr.com/", "Fiverr - apni service bech kar online paisa kamayein."),
+      ("Freelancer", "https://www.freelancer.com/", "Freelancer.com - online kaam aur projects."),
+      ("Meesho", "https://www.meesho.com/", "Meesho - reselling se ghar baithe paisa kamayein."),
+      ("PeoplePerHour", "https://www.peopleperhour.com/", "PeoplePerHour - freelancing kaam online."),
+      ("Clickworker", "https://www.clickworker.com/", "Clickworker - chhote online task se earning."),
+      ("Toloka", "https://toloka.ai/", "Toloka - online task karke paisa kamayein."),
+      ("Swagbucks", "https://www.swagbucks.com/", "Swagbucks - survey aur task se rewards.")]),
+    ("shopping", "shopping app",
+     ["shopping app", "online shopping app", "online shopping"],
+     ["shopping"],
+     "online shopping app amazon flipkart meesho offer",
+     [("Amazon India", "https://www.amazon.in/", "Amazon India - online shopping, mobile aur electronics."),
+      ("Flipkart", "https://www.flipkart.com/", "Flipkart - online shopping India, sale aur offer."),
+      ("Meesho", "https://www.meesho.com/", "Meesho - sasti online shopping aur reselling."),
+      ("Myntra", "https://www.myntra.com/", "Myntra - fashion aur kapde online shopping."),
+      ("AJIO", "https://www.ajio.com/", "AJIO - fashion shopping app Reliance ka."),
+      ("Snapdeal", "https://www.snapdeal.com/", "Snapdeal - online shopping saste daam."),
+      ("JioMart", "https://www.jiomart.com/", "JioMart - grocery aur shopping online."),
+      ("Daraz", "https://www.daraz.pk/", "Daraz Pakistan - online shopping."),
+      ("Noon", "https://www.noon.com/", "Noon - Saudi aur UAE online shopping."),
+      ("Temu", "https://www.temu.com/", "Temu - sasti online shopping app.")]),
+    ("job", "job app",
+     ["job app", "naukri app", "job dhundna", "naukri dhundna"],
+     ["job", "jobs", "naukri", "vacancy"],
+     "jobs naukri vacancy hiring apply online careers",
+     [("Naukri", "https://www.naukri.com/", "Naukri.com - India ki sabse badi job website."),
+      ("Bayt", "https://www.bayt.com/", "Bayt - Saudi aur Gulf jobs website."),
+      ("LinkedIn Jobs", "https://www.linkedin.com/jobs/", "LinkedIn Jobs - professional naukri aur networking."),
+      ("Indeed India", "https://in.indeed.com/", "Indeed - job search India aur duniya bhar."),
+      ("Internshala", "https://internshala.com/", "Internshala - internship aur fresher jobs."),
+      ("Apna", "https://apna.co/", "Apna - local jobs aur naukri app."),
+      ("Foundit", "https://www.foundit.in/", "Foundit - job search website India."),
+      ("Shine", "https://www.shine.com/", "Shine.com - jobs aur career website."),
+      ("Sarkari Result", "https://www.sarkariresult.com/", "Sarkari Result - sarkari naukri aur result."),
+      ("WorkIndia", "https://www.workindia.in/", "WorkIndia - local naukri app.")]),
+    ("study", "study app",
+     ["study app", "padhai app", "online course app", "exam app"],
+     ["study", "padhai", "online course", "learning app"],
+     "online study course exam preparation physics wallah unacademy",
+     [("Physics Wallah", "https://www.pw.live/", "Physics Wallah - JEE NEET aur board padhai saste course."),
+      ("Unacademy", "https://unacademy.com/", "Unacademy - online course aur exam preparation."),
+      ("Khan Academy", "https://www.khanacademy.org/", "Khan Academy - free padhai maths science sab."),
+      ("Coursera", "https://www.coursera.org/", "Coursera - university online course certificate ke saath."),
+      ("Udemy", "https://www.udemy.com/", "Udemy - online course har topic par."),
+      ("Duolingo", "https://www.duolingo.com/", "Duolingo - English aur language seekhna free."),
+      ("Vedantu", "https://www.vedantu.com/", "Vedantu - live online class school bachon ke liye."),
+      ("Testbook", "https://testbook.com/", "Testbook - sarkari exam test preparation."),
+      ("Adda247", "https://www.adda247.com/", "Adda247 - bank SSC railway exam preparation.")]),
+    ("coding", "coding app",
+     ["coding app", "coding seekhna", "programming app",
+      "code seekhna hai"],
+     ["coding", "programming"],
+     "learn coding programming practice geeksforgeeks leetcode",
+     [("GeeksforGeeks", "https://www.geeksforgeeks.org/", "GeeksforGeeks - coding seekhna aur interview preparation."),
+      ("LeetCode", "https://leetcode.com/", "LeetCode - coding practice aur interview sawal."),
+      ("HackerRank", "https://www.hackerrank.com/", "HackerRank - coding practice aur skill test."),
+      ("CodeChef", "https://www.codechef.com/", "CodeChef - coding competition aur practice."),
+      ("freeCodeCamp", "https://www.freecodecamp.org/", "freeCodeCamp - free coding course certificate ke saath."),
+      ("W3Schools", "https://www.w3schools.com/", "W3Schools - HTML CSS JavaScript seekhna."),
+      ("Codecademy", "https://www.codecademy.com/", "Codecademy - interactive coding course."),
+      ("Coding Ninjas", "https://www.codingninjas.com/", "Coding Ninjas - coding course India."),
+      ("Programiz", "https://www.programiz.com/", "Programiz - programming seekhna asaan bhasha me.")]),
+    ("screen_recorder", "screen recorder",
+     ["screen recorder", "screen recording app", "screen record karna"],
+     ["screen record"],
+     "screen recorder app record mobile pc obs free",
+     [("OBS Studio", "https://obsproject.com/", "OBS Studio - free screen recorder PC ke liye."),
+      ("Mobizen", "https://www.mobizen.com/", "Mobizen - mobile screen recorder app."),
+      ("Loom", "https://www.loom.com/", "Loom - screen recording aur video message."),
+      ("Bandicam", "https://www.bandicam.com/", "Bandicam - PC screen recorder game recording."),
+      ("ShareX", "https://getsharex.com/", "ShareX - free screen capture aur recorder Windows."),
+      ("Camtasia", "https://www.techsmith.com/camtasia/", "Camtasia - screen recording aur video editing.")]),
+    ("file_transfer", "file transfer",
+     ["file transfer", "file bhejna", "badi file bhejna",
+      "file share karna"],
+     ["file share", "send file"],
+     "send large files transfer online wetransfer free",
+     [("WeTransfer", "https://wetransfer.com/", "WeTransfer - badi file bhejna online free."),
+      ("Send Anywhere", "https://send-anywhere.com/", "Send Anywhere - file transfer phone se phone."),
+      ("Snapdrop", "https://snapdrop.net/", "Snapdrop - paas wale device ko file bhejna browser se."),
+      ("PairDrop", "https://pairdrop.net/", "PairDrop - local network file share browser se."),
+      ("Filemail", "https://www.filemail.com/", "Filemail - badi file email se bhejna."),
+      ("Smash", "https://fromsmash.com/", "Smash - badi file transfer online."),
+      ("Wormhole", "https://wormhole.app/", "Wormhole - secure file sharing link se.")]),
+    ("scanner", "document scanner",
+     ["document scanner", "scanner app", "scan karna hai",
+      "photo scan karna"],
+     ["scanner", "scan app"],
+     "document scanner app scan pdf camscanner free",
+     [("CamScanner", "https://www.camscanner.com/", "CamScanner - document scanner app PDF banayein."),
+      ("Adobe Scan", "https://www.adobe.com/acrobat/mobile/scanner-app.html", "Adobe Scan - free document scanner app."),
+      ("Microsoft Lens", "https://www.microsoft.com/en-us/microsoft-365/onedrive/online-file-storage", "Microsoft Lens - document aur whiteboard scanner."),
+      ("Genius Scan", "https://thegrizzlylabs.com/genius-scan/", "Genius Scan - document scanner app."),
+      ("Scanbot", "https://scanbot.io/", "Scanbot - document scanner aur PDF app."),
+      ("ABBYY FineReader", "https://www.abbyy.com/finereader/", "ABBYY FineReader - OCR aur document scan software.")]),
+    ("weather", "weather app",
+     ["weather app", "mausam app"],
+     ["weather", "mausam"],
+     "weather forecast temperature today mausam",
+     [("Weather.com", "https://weather.com/", "Weather.com - mausam forecast duniya bhar."),
+      ("AccuWeather", "https://www.accuweather.com/", "AccuWeather - sahi mausam forecast."),
+      ("IMD Mausam", "https://mausam.imd.gov.in/", "IMD - India ka sarkari mausam vibhag."),
+      ("Windy", "https://www.windy.com/", "Windy - hawa barish ka live mausam map."),
+      ("BBC Weather", "https://www.bbc.com/weather", "BBC Weather - mausam forecast.")]),
+    ("news", "news app",
+     ["news app", "khabar app", "samachar app"],
+     ["news", "khabar", "samachar"],
+     "news today latest headlines khabar",
+     [("NDTV", "https://www.ndtv.com/", "NDTV - India aur duniya ki taaza khabar."),
+      ("Aaj Tak", "https://www.aajtak.in/", "Aaj Tak - Hindi news live khabar."),
+      ("BBC News", "https://www.bbc.com/news", "BBC - duniya bhar ki khabar English me."),
+      ("Times of India", "https://timesofindia.indiatimes.com/", "Times of India - English news India."),
+      ("Dawn", "https://www.dawn.com/", "Dawn - Pakistan ki English khabar."),
+      ("Arab News", "https://www.arabnews.com/", "Arab News - Saudi Arabia ki English khabar."),
+      ("Al Jazeera", "https://www.aljazeera.com/", "Al Jazeera - duniya ki khabar English Arabic.")]),
+    ("cricket", "cricket score",
+     ["cricket score app", "live score app"],
+     ["cricket score", "live score"],
+     "cricket live score match ipl cricbuzz",
+     [("Cricbuzz", "https://www.cricbuzz.com/", "Cricbuzz - cricket live score aur commentary."),
+      ("ESPNcricinfo", "https://www.espncricinfo.com/", "ESPNcricinfo - cricket score khabar aur record."),
+      ("ICC Cricket", "https://www.icc-cricket.com/", "ICC - international cricket official website."),
+      ("BCCI", "https://www.bcci.tv/", "BCCI - Indian cricket board official."),
+      ("IPL", "https://www.iplt20.com/", "IPL - Indian Premier League official website.")]),
+    ("train", "train ticket",
+     ["train ticket booking", "train ticket", "railway ticket",
+      "pnr status"],
+     ["train booking", "railway booking"],
+     "train ticket booking irctc pnr status railway",
+     [("IRCTC", "https://www.irctc.co.in/", "IRCTC - train ticket booking sarkari website."),
+      ("Ixigo Trains", "https://www.ixigo.com/trains", "Ixigo - train ticket aur PNR status."),
+      ("ConfirmTKT", "https://www.confirmtkt.com/", "ConfirmTKT - train ticket booking aur PNR prediction."),
+      ("RailYatri", "https://www.railyatri.in/", "RailYatri - train ticket aur khana booking."),
+      ("MakeMyTrip Trains", "https://www.makemytrip.com/railways/", "MakeMyTrip - train ticket booking online."),
+      ("redRail", "https://www.redrail.in/", "redRail - train ticket booking redBus ka.")]),
+    ("travel_booking", "hotel flight booking",
+     ["hotel booking", "flight booking", "flight ticket",
+      "hotel book karna", "ticket booking app"],
+     ["hotel", "flight", "travel booking"],
+     "hotel flight booking travel makemytrip booking agoda",
+     [("MakeMyTrip", "https://www.makemytrip.com/", "MakeMyTrip - flight hotel train booking India."),
+      ("Goibibo", "https://www.goibibo.com/", "Goibibo - flight aur hotel booking saste daam."),
+      ("Booking.com", "https://www.booking.com/", "Booking.com - hotel booking duniya bhar."),
+      ("Agoda", "https://www.agoda.com/", "Agoda - hotel booking Asia aur duniya."),
+      ("EaseMyTrip", "https://www.easemytrip.com/", "EaseMyTrip - flight booking bina convenience fee."),
+      ("Cleartrip", "https://www.cleartrip.com/", "Cleartrip - flight aur hotel booking."),
+      ("Yatra", "https://www.yatra.com/", "Yatra - flight hotel holiday booking."),
+      ("Airbnb", "https://www.airbnb.co.in/", "Airbnb - ghar aur room kiraye par travel me."),
+      ("Skyscanner", "https://www.skyscanner.co.in/", "Skyscanner - sasti flight dhundna compare karke.")]),
+    ("food_delivery", "food delivery app",
+     ["food delivery", "khana order", "food order app",
+      "khana mangwana"],
+     ["food order", "restaurant app"],
+     "food delivery order restaurant zomato swiggy talabat",
+     [("Zomato", "https://www.zomato.com/", "Zomato - khana order online restaurant se."),
+      ("Swiggy", "https://www.swiggy.com/", "Swiggy - food delivery aur Instamart grocery."),
+      ("Talabat", "https://www.talabat.com/", "Talabat - Saudi Gulf food delivery."),
+      ("HungerStation", "https://hungerstation.com/", "HungerStation - Saudi Arabia food delivery."),
+      ("Jahez", "https://www.jahez.net/", "Jahez - Saudi food delivery app."),
+      ("Foodpanda Pakistan", "https://www.foodpanda.pk/", "Foodpanda - Pakistan food delivery."),
+      ("Uber Eats", "https://www.ubereats.com/", "Uber Eats - khana delivery online."),
+      ("DoorDash", "https://www.doordash.com/", "DoorDash - food delivery America me.")]),
+    ("cab", "cab app",
+     ["cab booking", "taxi app", "cab app", "ride booking"],
+     ["cab", "taxi"],
+     "cab taxi ride booking uber ola rapido careem",
+     [("Uber", "https://www.uber.com/", "Uber - cab booking duniya bhar."),
+      ("Ola Cabs", "https://www.olacabs.com/", "Ola - India cab booking app."),
+      ("Rapido", "https://rapido.bike/", "Rapido - bike taxi aur auto booking sasta."),
+      ("Careem", "https://www.careem.com/", "Careem - Saudi Gulf cab aur delivery."),
+      ("Bolt", "https://bolt.eu/", "Bolt - cab ride booking app."),
+      ("inDrive", "https://indrive.com/", "inDrive - apna kiraya khud tay karke cab."),
+      ("BluSmart", "https://blusmart.com/", "BluSmart - electric cab booking India.")]),
+    ("payment", "payment app",
+     ["payment app", "upi app", "paisa bhejne wala app",
+      "money transfer app"],
+     ["upi", "payment", "money transfer"],
+     "upi payment app phonepe google pay paytm money transfer",
+     [("PhonePe", "https://www.phonepe.com/", "PhonePe - UPI payment aur recharge app."),
+      ("Google Pay", "https://pay.google.com/", "Google Pay - UPI paisa bhejna aur payment."),
+      ("Paytm", "https://paytm.com/", "Paytm - UPI wallet recharge bill payment."),
+      ("BHIM UPI", "https://www.bhimupi.org.in/", "BHIM - sarkari UPI payment app NPCI ka."),
+      ("MobiKwik", "https://www.mobikwik.com/", "MobiKwik - wallet aur UPI payment."),
+      ("JazzCash", "https://www.jazzcash.com.pk/", "JazzCash - Pakistan mobile payment."),
+      ("Easypaisa", "https://easypaisa.com.pk/", "Easypaisa - Pakistan paisa bhejna mobile se."),
+      ("STC Pay", "https://www.stcpay.com.sa/", "STC Pay - Saudi Arabia digital payment wallet.")]),
+    ("antivirus", "antivirus",
+     ["antivirus app", "antivirus software"],
+     ["antivirus"],
+     "antivirus security protection malware bitdefender norton",
+     [("Bitdefender", "https://www.bitdefender.com/", "Bitdefender - best antivirus protection."),
+      ("Norton", "https://us.norton.com/", "Norton - antivirus aur security software."),
+      ("Malwarebytes", "https://www.malwarebytes.com/", "Malwarebytes - malware hatane wala antivirus."),
+      ("Avast", "https://www.avast.com/", "Avast - free antivirus app."),
+      ("AVG Antivirus", "https://www.avg.com/", "AVG - free antivirus protection."),
+      ("ESET", "https://www.eset.com/", "ESET - antivirus security software."),
+      ("Quick Heal", "https://www.quickheal.com/", "Quick Heal - Indian antivirus company."),
+      ("Kaspersky", "https://www.kaspersky.com/", "Kaspersky - antivirus aur internet security.")]),
+    ("cleaner", "cleaner app",
+     ["cleaner app", "phone cleaner", "storage cleaner",
+      "junk cleaner"],
+     ["cleaner", "booster"],
+     "phone cleaner storage junk files ccleaner",
+     [("Files by Google", "https://files.google.com/", "Files by Google - junk saaf karna aur storage khali."),
+      ("CCleaner", "https://www.ccleaner.com/", "CCleaner - PC aur mobile cleaner mashhoor company ka."),
+      ("BleachBit", "https://www.bleachbit.org/", "BleachBit - free open source cleaner PC ke liye.")]),
+    ("keyboard", "keyboard app",
+     ["keyboard app", "hindi keyboard", "urdu keyboard"],
+     ["keyboard"],
+     "keyboard app typing gboard swiftkey hindi urdu",
+     [("Microsoft SwiftKey", "https://www.microsoft.com/en-us/swiftkey", "SwiftKey - smart keyboard app kai bhasha me."),
+      ("Grammarly Keyboard", "https://www.grammarly.com/", "Grammarly - English theek likhne wala keyboard."),
+      ("Fleksy Keyboard", "https://www.fleksy.com/", "Fleksy - tez typing keyboard app."),
+      ("Typewise Keyboard", "https://www.typewise.app/", "Typewise - privacy wala keyboard app.")]),
+    ("launcher", "launcher app",
+     ["launcher app", "home screen launcher"],
+     ["launcher"],
+     "android launcher home screen nova niagara customize",
+     [("Nova Launcher", "https://novalauncher.com/", "Nova Launcher - Android home screen badalna."),
+      ("Niagara Launcher", "https://niagaralauncher.app/", "Niagara - saaf suthra minimal launcher."),
+      ("Smart Launcher", "https://smartlauncher.net/", "Smart Launcher - asaan Android launcher."),
+      ("Lawnchair", "https://lawnchair.app/", "Lawnchair - free open source launcher Pixel jaisa.")]),
+    ("wallpaper", "wallpaper app",
+     ["wallpaper app", "wallpaper download", "hd wallpaper"],
+     ["wallpaper"],
+     "hd wallpaper download free pexels unsplash zedge",
+     [("Pexels", "https://www.pexels.com/", "Pexels - free HD photo aur wallpaper."),
+      ("Pixabay", "https://pixabay.com/", "Pixabay - free wallpaper aur photo."),
+      ("Unsplash", "https://unsplash.com/", "Unsplash - high quality free photo wallpaper."),
+      ("Zedge", "https://www.zedge.net/", "Zedge - wallpaper ringtone download app."),
+      ("WallpaperAccess", "https://wallpaperaccess.com/", "WallpaperAccess - HD wallpaper download."),
+      ("Wallhaven", "https://wallhaven.cc/", "Wallhaven - wallpaper collection HD.")]),
+    ("ringtone", "ringtone app",
+     ["ringtone app", "ringtone download", "new ringtone"],
+     ["ringtone"],
+     "ringtone download free zedge mobile tone",
+     [("Zedge Ringtones", "https://www.zedge.net/ringtones", "Zedge - ringtone download free mobile ke liye."),
+      ("Audiko", "https://audiko.net/", "Audiko - ringtone banana aur download."),
+      ("MobCup", "https://mobcup.net/", "MobCup - ringtone download website.")]),
+    ("status", "status app",
+     ["status saver", "whatsapp status", "status app",
+      "shayari status"],
+     ["status video"],
+     "whatsapp status video shayari sharechat moj",
+     [("ShareChat", "https://sharechat.com/", "ShareChat - Hindi status video aur shayari."),
+      ("Moj", "https://mojapp.in/", "Moj - short video aur status app India."),
+      ("Josh", "https://myjosh.in/", "Josh - short video status app.")]),
+    ("subtitle", "subtitle app",
+     ["subtitle app", "caption app", "subtitles banana",
+      "auto caption"],
+     ["subtitle", "caption"],
+     "subtitle caption generator video kapwing veed descript",
+     [("Kapwing", "https://www.kapwing.com/", "Kapwing - auto subtitle aur caption video me."),
+      ("VEED", "https://www.veed.io/", "VEED - online video editor auto subtitle ke saath."),
+      ("Descript", "https://www.descript.com/", "Descript - video editing aur caption likh kar."),
+      ("Happy Scribe", "https://www.happyscribe.com/", "Happy Scribe - subtitle aur transcription service."),
+      ("CapCut Captions", "https://www.capcut.com/", "CapCut - auto caption reels video me free.")]),
+    ("voice_changer", "voice changer",
+     ["voice changer", "awaz badalna", "voice change app"],
+     ["voice change"],
+     "voice changer app awaz badalna voicemod ai voice",
+     [("Voicemod", "https://www.voicemod.net/", "Voicemod - live voice changer PC gaming ke liye."),
+      ("ElevenLabs", "https://elevenlabs.io/", "ElevenLabs - AI voice banana aur badalna."),
+      ("Voice.ai", "https://voice.ai/", "Voice.ai - real time AI voice changer."),
+      ("Clownfish Voice Changer", "https://clownfish-translator.com/voicechanger/", "Clownfish - free voice changer Windows."),
+      ("MorphVox", "https://screamingbee.com/", "MorphVox - voice changer software.")]),
+    ("bg_remover", "background remover",
+     ["background remover", "background hatana", "bg remover",
+      "background remove karna"],
+     ["background remove"],
+     "background remover photo online free remove bg",
+     [("Remove.bg", "https://www.remove.bg/", "Remove.bg - photo ka background hatana online free."),
+      ("Photoroom", "https://www.photoroom.com/", "Photoroom - background remover aur product photo."),
+      ("Canva Background Remover", "https://www.canva.com/features/background-remover/", "Canva - background remover online tool."),
+      ("Pixlr Background Remover", "https://pixlr.com/remove-background/", "Pixlr - free background remover online."),
+      ("Fotor Background Remover", "https://www.fotor.com/features/background-remover/", "Fotor - AI background remover."),
+      ("Slazzer", "https://www.slazzer.com/", "Slazzer - background remove API aur tool.")]),
+    ("logo", "logo maker",
+     ["logo maker", "logo banana", "logo design app"],
+     ["logo design"],
+     "logo maker design free canva looka brand",
+     [("Canva Logo Maker", "https://www.canva.com/create/logos/", "Canva - logo banana free online design."),
+      ("Looka", "https://looka.com/", "Looka - AI logo maker brand design."),
+      ("LogoMaker", "https://www.logomaker.com/", "LogoMaker - asaan logo banana online."),
+      ("DesignEvo", "https://www.designevo.com/", "DesignEvo - free logo maker templates."),
+      ("Adobe Express Logo", "https://www.adobe.com/express/create/logo", "Adobe Express - logo maker free."),
+      ("Freepik Logo", "https://www.freepik.com/", "Freepik - logo design aur vector free.")]),
+    ("resume", "resume maker",
+     ["resume maker", "resume banana", "cv banana", "resume builder"],
+     ["resume", "cv maker"],
+     "resume maker builder cv template canva novoresume",
+     [("Canva Resume", "https://www.canva.com/resumes/", "Canva - resume banana free templates ke saath."),
+      ("Novoresume", "https://novoresume.com/", "Novoresume - professional resume builder."),
+      ("Resume.io", "https://resume.io/", "Resume.io - online resume maker asaan."),
+      ("Zety", "https://zety.com/", "Zety - resume builder aur templates."),
+      ("Kickresume", "https://www.kickresume.com/", "Kickresume - AI resume maker."),
+      ("Enhancv", "https://enhancv.com/", "Enhancv - modern resume builder."),
+      ("FlowCV", "https://flowcv.com/", "FlowCV - free resume maker bina watermark.")]),
+    ("invoice", "billing app",
+     ["billing app", "invoice app", "dukaan billing",
+      "shop billing software", "gst billing"],
+     ["invoice", "billing"],
+     "billing invoice app shop gst vyapar khatabook tally",
+     [("Vyapar", "https://vyaparapp.in/", "Vyapar - dukaan billing aur GST invoice app."),
+      ("Khatabook", "https://khatabook.com/", "Khatabook - udhaar khata aur billing app."),
+      ("myBillBook", "https://mybillbook.in/", "myBillBook - GST billing software dukaan ke liye."),
+      ("Zoho Invoice", "https://www.zoho.com/invoice/", "Zoho Invoice - free invoice banana online."),
+      ("Tally", "https://tallysolutions.com/", "Tally - accounting aur billing software India."),
+      ("Marg ERP", "https://margerp.com/", "Marg - billing aur inventory software."),
+      ("Swipe Billing", "https://getswipe.in/", "Swipe - GST billing app chhoti dukaan ke liye.")]),
+    ("whatsapp_tools", "WhatsApp business tool",
+     ["whatsapp business tool", "whatsapp marketing",
+      "whatsapp api", "whatsapp bulk message"],
+     ["whatsapp business"],
+     "whatsapp business api marketing tool wati aisensy",
+     [("WhatsApp Business", "https://www.whatsapp.com/business/", "WhatsApp Business - dukaan ke liye official app."),
+      ("Wati", "https://www.wati.io/", "Wati - WhatsApp API marketing tool."),
+      ("AiSensy", "https://aisensy.com/", "AiSensy - WhatsApp marketing India ke liye."),
+      ("Interakt", "https://www.interakt.shop/", "Interakt - WhatsApp business tool dukaan ke liye."),
+      ("Gallabox", "https://gallabox.com/", "Gallabox - WhatsApp API aur chatbot."),
+      ("DoubleTick", "https://doubletick.io/", "DoubleTick - WhatsApp business CRM.")]),
+]
+_RECOMMEND_MARKERS = {
+    "best", "top", "sabse", "accha", "achha", "acha", "badhiya",
+    "wala", "wali", "wale", "free", "konsa", "kaun", "which",
+    "recommend", "suggest", "chahiye", "app", "apps", "tool",
+    "tools", "website", "site", "software", "download",
+}
+
+
+def _detect_recommend(corrected_q: str, corrected_tokens: list):
+    """Salah wali query pehchano: (category, label, expansion, sites)
+    ya None. Longest trigger jeet-ta hai taaki 'photo editing' par
+    video editing na lage."""
+    ql = " " + corrected_q + " "
+    tokset = set(corrected_tokens)
+    has_marker = bool(tokset & _RECOMMEND_MARKERS)
+    best = None
+    for cat, label, strong, weak, expansion, sites in _RECOMMEND:
+        # Negative case: "best browser game" par browser nahi,
+        # "best music video" par music app nahi
+        if cat == "browser" and "game" in tokset \
+                and "browser app" not in corrected_q:
+            continue
+        if cat == "music" and "video" in tokset \
+                and "app" not in tokset:
+            continue
+        for triggers, is_strong in ((strong, True), (weak, False)):
+            for tr in triggers:
+                hit = (" " + tr + " " in ql) if " " in tr \
+                    else tr in tokset
+                if hit and (is_strong or has_marker):
+                    score = len(tr) + (100 if is_strong else 0)
+                    if best is None or score > best[0]:
+                        best = (score, cat, label, expansion, sites)
+    if best is None:
+        return None
+    return best[1], best[2], best[3], best[4]
+
+
+def _apply_recommend(results: list, brain: dict, limit: int) -> list:
+    """Curated category tools sabse upar (curated order me), phir
+    baaki results. Wikipedia 'list of best-selling' aur junk redirect
+    sabse neeche. Curated site index me na mile to curated entry hi
+    dikhao (ingest se wo index me bhi jodi jati hai)."""
+    sites = brain.get("recommend_sites") or []
+    if not sites:
+        return results[:limit]
+    used = set()
+    curated = []
+    for idx, (title, url, snippet) in enumerate(sites[:10]):
+        host, _path = _host_path(url)
+        # Match ki tarteeb: exact URL > host+path > sirf host
+        # (google.com/chrome par chrome webstore wala page na lage)
+        match, match_rank = None, 99
+        for j, r in enumerate(results):
+            if j in used:
+                continue
+            rhost, rpath = _host_path(r["url"])
+            if r["url"].rstrip("/") == url.rstrip("/"):
+                rank = 0
+            elif (rhost == host or rhost.endswith("." + host)) and \
+                    _path.rstrip("/") and \
+                    rpath.rstrip("/").startswith(_path.rstrip("/")):
+                rank = 1
+            elif (rhost == host or rhost.endswith("." + host)) and \
+                    not _path.rstrip("/"):
+                rank = 2
+            else:
+                continue
+            if rank < match_rank:
+                match, match_rank = j, rank
+                if rank == 0:
+                    break
+        if match is not None:
+            used.add(match)
+            entry = dict(results[match])
+            # Guide/redirect wala ajeeb title ho to saaf naam dikhao
+            if "nexa-guide" in entry["url"] or \
+                    entry["title"].strip().lower() in ("visit", ""):
+                entry["title"] = title
+                entry["url"] = url
+                entry["snippet"] = snippet
+        else:
+            entry = {"title": title, "url": url, "snippet": snippet}
+        entry["score"] = round(9.9 - idx * 0.01, 4)
+        curated.append(entry)
+    rest, junk = [], []
+    for j, r in enumerate(results):
+        if j in used:
+            continue
+        tl = r["title"].lower()
+        host, _p = _host_path(r["url"])
+        if "best-selling" in tl or "best selling" in tl or \
+                "/redirect/" in r["url"] or \
+                host.endswith("thataicollection.com"):
+            junk.append(r)
+        else:
+            rest.append(r)
+    return (curated + rest + junk)[:limit]
+
+
 _GENERIC_STEMS = {
     "download", "watch", "free", "online", "news", "live", "best",
     "top", "india", "world", "home", "search", "video", "movie",
@@ -1329,6 +1902,15 @@ def understand_query(q: str) -> dict:
     is_question = bool(set(raw) & _QUESTION_WORDS) or q.strip().endswith("?")
     if is_question:
         intents.append("question")
+    # Recommendation intent: "best X" / "X wala app" par curated tools
+    recommend = _detect_recommend(corrected_q, corrected)
+    recommend_cat, recommend_label, recommend_sites = "", "", []
+    if recommend:
+        recommend_cat, recommend_label, _rexp, recommend_sites = recommend
+        intents.append("recommend:" + recommend_cat)
+        extra += _rexp.split()
+        boost_hosts += [_host_path(u)[0] for _t, u, _s in recommend_sites]
+        boost_kw += _rexp.split()
     # Related searches: intent ke hisab se kaam ke sujhav
     related = []
     base = corrected_q
@@ -1368,6 +1950,12 @@ def understand_query(q: str) -> dict:
             _r = entity[0] + " " + _t
             if _r != base and _r not in related:
                 related.append(_r)
+    if recommend_cat:
+        for r in ("best " + recommend_label,
+                  "free " + recommend_label,
+                  recommend_label + " download"):
+            if r != base and r not in related:
+                related.append(r)
     for name in intents:
         for r in templates.get(name, []):
             r = re.sub(r"\b(\w+)( \1\b)+", r"\1", r.strip())
@@ -1382,6 +1970,8 @@ def understand_query(q: str) -> dict:
         "boost_hosts": sorted(set(boost_hosts)),
         "is_question": is_question,
         "related": related[:8],
+        "recommend": recommend_cat,
+        "recommend_sites": recommend_sites,
     }
 
 
@@ -1775,7 +2365,7 @@ def _search_uncached(q: str, limit: int = 20, country: str = ""):
             if key not in seen0:
                 seen0.add(key)
                 deduped0.append(r)
-        results0 = deduped0[:limit]
+        results0 = _apply_recommend(deduped0, brain, limit)
         return {"query": q, "count": len(results0), "results": results0,
                 "corrected_query": brain["corrected_query"],
                 "intent": brain["intents"],
@@ -2025,7 +2615,7 @@ def _search_uncached(q: str, limit: int = 20, country: str = ""):
             continue
         seen_keys.add(key)
         deduped.append(r)
-    results = deduped[:limit]
+    results = _apply_recommend(deduped, brain, limit)
     related = list(brain["related"])
     if len(related) < 6 and len(q.split()) <= 3:
         for s_ in suggest_queries(q, 10):
