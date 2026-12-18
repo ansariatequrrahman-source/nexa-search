@@ -3765,6 +3765,35 @@ def _extract_rss_image(item):
     return ""
 
 
+def _fetch_og_image(article_url: str) -> str:
+    try:
+        req = _urlreq.Request(
+            article_url,
+            headers={"User-Agent": "Mozilla/5.0 (compatible; NexaBot/1.0)"}
+        )
+        # Sirf pehle 25 KB padhein taaki <head> ka og:image turant mil jaye
+        with _urlreq.urlopen(req, timeout=1.5) as resp:
+            if resp.status != 200:
+                return ""
+            head_html = resp.read(25000).decode("utf-8", errors="ignore")
+        m = re.search(
+            r'<meta[^>]+(?:property|name)=["\'](?:og:image|twitter:image)["\'][^>]+content=["\']([^"\']+)["\']',
+            head_html, re.I
+        ) or re.search(
+            r'<meta[^>]+content=["\']([^"\']+)["\'][^>]+(?:property|name)=["\'](?:og:image|twitter:image)["\']',
+            head_html, re.I
+        )
+        if m:
+            u = m.group(1).strip()
+            if u.startswith("//"):
+                u = "https:" + u
+            if u.startswith("http"):
+                return u
+    except Exception:
+        pass
+    return ""
+
+
 def _fetch_single_feed(feed_info):
     source_name, urls = feed_info
     if isinstance(urls, str):
@@ -3809,6 +3838,16 @@ def get_discover_news():
         for b in buckets:
             if i < len(b) and len(merged) < 18:
                 merged.append(b[i])
+
+    # og:image fallback: sirf un items ke liye jinki RSS photo khaali hai,
+    # sab parallel (1.5s timeout) taaki /news slow na ho
+    missing = [n for n in merged if not n.get("image")]
+    if missing:
+        with _ThreadPoolExecutor(max_workers=min(6, len(missing))) as pool:
+            og_images = list(pool.map(lambda n: _fetch_og_image(n["url"]), missing))
+        for n, og in zip(missing, og_images):
+            if og:
+                n["image"] = og
 
     return JSONResponse(
         content={"news": merged},
