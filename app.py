@@ -44,17 +44,30 @@ _site_doc_idx: list = []
 _host_to_idx: dict = {}
 _dated_idx: list = []         # (doc idx, date ordinal)
 _meta_ready_for = -1
+_doc_title_lower: list = []
+_doc_url_lower: list = []
+_doc_is_site: list = []
+_doc_is_guide: list = []
+_doc_bad: list = []
+_doc_stem: list = []
+_site_token_idx: dict = {}    # title token -> [site doc idx]
+_static_url_set: set = set()
+_TOKEN_RE = re.compile(r"[a-z0-9\u0600-\u06ff\u0900-\u097f]+")
+_WS_RE = re.compile(r"\s+")
 embedder = None
 doc_embeddings: np.ndarray | None = None
 
 
 def tokenize(text: str) -> list[str]:
-    return re.findall(r"[a-z0-9\u0600-\u06ff\u0900-\u097f]+", text.lower())
+    return _TOKEN_RE.findall(text.lower())
 
 
 def _host_path(url: str) -> tuple[str, str]:
     u = url.strip().lower()
-    u = re.sub(r"^https?://", "", u)
+    if u.startswith("https://"):
+        u = u[8:]
+    elif u.startswith("http://"):
+        u = u[7:]
     host, _, path = u.partition("/")
     if host.startswith("www."):
         host = host[4:]
@@ -83,45 +96,87 @@ def _query_domain(q: str) -> tuple[str, str] | None:
 def _build_fast_index() -> None:
     """Query-time scan ki jagah pehle se tayyar data: inverted index
     (sirf match wale docs par score) + doc metadata. Ranking bilkul
-    wahi rehti hai, sirf tez ho jati hai."""
+    wahi rehti hai, sirf tez ho jati hai. Postings pehle list me
+    bante hain, numpy array pehli query par banta hai (cold start
+    tez: 92k terms ke array pehle se nahi bante)."""
     global _postings, _doc_title_tokens, _doc_title_first, _doc_host
     global _doc_path, _doc_hay, _site_doc_idx, _host_to_idx
-    global _doc_phrase_hay
+    global _doc_phrase_hay, _doc_title_lower, _doc_url_lower
+    global _doc_is_site, _doc_is_guide, _doc_bad, _doc_stem
+    global _site_token_idx, _static_url_set
     global _dated_idx, _meta_ready_for
     _postings = {}
     if bm25 is not None:
         k1, b, avgdl = bm25.k1, bm25.b, bm25.avgdl
+        k1p1 = k1 + 1
+        idf = {t: v * k1p1 for t, v in bm25.idf.items() if v}
         raw: dict = {}
+        raw_get = raw.get
+        doc_len = bm25.doc_len
         for i, freqs in enumerate(bm25.doc_freqs):
-            dl = bm25.doc_len[i]
-            denom_base = k1 * (1 - b + b * dl / avgdl)
+            denom_base = k1 * (1 - b + b * doc_len[i] / avgdl)
             for term, tf in freqs.items():
-                idf = bm25.idf.get(term) or 0
-                if not idf:
+                coef = idf.get(term)
+                if coef is None:
                     continue
-                factor = idf * (tf * (k1 + 1) / (tf + denom_base))
-                raw.setdefault(term, []).append((i, factor))
-        for term, lst in raw.items():
-            _postings[term] = (
-                np.array([x[0] for x in lst], dtype=np.int32),
-                np.array([x[1] for x in lst], dtype=float))
+                factor = coef * tf / (tf + denom_base)
+                ent = raw_get(term)
+                if ent is None:
+                    raw[term] = [[i], [factor]]
+                else:
+                    ent[0].append(i)
+                    ent[1].append(factor)
+        _postings = raw
     _doc_title_tokens, _doc_title_first = [], []
     _doc_host, _doc_path, _doc_hay = [], [], []
-    _doc_phrase_hay = []
+    _doc_phrase_hay, _doc_title_lower, _doc_url_lower = [], [], []
+    _doc_is_site, _doc_is_guide, _doc_bad, _doc_stem = [], [], [], []
     _site_doc_idx, _host_to_idx, _dated_idx = [], {}, []
+    _site_token_idx = {}
+    _static_url_set = set()
+    tt_append = _doc_title_tokens.append
+    tf_append = _doc_title_first.append
+    host_append = _doc_host.append
+    path_append = _doc_path.append
+    hay_append = _doc_hay.append
+    phrase_append = _doc_phrase_hay.append
+    tl_append = _doc_title_lower.append
+    ul_append = _doc_url_lower.append
+    site_append = _doc_is_site.append
+    guide_append = _doc_is_guide.append
+    bad_append = _doc_bad.append
+    stem_append = _doc_stem.append
+    findall = _TOKEN_RE.findall
     for i, d in enumerate(docs):
-        tt = tokenize(d["title"])
-        _doc_title_tokens.append(set(tt))
-        _doc_title_first.append(tt[0] if tt else "")
-        host, path = _host_path(d["url"])
-        _doc_host.append(host)
-        _doc_path.append(path)
-        _doc_hay.append((d["title"] + " " + d["url"]).lower())
-        _doc_phrase_hay.append(
-            (d["title"] + " " + d["text"][:900]).lower())
+        title = d["title"]
+        url = d["url"]
+        title_lower = title.lower()
+        url_lower = url.lower()
+        tt = findall(title_lower)
+        tt_set = set(tt)
+        tt_append(tt_set)
+        tf_append(tt[0] if tt else "")
+        host, path = _host_path(url)
+        host_append(host)
+        path_append(path)
+        hay = title_lower + " " + url_lower
+        hay_append(hay)
+        phrase_append((title + " " + d["text"][:900]).lower())
+        tl_append(title_lower)
+        ul_append(url_lower)
+        is_site = d.get("source") == "site"
+        site_append(is_site)
+        guide_append(d.get("source") == "NEXA Guide"
+                     or "nexa-guide" in url)
+        bad_append("torrent" in hay or "pirated" in hay
+                   or "cracked" in hay or "nulled" in hay)
+        stem_append(host.split(".")[0])
+        _static_url_set.add(url)
         _host_to_idx.setdefault(host, []).append(i)
-        if d.get("source") == "site":
+        if is_site:
             _site_doc_idx.append(i)
+            for t in tt_set:
+                _site_token_idx.setdefault(t, []).append(i)
         raw_date = d.get("date")
         if raw_date:
             try:
@@ -133,8 +188,51 @@ def _build_fast_index() -> None:
     _vocab_sorted = sorted(_postings.keys())
     _meta_ready_for = len(docs)
 
-
 _vocab_sorted: list = []
+
+
+def _extend_fast_index(start: int) -> None:
+    """Ingest se jude naye docs ka metadata jodo; poora index
+    dobara banane ki zaroorat nahi (pehli search slow hoti thi)."""
+    global _meta_ready_for
+    findall = _TOKEN_RE.findall
+    for i in range(start, len(docs)):
+        d = docs[i]
+        title, url = d["title"], d["url"]
+        title_lower, url_lower = title.lower(), url.lower()
+        tt = findall(title_lower)
+        tt_set = set(tt)
+        _doc_title_tokens.append(tt_set)
+        _doc_title_first.append(tt[0] if tt else "")
+        host, path = _host_path(url)
+        _doc_host.append(host)
+        _doc_path.append(path)
+        hay = title_lower + " " + url_lower
+        _doc_hay.append(hay)
+        _doc_phrase_hay.append((title + " " + d["text"][:900]).lower())
+        _doc_title_lower.append(title_lower)
+        _doc_url_lower.append(url_lower)
+        is_site = d.get("source") == "site"
+        _doc_is_site.append(is_site)
+        _doc_is_guide.append(d.get("source") == "NEXA Guide"
+                             or "nexa-guide" in url)
+        _doc_bad.append("torrent" in hay or "pirated" in hay
+                        or "cracked" in hay or "nulled" in hay)
+        _doc_stem.append(host.split(".")[0])
+        _static_url_set.add(url)
+        _host_to_idx.setdefault(host, []).append(i)
+        if is_site:
+            _site_doc_idx.append(i)
+            for t in tt_set:
+                _site_token_idx.setdefault(t, []).append(i)
+        raw_date = d.get("date")
+        if raw_date:
+            try:
+                _dated_idx.append(
+                    (i, date.fromisoformat(raw_date).toordinal()))
+            except Exception:
+                pass
+    _meta_ready_for = len(docs)
 
 def _fast_bm25_scores(expanded_tokens):
     from collections import Counter
@@ -143,6 +241,10 @@ def _fast_bm25_scores(expanded_tokens):
     for tok, cnt in Counter(expanded_tokens).items():
         p = _postings.get(tok)
         if p is not None:
+            if type(p[0]) is list:  # pehli baar array banao, yaad rakho
+                p = (np.array(p[0], dtype=np.int32),
+                     np.array(p[1], dtype=float))
+                _postings[tok] = p
             np.add.at(scores, p[0], p[1] * cnt)
         elif len(tok) >= 3 and _vocab_sorted:
             # Partial word: "hosp" -> hospital/hospitals (aadha weight)
@@ -154,6 +256,10 @@ def _fast_bm25_scores(expanded_tokens):
                     break
                 pp = _postings.get(term)
                 if pp is not None:
+                    if type(pp[0]) is list:
+                        pp = (np.array(pp[0], dtype=np.int32),
+                              np.array(pp[1], dtype=float))
+                        _postings[term] = pp
                     np.add.at(scores, pp[0], pp[1] * cnt * 0.6)
                     added += 1
                 lo += 1
@@ -351,7 +457,8 @@ def _fetch_live_pages():
     _live_cache["pages"] = pages
     return pages
 
-_live_processed = {"src": None, "items": []}
+_live_processed = {"src": None, "items": [], "word_idx": {},
+                   "trigram": {}, "vocab": [], "host_idx": {}}
 
 
 def get_live_processed():
@@ -376,15 +483,53 @@ def get_live_processed():
             "hay_words": set(re.findall(r"[a-z0-9]+", hay)),
             "host": host, "path": path,
             "stem": host.split(".")[0],
+            "norm_key": host + path.rstrip("/"),
         })
     items.sort(key=lambda v: v["url"])  # tie par order hamesha ek jaisa
-    _live_processed["src"] = pages
-    _live_processed["items"] = items
+    # Inverted index: har search me 6k+ live pages scan nahi,
+    # sirf token se match hone wale candidates score hote hain.
+    word_idx: dict = {}
+    host_idx: dict = {}
+    for idx, v in enumerate(items):
+        for w in v["hay_words"]:
+            word_idx.setdefault(w, []).append(idx)
+        host_idx.setdefault(v["host"], []).append(idx)
+    trigram: dict = {}
+    for w in word_idx:
+        for j in range(len(w) - 2):
+            trigram.setdefault(w[j:j + 3], []).append(w)
+    _live_processed.update(src=pages, items=items, word_idx=word_idx,
+                           trigram=trigram, vocab=list(word_idx),
+                           host_idx=host_idx)
     return items
 
 
+def _live_candidates(tokens, qhost=""):
+    """Live items jinme koi token substring ke roop me hai
+    (purani scan wali hi shart), plus domain-match wale."""
+    items = _live_processed["items"]
+    if not items:
+        return items
+    word_idx = _live_processed["word_idx"]
+    trigram = _live_processed["trigram"]
+    vocab = _live_processed["vocab"]
+    cand: set = set()
+    for t in tokens:
+        if len(t) >= 3:
+            words = [w for w in trigram.get(t[:3], ()) if t in w]
+        else:
+            words = [w for w in vocab if t in w]
+        for w in words:
+            cand.update(word_idx[w])
+    if qhost:
+        cand.update(_live_processed["host_idx"].get(qhost, ()))
+    if len(cand) >= len(items):
+        return items
+    return [items[i] for i in sorted(cand)]
+
+
 def live_count():
-    static_urls = {d["url"] for d in docs}
+    static_urls = _static_url_set or {d["url"] for d in docs}
     return sum(1 for v in get_live_pages()
                if v.get("url") not in static_urls)
 
@@ -1054,7 +1199,9 @@ def _known_entity(corrected_q: str):
             return name, cat, expansion, hosts
     return None
 
-_site_vocab_cache = {"n": -1, "vocab": set()}
+_site_vocab_cache = {"n": -1, "vocab": set(), "by_first": {},
+                     "sorted": []}
+_correct_cache: dict = {}
 
 
 def _site_vocab():
@@ -1071,7 +1218,13 @@ def _site_vocab():
             stem = host.split(".")[0]
             if len(stem) >= 4:
                 vocab.add(stem)
-    _site_vocab_cache.update(n=len(docs), vocab=vocab)
+    by_first: dict = {}
+    for v in vocab:
+        by_first.setdefault(v[0], []).append(v)
+    _site_vocab_cache.update(n=len(docs), vocab=vocab,
+                             by_first=by_first,
+                             sorted=sorted(vocab))
+    _correct_cache.clear()
     return vocab
 
 
@@ -1091,6 +1244,17 @@ def _edit_dist(a: str, b: str, cap: int) -> int:
 
 
 def _correct_token(t: str) -> str:
+    _hit = _correct_cache.get(t)
+    if _hit is not None:
+        return _hit
+    _out = _correct_token_uncached(t)
+    if len(_correct_cache) >= 5000:
+        _correct_cache.clear()
+    _correct_cache[t] = _out
+    return _out
+
+
+def _correct_token_uncached(t: str) -> str:
     if t in _SPELL_FIX:
         return _SPELL_FIX[t]
     if len(t) < 5 or t in _COMMON_WORDS or not t.isalpha() \
@@ -1102,12 +1266,17 @@ def _correct_token(t: str) -> str:
         return t
     # Adhoora shabd ("resta" -> restaurant) spelling galti nahi hai;
     # prefix matching use sambhalega, "rest" mat banao
-    if any(v.startswith(t) and len(v) > len(t) for v in vocab):
+    import bisect as _bisect
+    _sorted_vocab = _site_vocab_cache["sorted"]
+    _pos = _bisect.bisect_left(_sorted_vocab, t)
+    if _pos < len(_sorted_vocab) and \
+            _sorted_vocab[_pos].startswith(t) and \
+            len(_sorted_vocab[_pos]) > len(t):
         return t
     cap = 1 if len(t) < 7 else 2
     best, best_d, ties = None, cap + 1, 0
-    for v in vocab:
-        if v[0] != t[0] or abs(len(v) - len(t)) > cap:
+    for v in _site_vocab_cache["by_first"].get(t[0], ()):
+        if abs(len(v) - len(t)) > cap:
             continue
         d = _edit_dist(t, v, cap)
         if d < best_d:
@@ -1324,8 +1493,8 @@ def _prefix_matches(prefix, limit=40):
     while i < len(keys) and keys[i].startswith(prefix) and len(out) < 400:
         out.append(_suggest_state["items"][i])
         i += 1
-    out.sort(key=lambda x: -x[1])
-    return out[:limit]
+    import heapq as _heapq
+    return _heapq.nlargest(limit, out, key=lambda x: x[1])
 
 
 _ROMAN_SUGGEST_WORDS = {
@@ -1503,32 +1672,49 @@ def suggest(q: str = Query("", max_length=100), limit: int = 8):
     limit = max(1, min(limit, 20))
     return JSONResponse(
         {"query": q, "suggestions": suggest_queries(q, limit)},
-        headers={"Cache-Control": "public, max-age=300"})
+        headers={"Cache-Control": "public, max-age=300, "
+                 "s-maxage=300, stale-while-revalidate=600"})
 
 
 @app.get("/trending")
 def trending():
-    return {"trending": get_trending(10)}
+    from fastapi.responses import JSONResponse
+    return JSONResponse(
+        {"trending": get_trending(10)},
+        headers={"Cache-Control": "public, max-age=30, "
+                 "s-maxage=30, stale-while-revalidate=120"})
 
 
 SEARCH_CACHE: dict = {}
+_SEARCH_CACHE_TTL = 180  # 3 minute: repeat search turant, naya
+                         # ingest bhi jaldi dikhe
 
-@app.get("/search")
 
-def search(q: str = Query(..., min_length=1), limit: int = 20,
-           country: str = ""):
+def search(q: str = "", limit: int = 20, country: str = ""):
+    """Internal + route dono ke liye: dict return karta hai."""
     q = q[:500]
     limit = max(1, min(limit, 100))
-    _track_trending_bg(q)
-    cache_key = (re.sub(r"\s+", " ", q.strip().lower()),
+    cache_key = (_WS_RE.sub(" ", q.strip().lower()),
                  limit, country.lower())
-    if cache_key in SEARCH_CACHE:
-        return SEARCH_CACHE[cache_key]
+    hit = SEARCH_CACHE.get(cache_key)
+    if hit and _time.time() - hit[0] < _SEARCH_CACHE_TTL:
+        return hit[1]
     result = _search_uncached(q, limit, country.lower())
     while len(SEARCH_CACHE) >= 2000:
         SEARCH_CACHE.pop(next(iter(SEARCH_CACHE)), None)
-    SEARCH_CACHE[cache_key] = result
+    SEARCH_CACHE[cache_key] = (_time.time(), result)
     return result
+
+
+@app.get("/search")
+def search_route(q: str = Query(..., min_length=1), limit: int = 20,
+                 country: str = ""):
+    from fastapi.responses import JSONResponse
+    _track_trending_bg(q[:500])
+    return JSONResponse(
+        search(q=q, limit=limit, country=country),
+        headers={"Cache-Control": "public, max-age=60, "
+                 "s-maxage=120, stale-while-revalidate=600"})
 
 def _search_uncached(q: str, limit: int = 20, country: str = ""):
     # NEXA Brain: spelling + intent samjho, phir search karo
@@ -1556,7 +1742,10 @@ def _search_uncached(q: str, limit: int = 20, country: str = ""):
         qdomain0 = _query_domain(q)
         phrase0 = re.sub(r"\s+", " ", search_q.strip().lower())
         results0 = []
-        for v in get_live_processed():
+        get_live_processed()
+        for v in _live_candidates(
+                list(dict.fromkeys(expanded_tokens)),
+                qdomain0[0] if qdomain0 else ""):
             score = 0
             for t in dict.fromkeys(expanded_tokens):
                 if t in v["hay"]:
@@ -1592,7 +1781,11 @@ def _search_uncached(q: str, limit: int = 20, country: str = ""):
                 "intent": brain["intents"],
                 "related": list(brain["related"])[:8]}
     if _meta_ready_for != len(docs):
-        _build_fast_index()
+        if 0 < _meta_ready_for < len(docs) and \
+                len(_doc_hay) == _meta_ready_for:
+            _extend_fast_index(_meta_ready_for)
+        else:
+            _build_fast_index()
     bm25_scores = _fast_bm25_scores(expanded_tokens)
     if len(bm25_scores) < len(docs):
         bm25_scores = np.pad(bm25_scores,
@@ -1614,7 +1807,10 @@ def _search_uncached(q: str, limit: int = 20, country: str = ""):
     # Site-name search (youtube, geo news) par asal site sab se upar
     qset = set(tokens)
     if qset:
-        for i in _site_doc_idx:
+        _cand_lists = [_site_token_idx.get(t, []) for t in qset]
+        _site_cands = (min(_cand_lists, key=len)
+                       if _cand_lists else [])
+        for i in _site_cands:
             if qset <= _doc_title_tokens[i]:
                 final[i] += 0.35
                 if _doc_title_first[i] and qset == {_doc_title_first[i]}:
@@ -1672,33 +1868,29 @@ def _search_uncached(q: str, limit: int = 20, country: str = ""):
     if brain["intents"] or brain["corrected_query"]:
         qtokens = set(brain["corrected_tokens"])
         for i in np.nonzero(final > 0)[0]:
-            d = docs[i]
             host = _doc_host[i]
             hay = _doc_hay[i]
             boost = 0.0
             for h in brain["boost_hosts"]:
-                if h in host or h in d["url"].lower():
+                if h in host or h in _doc_url_lower[i]:
                     boost += 0.45
                     break
             kw_hits = sum(1 for k in brain["boost_kw"] if k in hay)
             boost += min(kw_hits * 0.12, 0.36)
-            stem = host.split(".")[0]
+            stem = _doc_stem[i]
             if stem in qtokens and len(stem) >= 4 \
                     and stem not in _GENERIC_STEMS:
                 boost += 0.9
             first_tok = _doc_title_first[i]
-            if d.get("source") == "site" and first_tok \
+            if _doc_is_site[i] and first_tok \
                     and first_tok in qtokens and len(first_tok) >= 4:
                 boost += 0.4
-            if brain["is_question"] and (
-                    d.get("source") == "NEXA Guide"
-                    or "nexa-guide" in d["url"]):
+            if brain["is_question"] and _doc_is_guide[i]:
                 boost += 0.3
             if "wikipedia.org" in host and qtokens and \
                     qtokens <= _doc_title_tokens[i]:
                 boost += 0.25
-            if any(bad in hay for bad in
-                   ("torrent", "pirated", "cracked", "nulled")):
+            if _doc_bad[i]:
                 boost -= 1.0
             final[i] += boost
     # Sirf "game" / "cricket game" par entity page (Game of Thrones)
@@ -1706,7 +1898,7 @@ def _search_uncached(q: str, limit: int = 20, country: str = ""):
     if "game" in brain["intents"] and not _known_entity(
             brain["corrected_query"] or q.strip().lower()):
         for i in np.nonzero(final > 0)[0]:
-            _tl = docs[int(i)]["title"].lower()
+            _tl = _doc_title_lower[int(i)]
             if any(_tl.startswith(_en + " -") or _tl == _en
                    for _en in _KNOWN_ENTITIES):
                 final[i] -= 1.2
@@ -1719,7 +1911,7 @@ def _search_uncached(q: str, limit: int = 20, country: str = ""):
     if len(_phrase_tokens) >= 2 and len(_phrase) >= 5:
         _ptset = set(_phrase_tokens)
         for i in np.nonzero(final > 0)[0]:
-            _title_l = docs[int(i)]["title"].lower()
+            _title_l = _doc_title_lower[int(i)]
             if _phrase in _title_l:
                 final[i] += 2.2
             elif _ptset <= _doc_title_tokens[i]:
@@ -1767,7 +1959,10 @@ def _search_uncached(q: str, limit: int = 20, country: str = ""):
     ql = q.lower()
     uniq_tokens = list(dict.fromkeys(expanded_tokens))
     corrected_set = set(brain["corrected_tokens"])
-    for v in get_live_processed():
+    get_live_processed()
+    _live_results = []
+    for v in _live_candidates(uniq_tokens,
+                              qdomain[0] if qdomain else ""):
         hay = v["hay"]
         title_lower = v["title_lower"]
         score = 0
@@ -1800,10 +1995,28 @@ def _search_uncached(q: str, limit: int = 20, country: str = ""):
                     and v["stem"] not in _GENERIC_STEMS:
                 score += 10
         if score > 0:
-            results.append({"title": v["title"],
-                            "url": v["url"],
-                            "snippet": v["snippet"][:220],
-                            "score": round(0.3 + score * 0.05, 4)})
+            _live_results.append({"title": v["title"],
+                                  "url": v["url"],
+                                  "snippet": v["snippet"][:220],
+                                  "score": round(0.3 + score * 0.05, 4),
+                                  "_key": v["norm_key"]})
+    # Live duplicates pehle hatao, phir sirf utne rakho jitne
+    # final limit me aa sakte hain (static dedupe ke baad bhi
+    # exact top-limit bache, isliye cap = limit + static + 50)
+    _live_best: dict = {}
+    for r in _live_results:
+        _k = r["_key"]
+        _old = _live_best.get(_k)
+        if _old is None or (r["score"], ) > (_old["score"], ) or \
+                (r["score"] == _old["score"]
+                 and r["url"] < _old["url"]):
+            _live_best[_k] = r
+    _live_list = sorted(_live_best.values(),
+                        key=lambda r: (-r["score"], r["url"]))
+    _cap = limit + len(results) + 50
+    for r in _live_list[:_cap]:
+        del r["_key"]
+        results.append(r)
     results.sort(key=lambda r: (-r["score"], r["url"]))
     deduped, seen_keys = [], set()
     for r in results:
@@ -2049,7 +2262,10 @@ def ai_answer(q: str = Query(..., min_length=1), lang: str = "auto"):
     cache_key = _ai_cache_key(q, lang)
     hit = AI_CACHE.get(cache_key)
     if hit and _time.time() - hit[0] < _AI_CACHE_TTL:
-        return {**hit[1], "cached": True}
+        return JSONResponse(
+            {**hit[1], "cached": True},
+            headers={"Cache-Control": "public, max-age=300, "
+                     "s-maxage=3600, stale-while-revalidate=86400"})
 
     key = os.environ.get("GROQ_API_KEY", "").strip()
     gemini_key = os.environ.get("GEMINI_API_KEY", "").strip()
@@ -2149,7 +2365,10 @@ def ai_answer(q: str = Query(..., min_length=1), lang: str = "auto"):
     while len(AI_CACHE) >= _AI_CACHE_MAX:
         AI_CACHE.pop(next(iter(AI_CACHE)), None)
     AI_CACHE[cache_key] = (_time.time(), result)
-    return result
+    return JSONResponse(
+        result,
+        headers={"Cache-Control": "public, max-age=300, "
+                 "s-maxage=3600, stale-while-revalidate=86400"})
 
 
 LOCAL_PLACES = [
@@ -2182,9 +2401,12 @@ MOVIE_CACHE: dict = {}
 @app.get("/movie")
 def movie(q: str = Query(..., min_length=1)):
     """Movie search par cast card: poster, cast, director, saal, genre."""
+    from fastapi.responses import JSONResponse
+    _movie_headers = {"Cache-Control": "public, max-age=3600, "
+                      "s-maxage=86400, stale-while-revalidate=604800"}
     key = q.strip().lower()
     if key in MOVIE_CACHE:
-        return MOVIE_CACHE[key]
+        return JSONResponse(MOVIE_CACHE[key], headers=_movie_headers)
     import urllib.parse, urllib.request
     def get_json(url):
         req = urllib.request.Request(
@@ -2288,7 +2510,7 @@ def movie(q: str = Query(..., min_length=1)):
     if len(MOVIE_CACHE) > 500:
         MOVIE_CACHE.clear()
     MOVIE_CACHE[key] = result
-    return result
+    return JSONResponse(result, headers=_movie_headers)
 
 
 @app.post("/ai-image")
@@ -2371,58 +2593,82 @@ async def ingest(payload: dict):
             "indexed_pages": len(docs) + live_count(),
             "total": len(docs) + live_count()}
 
+_PLACES_CACHE: dict = {}
+
+
 @app.get("/places")
 def places(q: str = Query(..., min_length=1), lat: float = 0, lon: float = 0):
-    """Paas ki jagah list: Photon + Nominatim free data, distance ke saath."""
+    """Paas ki jagah list: Photon + Nominatim free data, distance ke saath.
+    Dono ek saath (parallel) chalte hain, jawab cache hota hai."""
     import urllib.request, urllib.parse, json as _json, math
+    import threading as _th
+    from fastapi.responses import JSONResponse
     if not (-90 <= lat <= 90 and -180 <= lon <= 180) or \
             (lat == 0 and lon == 0):
         return {"query": q, "count": 0, "places": []}
+    _ckey = (q.strip().lower(), round(lat, 3), round(lon, 3))
+    _hit = _PLACES_CACHE.get(_ckey)
+    if _hit and _time.time() - _hit[0] < 3600:
+        return JSONResponse(
+            _hit[1],
+            headers={"Cache-Control": "public, max-age=600, "
+                     "s-maxage=3600, stale-while-revalidate=86400"})
     def dist(a,b,c,d):
         R=6371; x=math.radians(c-a); y=math.radians(d-b)
         h=math.sin(x/2)**2+math.cos(math.radians(a))*math.cos(math.radians(c))*math.sin(y/2)**2
         return 2*R*math.asin(math.sqrt(h))
-    out=[]; seen=set()
     headers={"User-Agent":"NexaBrowser/6.8 (nexa search)"}
-    # Photon
-    try:
-        url="https://photon.komoot.io/api/?"+urllib.parse.urlencode(
-            {"q":q,"lat":lat,"lon":lon,"limit":30})
-        req=urllib.request.Request(url,headers=headers)
-        data=_json.loads(urllib.request.urlopen(req,timeout=6).read())
-        for f in data.get("features",[]):
-            pr=f.get("properties",{}); co=f.get("geometry",{}).get("coordinates",[])
-            if len(co)<2 or not pr.get("name"): continue
-            d=dist(lat,lon,co[1],co[0])
-            if d>60: continue
-            key=(pr["name"].lower(),round(co[1],3),round(co[0],3))
-            if key in seen: continue
-            seen.add(key)
-            addr=", ".join([x for x in [pr.get("street"),pr.get("city"),pr.get("state")] if x])
-            out.append({"name":pr["name"],"lat":co[1],"lon":co[0],
-                        "address":addr,"distance_km":round(d,1),
-                        "type":pr.get("osm_value","")})
-    except Exception:
-        pass
-    # Nominatim viewbox
-    try:
-        vb=f"{lon-0.35},{lat+0.3},{lon+0.35},{lat-0.3}"
-        url="https://nominatim.openstreetmap.org/search?"+urllib.parse.urlencode(
-            {"format":"jsonv2","limit":20,"q":q,"viewbox":vb,"bounded":1,
-             "addressdetails":1})
-        req=urllib.request.Request(url,headers=headers)
-        data=_json.loads(urllib.request.urlopen(req,timeout=6).read())
-        for r in data:
-            la,lo=float(r["lat"]),float(r["lon"]); d=dist(lat,lon,la,lo)
-            name=r.get("name") or r.get("display_name","Place").split(",")[0]
-            key=(name.lower(),round(la,3),round(lo,3))
-            if key in seen or d>60: continue
-            seen.add(key)
-            out.append({"name":name,"lat":la,"lon":lo,
-                        "address":r.get("display_name","")[:110],
-                        "distance_km":round(d,1),"type":r.get("type","")})
-    except Exception:
-        pass
+    _photon, _nominatim = [], []
+
+    def _fetch_photon():
+        try:
+            url="https://photon.komoot.io/api/?"+urllib.parse.urlencode(
+                {"q":q,"lat":lat,"lon":lon,"limit":30})
+            req=urllib.request.Request(url,headers=headers)
+            data=_json.loads(urllib.request.urlopen(req,timeout=4).read())
+            for f in data.get("features",[]):
+                pr=f.get("properties",{}); co=f.get("geometry",{}).get("coordinates",[])
+                if len(co)<2 or not pr.get("name"): continue
+                d=dist(lat,lon,co[1],co[0])
+                if d>60: continue
+                addr=", ".join([x for x in [pr.get("street"),pr.get("city"),pr.get("state")] if x])
+                _photon.append({"name":pr["name"],"lat":co[1],"lon":co[0],
+                            "address":addr,"distance_km":round(d,1),
+                            "type":pr.get("osm_value","")})
+        except Exception:
+            pass
+
+    def _fetch_nominatim():
+        try:
+            vb=f"{lon-0.35},{lat+0.3},{lon+0.35},{lat-0.3}"
+            url="https://nominatim.openstreetmap.org/search?"+urllib.parse.urlencode(
+                {"format":"jsonv2","limit":20,"q":q,"viewbox":vb,"bounded":1,
+                 "addressdetails":1})
+            req=urllib.request.Request(url,headers=headers)
+            data=_json.loads(urllib.request.urlopen(req,timeout=4).read())
+            for r in data:
+                la,lo=float(r["lat"]),float(r["lon"]); d=dist(lat,lon,la,lo)
+                name=r.get("name") or r.get("display_name","Place").split(",")[0]
+                if d>60: continue
+                _nominatim.append({"name":name,"lat":la,"lon":lo,
+                            "address":r.get("display_name","")[:110],
+                            "distance_km":round(d,1),"type":r.get("type","")})
+        except Exception:
+            pass
+
+    _threads = [_th.Thread(target=_fetch_photon, daemon=True),
+                _th.Thread(target=_fetch_nominatim, daemon=True)]
+    for _t in _threads:
+        _t.start()
+    for _t in _threads:
+        _t.join(timeout=5)
+    out=[]; seen=set()
+    for _place in _photon + _nominatim:
+        key=(_place["name"].lower(),round(_place["lat"],3),
+             round(_place["lon"],3))
+        if key in seen: continue
+        seen.add(key)
+        out.append(_place)
     # Apni local list (Khafji jaise area jahan free map data kam hai)
     qwords=set(q.lower().split())
     for name, la, lo, addr, keys in LOCAL_PLACES:
@@ -2435,11 +2681,41 @@ def places(q: str = Query(..., min_length=1), lat: float = 0, lon: float = 0):
             out.append({"name":name,"lat":la,"lon":lo,"address":addr,
                         "distance_km":round(d,1),"type":"local"})
     out.sort(key=lambda x:x["distance_km"])
-    return {"query":q,"count":len(out[:8]),"places":out[:8]}
+    result = {"query":q,"count":len(out[:8]),"places":out[:8]}
+    if len(_PLACES_CACHE) >= 1000:
+        _PLACES_CACHE.clear()
+    _PLACES_CACHE[_ckey] = (_time.time(), result)
+    return JSONResponse(
+        result,
+        headers={"Cache-Control": "public, max-age=600, "
+                 "s-maxage=3600, stale-while-revalidate=86400"})
+
+
+_MEDIA_CACHE: dict = {}
+
+
+def _media_cached(kind, q, producer):
+    from fastapi.responses import JSONResponse
+    _headers = {"Cache-Control": "public, max-age=600, "
+                "s-maxage=3600, stale-while-revalidate=86400"}
+    _key = (kind, q.strip().lower())
+    _hit = _MEDIA_CACHE.get(_key)
+    if _hit and _time.time() - _hit[0] < 3600:
+        return JSONResponse(_hit[1], headers=_headers)
+    result = producer()
+    if result.get("count"):
+        if len(_MEDIA_CACHE) >= 1000:
+            _MEDIA_CACHE.clear()
+        _MEDIA_CACHE[_key] = (_time.time(), result)
+    return JSONResponse(result, headers=_headers)
 
 
 @app.get("/images")
 def images(q: str = Query(..., min_length=1)):
+    return _media_cached("images", q, lambda: _images_uncached(q))
+
+
+def _images_uncached(q: str):
     import urllib.request, urllib.parse, json as _j
     headers = {"User-Agent": "NexaBrowser/6.9 (nexa search)"}
     out = []
@@ -2447,7 +2723,7 @@ def images(q: str = Query(..., min_length=1)):
         url = "https://api.openverse.org/v1/images/?" + urllib.parse.urlencode(
             {"q": q, "page_size": 20})
         data = _j.loads(urllib.request.urlopen(
-            urllib.request.Request(url, headers=headers), timeout=8).read())
+            urllib.request.Request(url, headers=headers), timeout=5).read())
         for r in data.get("results", []):
             if not r.get("url"):
                 continue
@@ -2462,13 +2738,17 @@ def images(q: str = Query(..., min_length=1)):
 
 @app.get("/videos")
 def videos(q: str = Query(..., min_length=1)):
+    return _media_cached("videos", q, lambda: _videos_uncached(q))
+
+
+def _videos_uncached(q: str):
     import urllib.request, urllib.parse, re, json as _j
     headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120 Safari/537.36"}
     out = []
     seen = set()
     try:
         url = "https://www.youtube.com/results?" + urllib.parse.urlencode({"search_query": q})
-        page = urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=15).read().decode("utf-8", "ignore")
+        page = urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=8).read().decode("utf-8", "ignore")
         pat = r'"videoRenderer":\{"videoId":"([\w-]{11})".*?"title":\{"runs":\[\{"text":("(?:[^"\\]|\\.)*")\}'
         for m in re.finditer(pat, page):
             vid = m.group(1)
