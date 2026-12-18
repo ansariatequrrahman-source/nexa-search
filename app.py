@@ -382,6 +382,78 @@ def get_trending(limit: int = 10) -> list:
     _trending_cache["items"] = items
     return items[:limit]
 
+# ---- Click learning (user Part 2) ----
+# Sirf query + clicked URL ka count bachta hai; user/IP/id kuch nahi.
+# 30 din baad key expire. Boost = min(clicks * 0.5, 10).
+_click_boost_cache: dict = {}
+
+
+def _click_key(q: str) -> str:
+    qn = re.sub(r"\s+", " ", (q or "").strip().lower())[:100]
+    return "nexa_clicks:" + qn
+
+
+def get_clicked_boosts(q: str) -> dict:
+    """{url: boost} — zrevrange WITHSCORES, 60s memory cache."""
+    qn = re.sub(r"\s+", " ", (q or "").strip().lower())
+    if len(qn) < 2 or len(qn) > 100:
+        return {}
+    hit = _click_boost_cache.get(qn)
+    if hit and _time.time() - hit[0] < 60:
+        return hit[1]
+    boosts = {}
+    url_base, token = _redis_env()
+    if url_base and token:
+        try:
+            body = json.dumps(
+                [["ZREVRANGE", _click_key(qn), 0, 19,
+                  "WITHSCORES"]]).encode()
+            req = _urlreq.Request(
+                url_base + "/pipeline", data=body,
+                headers={"Authorization": "Bearer " + token,
+                         "Content-Type": "application/json"},
+                method="POST")
+            data = json.loads(
+                _urlreq.urlopen(req, timeout=2).read().decode())
+            flat = []
+            if isinstance(data, list) and data:
+                flat = data[0].get("result") or []
+            for i in range(0, len(flat) - 1, 2):
+                try:
+                    score = float(flat[i + 1])
+                except Exception:
+                    continue
+                boosts[str(flat[i])] = min(score * 0.5, 10)
+        except Exception:
+            boosts = {}
+    if len(_click_boost_cache) >= 2000:
+        _click_boost_cache.clear()
+    _click_boost_cache[qn] = (_time.time(), boosts)
+    return boosts
+
+
+def _apply_click_boosts(results: list, q: str) -> bool:
+    """Clicked URL ka score badhao, phir dobara sort. Curated
+    recommend iske BAAD lagta hai, isliye curated top barkarar."""
+    boosts = get_clicked_boosts(q)
+    if not boosts:
+        return False
+    by_norm = {}
+    for u, b in boosts.items():
+        by_norm[_norm_url_key(u)] = max(
+            b, by_norm.get(_norm_url_key(u), 0))
+    applied = False
+    for r in results:
+        b = boosts.get(r.get("url", "")) or by_norm.get(
+            _norm_url_key(r.get("url", "")), 0)
+        if b:
+            r["score"] = round(float(r.get("score", 0)) + b, 4)
+            applied = True
+    if applied:
+        results.sort(key=lambda r: (-r["score"], r["url"]))
+    return applied
+
+
 def save_live_pages(items):
     url_base, token = _redis_env()
     valid = []
@@ -2066,12 +2138,90 @@ def _correct_token_uncached(t: str) -> str:
     return t
 
 
+# ---- Smart synonyms + typo + intent (user Part 1, merged) ----
+# Hinglish/Arabic slang -> English keywords, difflib typo fix mashhoor
+# naam par, aur local/shopping/ai_answer intent. Ye purane dimag ke
+# UPAR lagta hai, uski jagah nahi leta: 40 recommend categories,
+# Hinglish expansion aur spelling sab waisa hi chalta hai.
+import difflib as _difflib
+
+_SYNONYMS = {
+    "sasta": ["cheap", "budget", "low price"],
+    "mehenga": ["expensive", "premium"],
+    "ilaj": ["treatment", "medicine", "doctor"],
+    "bukhar": ["fever"],
+    "nazdeek": ["near me", "nearby"],
+    "paas": ["near me", "nearby"],
+    "khabar": ["news", "latest"],
+    "mausam": ["weather", "temperature"],
+    "naukri": ["jobs", "vacancy", "hiring"],
+    "tasveer": ["photo", "image", "wallpaper"],
+    "mustashfa": ["hospital", "clinic"],
+    "matam": ["restaurant", "food"],
+}
+
+_KNOWN_VOCAB = [
+    "instagram", "youtube", "whatsapp", "facebook", "chatgpt", "gemini",
+    "amazon", "flipkart", "netflix", "hospital", "restaurant", "weather",
+    "cricket", "football", "khafji", "riyadh", "jeddah", "dammam", "mumbai",
+    "delhi", "salman khan", "shah rukh khan", "virat kohli", "iphone",
+    "samsung",
+]
+
+
+def smart_understand_query(q: str):
+    ql = q.strip().lower()
+    words = re.findall(r"[a-z0-9\u0900-\u097F\u0600-\u06FF]+", ql)
+    corrected_words = []
+    did_spell_fix = False
+    extra_tokens = []
+    for w in words:
+        # 1. Synonym expansion (Hinglish / Arabic -> English)
+        if w in _SYNONYMS:
+            extra_tokens.extend(_SYNONYMS[w])
+        # 2. Typo correction (e.g. "instagrm" -> "instagram")
+        if len(w) >= 4 and w.isascii() and w.isalpha() \
+                and w not in _KNOWN_VOCAB and w not in _COMMON_WORDS \
+                and w not in _SYNONYMS and w not in _HINGLISH_MAP \
+                and w not in _QUESTION_WORDS \
+                and w not in ("phone", "mobile", "price", "nearby",
+                              "clinic", "fever", "budget", "premium"):
+            matches = _difflib.get_close_matches(
+                w, _KNOWN_VOCAB, n=1, cutoff=0.82)
+            if matches and matches[0] != w:
+                corrected_words.append(matches[0])
+                did_spell_fix = True
+                continue
+        corrected_words.append(w)
+    corrected_q = " ".join(corrected_words) if did_spell_fix else ""
+    # 3. Intent detection
+    intent = "general"
+    if any(k in ql for k in ["near me", "nearby", "nazdeek", "paas",
+                             "hospital", "bank", "atm", "restaurant"]):
+        intent = "local"
+    elif any(k in ql for k in ["price", "buy", "sasta", "review",
+                               "specs", "mobile", "phone"]):
+        intent = "shopping"
+    elif any(k in ql for k in ["kya", "kaise", "kyun", "what", "how",
+                               "why", "who", "ilaj", "age", "bio"]):
+        intent = "ai_answer"
+    return {
+        "corrected_query": corrected_q,
+        "extra": extra_tokens,
+        "intent": intent,
+    }
+
+
 def understand_query(q: str) -> dict:
     """Query ka matlab samjho: spelling, intent, sawal, trending."""
     raw = tokenize(q)
     corrected = []
     for t in raw:
         corrected += _correct_token(t).split()
+    # Smart typo fix sirf tab, jab purana dimag kuch na badle
+    smart = smart_understand_query(q)
+    if smart["corrected_query"] and corrected == raw:
+        corrected = smart["corrected_query"].split()
     corrected_q = " ".join(corrected)
     ql = " " + corrected_q + " "
     intents, extra, boost_kw, boost_hosts = [], [], [], []
@@ -2120,6 +2270,42 @@ def understand_query(q: str) -> dict:
         extra += _rexp.split()
         boost_hosts += [_host_path(u)[0] for _t, u, _s in recommend_sites]
         boost_kw += _rexp.split()
+    # Smart synonyms: English matlab wale terms search expansion me,
+    # aur local/shopping/ai_answer ko purane intent naam par map karo
+    # taaki boost/related sab purane raste se chale.
+    for _phrase in smart["extra"]:
+        extra += _phrase.split()
+        boost_kw += _phrase.split()
+    _smart_map = {"local": "near_me", "shopping": "buy",
+                  "ai_answer": "question"}
+    _mapped = _smart_map.get(smart["intent"])
+    if _mapped and _mapped not in intents:
+        intents.append(_mapped)
+    if smart["intent"] == "local":
+        extra += "near me nearby location address directions".split()
+        boost_kw += ["near", "location", "address", "maps"]
+        boost_hosts += ["google.com/maps", "maps", "justdial", "zomato"]
+        if set(corrected) & {"mustashfa", "hospital", "clinic"} \
+                and "health" not in intents:
+            intents.append("health")
+            extra += "hospital doctor clinic appointment".split()
+            boost_hosts += ["practo", "apollo", "1mg", "pharmeasy"]
+        if set(corrected) & {"matam", "restaurant"} \
+                and "food" not in intents:
+            intents.append("food")
+            extra += "restaurant food delivery order".split()
+            boost_hosts += ["zomato", "swiggy", "talabat"]
+    elif smart["intent"] == "shopping":
+        extra += "buy online shopping price offer".split()
+        boost_kw += ["shopping", "buy", "price", "store"]
+        boost_hosts += ["amazon", "flipkart", "meesho", "myntra",
+                        "noon", "daraz"]
+    if set(corrected) & {"ilaj", "bukhar"} and "health" not in intents:
+        intents.append("health")
+        extra += "treatment medicine doctor fever hospital".split()
+        boost_kw += ["treatment", "medicine", "doctor", "fever"]
+        boost_hosts += ["practo", "apollo", "1mg", "pharmeasy",
+                        "netmeds"]
     # Related searches: intent ke hisab se kaam ke sujhav
     related = []
     base = corrected_q
@@ -2142,6 +2328,7 @@ def understand_query(q: str) -> dict:
                  "freelancing kaise kare"],
         "govt": [base + " apply online", base + " status check"],
         "health": [base + " near me", "doctor appointment online"],
+        "near_me": [base + " near me", base + " nearby"],
         "game": [base + " play online", "free online games"],
     }
     if entity:
@@ -2193,6 +2380,7 @@ def understand_query(q: str) -> dict:
         "related": related[:8],
         "recommend": recommend_cat,
         "recommend_sites": recommend_sites,
+        "smart": smart,
     }
 
 
@@ -2574,6 +2762,51 @@ def suggest(request: Request, q: str = Query("", max_length=100),
                   "suggestions": suggest_queries(q, limit)}, cc)
 
 
+@app.post("/click")
+async def click_route(request: Request):
+    """Click learning: sirf query + URL count, koi user id nahi.
+    Body JSON {"q": "...", "url": "https://..."} ya query params."""
+    from fastapi.responses import JSONResponse
+    q = request.query_params.get("q", "")
+    url = request.query_params.get("url", "")
+    if not q or not url:
+        try:
+            body = await request.json()
+            q = q or str(body.get("q", ""))
+            url = url or str(body.get("url", ""))
+        except Exception:
+            pass
+    qn = re.sub(r"\s+", " ", (q or "").strip().lower())
+    url = (url or "").strip()[:500]
+    if len(qn) < 2 or len(qn) > 100 or not url.startswith("http") \
+            or "@" in qn or re.search(r"\d{6,}", qn):
+        return JSONResponse({"ok": False}, status_code=400)
+    url_base, token = _redis_env()
+    if not url_base or not token:
+        return JSONResponse({"ok": False, "reason": "no storage"})
+    try:
+        key = _click_key(qn)
+        body = json.dumps([
+            ["ZINCRBY", key, 1, url],
+            ["EXPIRE", key, 2592000],
+        ]).encode()
+        req = _urlreq.Request(
+            url_base + "/pipeline", data=body,
+            headers={"Authorization": "Bearer " + token,
+                     "Content-Type": "application/json"},
+            method="POST")
+        with _urlreq.urlopen(req, timeout=3) as r:
+            r.read()
+    except Exception:
+        return JSONResponse({"ok": False}, status_code=502)
+    # Boost turant dikhe: is query ka boost + search cache saaf
+    _click_boost_cache.pop(qn, None)
+    for _k in [k for k in SEARCH_CACHE if k[1] == qn]:
+        SEARCH_CACHE.pop(_k, None)
+    return JSONResponse({"ok": True},
+                        headers={"Cache-Control": "no-store"})
+
+
 @app.get("/trending")
 def trending():
     from fastapi.responses import JSONResponse
@@ -2613,6 +2846,8 @@ def search(q: str = "", limit: int = 20, country: str = ""):
         r.setdefault("score", 0)
         r.setdefault("own", True)
     ttl, _cc = _search_cache_policy(q, result.get("count", -1))
+    if result.get("click_boosted"):
+        ttl = min(ttl, 60)  # click boost CDN/memory me na atke
     while len(SEARCH_CACHE) >= _SEARCH_CACHE_MAX:
         SEARCH_CACHE.pop(next(iter(SEARCH_CACHE)), None)
     SEARCH_CACHE[cache_key] = (_time.time(), ttl, result)
@@ -2671,6 +2906,9 @@ def search_route(request: Request, q: str = Query(..., min_length=1),
     _maybe_prewarm_bg()
     result = search(q=q, limit=limit, country=country)
     _ttl, cc = _search_cache_policy(q, result.get("count", -1))
+    if result.get("click_boosted"):
+        cc = ("public, max-age=30, s-maxage=60, "
+              "stale-while-revalidate=120")
     return _etag_json(request, result, cc)
 
 def _search_uncached(q: str, limit: int = 20, country: str = ""):
@@ -2733,11 +2971,13 @@ def _search_uncached(q: str, limit: int = 20, country: str = ""):
             if key not in seen0:
                 seen0.add(key)
                 deduped0.append(r)
+        _boosted0 = _apply_click_boosts(deduped0, q)
         results0 = _apply_recommend(deduped0, brain, limit)
         return {"query": q, "count": len(results0), "results": results0,
                 "corrected_query": brain["corrected_query"],
                 "intent": brain["intents"],
                 "fresh": _is_fresh_query(q),
+                "click_boosted": _boosted0,
                 "related": list(brain["related"])[:8]}
     if _meta_ready_for != len(docs):
         if 0 < _meta_ready_for < len(docs) and \
@@ -2986,6 +3226,7 @@ def _search_uncached(q: str, limit: int = 20, country: str = ""):
             continue
         seen_keys.add(key)
         deduped.append(r)
+    _boosted = _apply_click_boosts(deduped, q)
     results = _apply_recommend(deduped, brain, limit)
     related = list(brain["related"])
     if len(related) < 6 and len(q.split()) <= 3:
@@ -2998,6 +3239,7 @@ def _search_uncached(q: str, limit: int = 20, country: str = ""):
             "corrected_query": brain["corrected_query"],
             "intent": brain["intents"],
             "fresh": _is_fresh_query(q),
+            "click_boosted": _boosted,
             "related": related[:8]}
 
 
