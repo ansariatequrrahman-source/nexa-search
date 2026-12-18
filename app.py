@@ -145,12 +145,17 @@ def _fast_bm25_scores(expanded_tokens):
 def load_index() -> None:
     global docs, bm25, embedder, doc_embeddings
     docs = []
+    embedder = None
+    doc_embeddings = None
     if os.path.exists(INDEX_FILE):
         with open(INDEX_FILE, encoding="utf-8") as f:
             for line in f:
                 line = line.strip()
                 if line:
-                    docs.append(json.loads(line))
+                    try:
+                        docs.append(json.loads(line))
+                    except Exception:
+                        pass
     if not docs:
         print("index.jsonl khaali hai - pehle crawler chalao: python crawler.py")
         return
