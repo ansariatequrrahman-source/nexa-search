@@ -39,6 +39,7 @@ _doc_title_first: list = []
 _doc_host: list = []
 _doc_path: list = []
 _doc_hay: list = []
+_doc_phrase_hay: list = []
 _site_doc_idx: list = []
 _host_to_idx: dict = {}
 _dated_idx: list = []         # (doc idx, date ordinal)
@@ -85,6 +86,7 @@ def _build_fast_index() -> None:
     wahi rehti hai, sirf tez ho jati hai."""
     global _postings, _doc_title_tokens, _doc_title_first, _doc_host
     global _doc_path, _doc_hay, _site_doc_idx, _host_to_idx
+    global _doc_phrase_hay
     global _dated_idx, _meta_ready_for
     _postings = {}
     if bm25 is not None:
@@ -105,6 +107,7 @@ def _build_fast_index() -> None:
                 np.array([x[1] for x in lst], dtype=float))
     _doc_title_tokens, _doc_title_first = [], []
     _doc_host, _doc_path, _doc_hay = [], [], []
+    _doc_phrase_hay = []
     _site_doc_idx, _host_to_idx, _dated_idx = [], {}, []
     for i, d in enumerate(docs):
         tt = tokenize(d["title"])
@@ -114,6 +117,8 @@ def _build_fast_index() -> None:
         _doc_host.append(host)
         _doc_path.append(path)
         _doc_hay.append((d["title"] + " " + d["url"]).lower())
+        _doc_phrase_hay.append(
+            (d["title"] + " " + d["text"][:900]).lower())
         _host_to_idx.setdefault(host, []).append(i)
         if d.get("source") == "site":
             _site_doc_idx.append(i)
@@ -880,6 +885,90 @@ _TRENDING = {
     "rashifal": "horoscope today astrology rashifal",
     "horoscope today": "horoscope astrology today rashifal",
 }
+
+# Mashhoor naam (entity): "game of thrones" me "game" shabd hai lekin
+# ye TV series hai, game website nahi. Entity pehchan se sahi intent,
+# sahi sujhav aur sahi ranking milti hai (Chrome jaisa).
+_KNOWN_ENTITIES = {
+    "game of thrones": ("series", "television series hbo cast episodes seasons watch online",
+                        ["wikipedia.org", "hbo.com", "hotstar.com", "imdb.com"]),
+    "house of the dragon": ("series", "television series hbo cast episodes watch online",
+                            ["wikipedia.org", "hbo.com", "hotstar.com"]),
+    "breaking bad": ("series", "television series cast episodes watch online netflix",
+                     ["wikipedia.org", "netflix.com", "imdb.com"]),
+    "stranger things": ("series", "television series cast episodes watch online netflix",
+                        ["wikipedia.org", "netflix.com", "imdb.com"]),
+    "squid game": ("series", "television series cast episodes watch online netflix",
+                   ["wikipedia.org", "netflix.com", "imdb.com"]),
+    "the witcher": ("series", "television series cast episodes watch online netflix",
+                    ["wikipedia.org", "netflix.com", "imdb.com"]),
+    "peaky blinders": ("series", "television series cast episodes watch online netflix",
+                       ["wikipedia.org", "netflix.com", "imdb.com"]),
+    "wednesday": ("series", "television series cast episodes watch online netflix",
+                  ["wikipedia.org", "netflix.com", "imdb.com"]),
+    "money heist": ("series", "television series cast episodes watch online netflix",
+                    ["wikipedia.org", "netflix.com", "imdb.com"]),
+    "mirzapur": ("series", "web series cast episodes watch online prime video",
+                 ["wikipedia.org", "primevideo.com", "imdb.com"]),
+    "panchayat": ("series", "web series cast episodes watch online prime video",
+                  ["wikipedia.org", "primevideo.com", "imdb.com"]),
+    "scam 1992": ("series", "web series cast episodes watch online sonyliv",
+                  ["wikipedia.org", "sonyliv.com", "imdb.com"]),
+    "sacred games": ("series", "web series cast episodes watch online netflix",
+                     ["wikipedia.org", "netflix.com", "imdb.com"]),
+    "the boys": ("series", "television series cast episodes watch online prime video",
+                 ["wikipedia.org", "primevideo.com", "imdb.com"]),
+    "dangal": ("movie", "film movie cast watch online box office",
+               ["wikipedia.org", "imdb.com", "hotstar.com"]),
+    "pathaan": ("movie", "film movie cast watch online box office",
+                ["wikipedia.org", "imdb.com", "primevideo.com"]),
+    "jawan": ("movie", "film movie cast watch online box office",
+              ["wikipedia.org", "imdb.com", "netflix.com"]),
+    "avengers": ("movie", "film movie cast watch online marvel",
+                 ["wikipedia.org", "imdb.com", "hotstar.com"]),
+    "virat kohli": ("person", "cricketer biography age records india",
+                    ["wikipedia.org", "espncricinfo.com", "cricbuzz.com"]),
+    "rohit sharma": ("person", "cricketer biography age records india",
+                     ["wikipedia.org", "espncricinfo.com", "cricbuzz.com"]),
+    "salman khan": ("person", "actor biography age movies bollywood",
+                    ["wikipedia.org", "imdb.com"]),
+    "shah rukh khan": ("person", "actor biography age movies bollywood",
+                       ["wikipedia.org", "imdb.com"]),
+    "narendra modi": ("person", "prime minister india biography age",
+                      ["wikipedia.org", "pmindia.gov.in"]),
+    "cristiano ronaldo": ("person", "footballer biography age records goals",
+                          ["wikipedia.org"]),
+    "lionel messi": ("person", "footballer biography age records goals",
+                     ["wikipedia.org"]),
+    "delhi": ("place", "city india weather hotels travel map",
+              ["wikipedia.org"]),
+    "mumbai": ("place", "city india weather hotels travel map",
+               ["wikipedia.org"]),
+    "dubai": ("place", "city uae weather hotels travel map",
+              ["wikipedia.org"]),
+    "riyadh": ("place", "city saudi arabia weather hotels travel map",
+               ["wikipedia.org"]),
+    "makkah": ("place", "city saudi arabia weather hotels travel map",
+               ["wikipedia.org"]),
+    "goa": ("place", "india weather hotels travel beaches map",
+            ["wikipedia.org"]),
+    "kashmir": ("place", "india weather hotels travel map",
+                ["wikipedia.org"]),
+    "iphone 16": ("product", "apple phone price specifications review buy",
+                  ["apple.com", "amazon", "flipkart"]),
+    "iphone": ("product", "apple phone price specifications review buy",
+               ["apple.com", "amazon", "flipkart"]),
+}
+
+
+def _known_entity(corrected_q: str):
+    """Query kisi mashhoor naam se shuru hoti hai to (naam, category,
+    expansion, hosts) do, warna None."""
+    for name, (cat, expansion, hosts) in _KNOWN_ENTITIES.items():
+        if corrected_q == name or corrected_q.startswith(name + " "):
+            return name, cat, expansion, hosts
+    return None
+
 _site_vocab_cache = {"n": -1, "vocab": set()}
 
 
@@ -950,7 +1039,17 @@ def understand_query(q: str) -> dict:
     corrected_q = " ".join(corrected)
     ql = " " + corrected_q + " "
     intents, extra, boost_kw, boost_hosts = [], [], [], []
+    entity = _known_entity(corrected_q)
     for name, triggers, expansion, kw, hosts in _INTENTS:
+        # "game of thrones" TV series hai: sirf "game" shabd par
+        # game-website intent mat lagao (jab tak play/online game na ho)
+        if name == "game" and entity and entity[1] in ("series", "movie") \
+                and "play game" not in corrected_q \
+                and "online game" not in corrected_q:
+            continue
+        if name == "news" and entity and "news" not in corrected \
+                and "khabar" not in corrected:
+            continue
         hit = any((" " + tr + " " in ql) if " " in tr
                   else tr in corrected for tr in triggers)
         if hit:
@@ -958,6 +1057,12 @@ def understand_query(q: str) -> dict:
             extra += expansion.split()
             boost_kw += kw
             boost_hosts += hosts
+    if entity:
+        _ename, _ecat, _eexp, _ehosts = entity
+        extra += _eexp.split()
+        boost_hosts += _ehosts
+        if _ecat in ("series", "movie") and "watch" not in intents:
+            intents.append("watch")
     for phrase, expansion in _TRENDING.items():
         if " " + phrase + " " in ql:
             extra += expansion.split()
@@ -990,6 +1095,21 @@ def understand_query(q: str) -> dict:
         "health": [base + " near me", "doctor appointment online"],
         "game": [base + " play online", "free online games"],
     }
+    if entity:
+        _sfx = {
+            "series": ["cast", "season 1", "watch online", "episodes",
+                       "characters", "trailer"],
+            "movie": ["cast", "watch online", "trailer", "box office",
+                      "review"],
+            "person": ["age", "biography", "net worth", "latest news"],
+            "place": ["weather", "hotels", "tourist places", "map"],
+            "product": ["price", "price in india", "buy online",
+                        "review", "specifications"],
+        }.get(entity[1], [])
+        for _t in _sfx:
+            _r = entity[0] + " " + _t
+            if _r != base and _r not in related:
+                related.append(_r)
     for name in intents:
         for r in templates.get(name, []):
             r = re.sub(r"\b(\w+)( \1\b)+", r"\1", r.strip())
@@ -1035,6 +1155,12 @@ _POPULAR_SEARCHES = [
     "online paisa kamana", "ghar baithe kaam", "freelancing kaise kare",
     "train ticket booking", "pnr status", "irctc login",
     "flight ticket booking", "hotel booking", "bus ticket booking",
+    "game of thrones", "game of thrones cast",
+    "game of thrones season 1", "game of thrones watch online",
+    "game of thrones episodes", "game of thrones characters",
+    "money heist cast", "money heist watch online",
+    "breaking bad cast", "stranger things cast",
+    "squid game season 2", "mirzapur season 3",
     "movie download", "new movie 2026", "bollywood movie",
     "web series watch online", "hotstar", "netflix", "prime video",
     "gaana download", "new song 2026", "mp3 song download",
@@ -1113,41 +1239,104 @@ def _prefix_matches(prefix, limit=40):
     return out[:limit]
 
 
+_ROMAN_SUGGEST_WORDS = {
+    "mujhe", "hai", "hain", "banana", "banao", "kaise", "chahiye",
+    "seekhna", "sikhna", "kamana", "bhav", "daam", "khabar",
+    "mausam", "naukri", "wala", "wali", "karo", "kare", "karna",
+    "batao", "aaj", "sone", "sona", "kaisa", "kitna", "kitne",
+    "ghar", "baithe", "sarkari", "bijli", "gaana", "khana",
+    "azaan", "namaz", "riyal", "tarikh", "baje", "dekho",
+    "dekhna", "khelna", "padhai", "pariksha", "shayari",
+}
+_ENTITY_SUFFIXES = {
+    "series": ["cast", "season 1", "watch online", "episodes",
+               "characters", "trailer", "all seasons"],
+    "movie": ["cast", "watch online", "trailer", "box office",
+              "review"],
+    "person": ["age", "biography", "net worth", "latest news"],
+    "place": ["weather", "hotels", "tourist places", "map",
+              "near me"],
+    "product": ["price", "price in india", "buy online", "review",
+                "specifications"],
+}
+_KNOWN_SITE_SUGGEST = {
+    "youtube", "whatsapp", "instagram", "facebook", "flipkart",
+    "amazon", "google", "chatgpt", "netflix", "hotstar",
+    "telegram", "twitter", "snapchat", "linkedin", "github",
+    "spotify", "gmail", "paytm", "phonepe", "irctc",
+}
+
+
 def suggest_queries(q: str, limit: int = 8) -> list:
     qn = re.sub(r"\s+", " ", (q or "").strip().lower())[:80]
     if not qn:
         return _POPULAR_SEARCHES[:limit]
     if qn in _SUGGEST_CACHE:
         return _SUGGEST_CACHE[qn][:limit]
+    tokens = qn.split()
+    roman_query = bool(set(tokens) & _ROMAN_SUGGEST_WORDS)
     found = {}  # lower -> (text, score)
 
     def offer(text, score):
         k = text.lower()
+        # Language rule: English query par Roman Hindi sujhav nahi
+        # ("game of thrones banana hai" jaisa bug dobara na ho)
+        if not roman_query and set(k.split()) & _ROMAN_SUGGEST_WORDS:
+            return
         if k == qn:
             score += 5
         if k not in found or found[k][1] < score:
             found[k] = (text, score)
 
-    # 1) Poori query se shuru hone wale popular/site sujhav
+    # 1) Mashhoor naam (entity): Chrome jaisi sujhav
+    #    "game of thrones" -> cast / season 1 / watch online ...
+    entity = _known_entity(qn)
+    if entity:
+        ename, ecat = entity[0], entity[1]
+        if qn == ename:
+            offer(ename, 990)
+        for i, tail in enumerate(_ENTITY_SUFFIXES.get(ecat, [])):
+            offer(ename + " " + tail, 980 - i * 10)
+    elif len(qn) >= 4:
+        # Naam adhoora likha ho: "game of thr" -> poora naam + sujhav
+        for ename, (ecat, _e, _h) in _KNOWN_ENTITIES.items():
+            if ename.startswith(qn) and ename != qn:
+                offer(ename, 970)
+                for i, tail in enumerate(
+                        _ENTITY_SUFFIXES.get(ecat, [])[:4]):
+                    offer(ename + " " + tail, 950 - i * 10)
+    # 2) Poori query se shuru hone wale popular/site sujhav
     for text, w in _prefix_matches(qn):
         offer(text, w)
-    tokens = qn.split()
     last = tokens[-1]
     head = " ".join(tokens[:-1])
-    # 2) Aakhri shabd poora karo: "mujhe pdf" -> "mujhe pdf banana hai"
-    if head:
+    # 3) Aakhri shabd poora karo, sirf mashhoor phrase se:
+    #    "mujhe pdf" -> "mujhe pdf banana hai" (popular phrase hai)
+    #    Har query ke peeche generic tail (banana hai/kaise kare)
+    #    NAHI jodte - wahi purana bug tha.
+    if head and roman_query:
         for text, w in _prefix_matches(last):
-            first = text.lower().split()[0]
-            offer(head + " " + text.lower(), w - 50)
-            if " " not in text:
-                for tail in ("banana hai", "download", "online free",
-                             "kaise kare", "price", "near me"):
-                    offer(head + " " + first + " " + tail, w - 200)
-        for tail in ("banana hai", "online free", "download",
-                     "kaise kare"):
-            offer(qn + " " + tail, 350)
-    # 3) Spelling galat ho to sahi shabd ke sujhav: yutu -> youtube
-    if len(found) < 4 and len(last) >= 3:
+            if w >= 850:  # sirf popular/trending phrase
+                offer(head + " " + text.lower(), w - 50)
+        # Iraade ke hisab se tail, sirf jab query se saaf pata chale
+        tool_words = {"pdf", "video", "photo", "image", "logo",
+                      "website", "app", "resume", "ai", "poster",
+                      "banner", "thumbnail"}
+        media_words = {"movie", "film", "gaana", "song", "cartoon",
+                       "series", "serial"}
+        if roman_query and set(tokens) & tool_words:
+            offer(qn + " banana hai", 420)
+            offer(qn + " online free", 410)
+        elif roman_query and set(tokens) & media_words:
+            offer(qn + " download", 420)
+            offer(qn + " online dekho", 410)
+        elif not roman_query and entity:
+            pass  # entity sujhav upar de diye
+        elif not roman_query and len(tokens) >= 2 and \
+                tokens[-1] in ("price", "buy"):
+            offer(qn + " online", 400)
+    # 4) Spelling galat ho to sahi shabd ke sujhav: yutu -> youtube
+    if len(found) < 4 and len(last) >= 3 and last not in _COMMON_WORDS:
         fixed = _SPELL_FIX.get(last, "")
         if not fixed:
             for k, v in _SPELL_FIX.items():
@@ -1162,7 +1351,6 @@ def suggest_queries(q: str, limit: int = 8) -> list:
                 if v[0] != last[0] or abs(len(v) - len(last)) > 2:
                     continue
                 d = _edit_dist(last, v[:len(last) + 1], 1)
-                # subsequence bhi: yutu -> youtube (beech ka akshar gayab)
                 it = iter(v[:len(last) + 3])
                 sub = all(c in it for c in last)
                 if (d <= 1 or sub) and v.startswith(last[:1]):
@@ -1173,15 +1361,20 @@ def suggest_queries(q: str, limit: int = 8) -> list:
                 continue
             for text, w in _prefix_matches(c):
                 offer((head + " " + text.lower()).strip(), w - 100)
-    # 4) Site naam mile to aam iraade wale sujhav
+    # 5) Mashhoor site naam par aam iraade wale sujhav
     top = sorted(found.values(), key=lambda x: -x[1])
     if top and " " not in qn and len(qn) >= 3:
         base = top[0][0].lower()
-        if " " not in base:
+        if base in _KNOWN_SITE_SUGGEST:
             for tail in ("download", "login", "online"):
                 offer(base + " " + tail, 300)
     result = [t for t, _ in
-              sorted(found.values(), key=lambda x: -x[1])][:limit]
+              sorted(found.values(), key=lambda x: -x[1])]
+    # Adhoori query khud sujhav na bane ("you" -> "you" nahi),
+    # lekin mashhoor poora naam ("flipkart") pehle rahe
+    if len(result) > 1 and qn not in _POPULAR_SEARCHES:
+        result = [t for t in result if t.lower() != qn] or result
+    result = result[:limit]
     if len(_SUGGEST_CACHE) >= 2000:
         _SUGGEST_CACHE.clear()
     _SUGGEST_CACHE[qn] = result
@@ -1190,8 +1383,11 @@ def suggest_queries(q: str, limit: int = 8) -> list:
 
 @app.get("/suggest")
 def suggest(q: str = Query("", max_length=100), limit: int = 8):
+    from fastapi.responses import JSONResponse
     limit = max(1, min(limit, 20))
-    return {"query": q, "suggestions": suggest_queries(q, limit)}
+    return JSONResponse(
+        {"query": q, "suggestions": suggest_queries(q, limit)},
+        headers={"Cache-Control": "public, max-age=300"})
 
 
 SEARCH_CACHE: dict = {}
@@ -1342,6 +1538,31 @@ def _search_uncached(q: str, limit: int = 20, country: str = ""):
                    ("torrent", "pirated", "cracked", "nulled")):
                 boost -= 1.0
             final[i] += boost
+    # Sirf "game" / "cricket game" par entity page (Game of Thrones)
+    # upar na aaye; asal game website hi upar rahen.
+    if "game" in brain["intents"] and not _known_entity(
+            brain["corrected_query"] or q.strip().lower()):
+        for i in np.nonzero(final > 0)[0]:
+            _tl = docs[int(i)]["title"].lower()
+            if any(_tl.startswith(_en + " -") or _tl == _en
+                   for _en in _KNOWN_ENTITIES):
+                final[i] -= 1.2
+    # Phrase match: multi-word naam poora mile to wahi page upar.
+    # "game of thrones" par TV series wala page, sirf "game" shabd
+    # wale game-website page nahi.
+    _phrase = re.sub(r"\s+", " ",
+                     (brain["corrected_query"] or q).strip().lower())
+    _phrase_tokens = [t for t in tokenize(_phrase) if t not in stop]
+    if len(_phrase_tokens) >= 2 and len(_phrase) >= 5:
+        _ptset = set(_phrase_tokens)
+        for i in np.nonzero(final > 0)[0]:
+            _title_l = docs[int(i)]["title"].lower()
+            if _phrase in _title_l:
+                final[i] += 2.2
+            elif _ptset <= _doc_title_tokens[i]:
+                final[i] += 0.7
+            elif _phrase in _doc_phrase_hay[i]:
+                final[i] += 0.8
     # Dedupe (www / trailing-slash wale duplicate) ke baad bhi
     # limit bharne ke liye kuch extra candidates lo
     order = np.argsort(final)[::-1][:max(limit * 3, limit + 20)]
@@ -1395,6 +1616,11 @@ def _search_uncached(q: str, limit: int = 20, country: str = ""):
                     break
         if ql in title_lower:
             score += 5
+        if len(_phrase_tokens) >= 2:
+            if _phrase in title_lower:
+                score += 30
+            elif _phrase in hay:
+                score += 12
         if qdomain and v["host"] == qdomain[0]:
             score += 60 if v["path"].rstrip("/") == \
                 qdomain[1].rstrip("/") else 30
