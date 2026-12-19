@@ -181,9 +181,9 @@ def _query_domain(q: str) -> tuple[str, str] | None:
 def _build_fast_index() -> None:
     """Query-time scan ki jagah pehle se tayyar data: inverted index
     (sirf match wale docs par score) + doc metadata. Ranking bilkul
-    wahi rehti hai, sirf tez ho jati hai. Postings pehle list me
-    bante hain, numpy array pehli query par banta hai (cold start
-    tez: 92k terms ke array pehle se nahi bante)."""
+    wahi rehti hai, sirf tez ho jati hai. Step C (user code
+    2026-12-20): postings startup par hi NumPy array ban jate hain,
+    pehli query par conversion ka wait nahi."""
     global _postings, _doc_title_tokens, _doc_title_first, _doc_host
     global _doc_path, _doc_hay, _site_doc_idx, _host_to_idx
     global _doc_phrase_hay, _doc_title_lower, _doc_url_lower
@@ -211,7 +211,11 @@ def _build_fast_index() -> None:
                 else:
                     ent[0].append(i)
                     ent[1].append(factor)
-        _postings = raw
+        _postings = {
+            term: (np.array(pair[0], dtype=np.int32),
+                   np.array(pair[1], dtype=np.float32))
+            for term, pair in raw.items()
+        }
     _doc_title_tokens, _doc_title_first = [], []
     _doc_host, _doc_path, _doc_hay = [], [], []
     _doc_phrase_hay, _doc_title_lower, _doc_url_lower = [], [], []
@@ -328,7 +332,7 @@ def _fast_bm25_scores(expanded_tokens):
         if p is not None:
             if type(p[0]) is list:  # pehli baar array banao, yaad rakho
                 p = (np.array(p[0], dtype=np.int32),
-                     np.array(p[1], dtype=float))
+                     np.array(p[1], dtype=np.float32))
                 _postings[tok] = p
             np.add.at(scores, p[0], p[1] * cnt)
         elif len(tok) >= 3 and _vocab_sorted:
@@ -343,7 +347,7 @@ def _fast_bm25_scores(expanded_tokens):
                 if pp is not None:
                     if type(pp[0]) is list:
                         pp = (np.array(pp[0], dtype=np.int32),
-                              np.array(pp[1], dtype=float))
+                              np.array(pp[1], dtype=np.float32))
                         _postings[term] = pp
                     np.add.at(scores, pp[0], pp[1] * cnt * 0.6)
                     added += 1
@@ -526,6 +530,68 @@ def _redis_env():
     return (url.rstrip("/"), token.strip('"'))
 
 
+# ---- Step A (user code 2026-12-20): Fast Upstash Pipeline Helper
+# + Persistent Connection Pool. Har pipeline call par naya TLS
+# handshake nahi: garam instance par connection reuse hota hai.
+# Pool chhota (max 4) aur lock ke saath thread-safe hai; Vercel
+# freeze ke baad purana connection mare to ek retry fresh par. ----
+import http.client
+import threading as _threading
+from urllib.parse import urlparse
+
+_redis_pool: list = []
+_redis_pool_lock = _threading.Lock()
+
+def _redis_pipeline(commands: list, timeout: float = 2.0):
+    """Persistent TLS connection ke saath Upstash REST pipeline call (no handshake delay)."""
+    url_base, token = _redis_env()
+    if not url_base or not token or not commands:
+        return None
+    parsed = urlparse(url_base)
+    host = parsed.hostname
+    if not host:
+        return None
+    body = json.dumps(commands, separators=(",", ":")).encode("utf-8")
+    headers = {
+        "Authorization": "Bearer " + token,
+        "Content-Type": "application/json",
+    }
+    for _ in range(2):
+        with _redis_pool_lock:
+            conn = _redis_pool.pop() if _redis_pool else None
+        if conn is not None and getattr(conn, "_nexa_host", host) != host:
+            try:
+                conn.close()
+            except Exception:
+                pass
+            conn = None
+        if conn is None:
+            conn = http.client.HTTPSConnection(
+                host, port=parsed.port, timeout=timeout)
+            conn._nexa_host = host
+        try:
+            if conn.sock is not None:
+                conn.sock.settimeout(timeout)
+            conn.request("POST", "/pipeline", body=body, headers=headers)
+            res = conn.getresponse()
+            raw = res.read()
+            if res.status != 200:
+                conn.close()
+                return None
+            with _redis_pool_lock:
+                if len(_redis_pool) < 4:
+                    _redis_pool.append(conn)
+                else:
+                    conn.close()
+            return json.loads(raw.decode("utf-8"))
+        except Exception:
+            try:
+                conn.close()
+            except Exception:
+                pass
+    return None
+
+
 # ---- Trending searches (Upstash sorted set, user piece 2026-12-18) ----
 # Sirf query text ka count bachta hai; user/IP kuch save nahi hota.
 _trending_cache = {"at": 0.0, "items": []}
@@ -539,16 +605,10 @@ def track_trending(q: str):
     if "@" in qn or re.search(r"\d{6,}", qn) or qn.startswith("http"):
         return
     try:
-        body = json.dumps([
+        _redis_pipeline([
             ["ZINCRBY", "nexa_trending", 1, qn],
             ["ZREMRANGEBYRANK", "nexa_trending", 0, -101],
-        ]).encode()
-        req = _urlreq.Request(url_base + "/pipeline", data=body,
-            headers={"Authorization": "Bearer " + token,
-                     "Content-Type": "application/json"},
-            method="POST")
-        with _urlreq.urlopen(req, timeout=2) as r:
-            r.read()
+        ], timeout=2)
     except Exception:
         pass
 
@@ -569,13 +629,12 @@ def get_trending(limit: int = 10) -> list:
     items = []
     if url_base and token:
         try:
-            req = _urlreq.Request(
-                url_base + "/zrevrange/nexa_trending/0/19",
-                headers={"Authorization": "Bearer " + token})
-            data = json.loads(
-                _urlreq.urlopen(req, timeout=2).read().decode())
-            items = [str(x) for x in (data.get("result") or [])
-                     if str(x).strip()]
+            data = _redis_pipeline(
+                [["ZREVRANGE", "nexa_trending", 0, 19]], timeout=2)
+            flat = []
+            if isinstance(data, list) and data:
+                flat = data[0].get("result") or []
+            items = [str(x) for x in flat if str(x).strip()]
         except Exception:
             items = []
     if not items:
@@ -610,16 +669,9 @@ def get_clicked_boosts(q: str) -> dict:
     url_base, token = _redis_env()
     if url_base and token:
         try:
-            body = json.dumps(
+            data = _redis_pipeline(
                 [["ZREVRANGE", _click_key(qn), 0, 19,
-                  "WITHSCORES"]]).encode()
-            req = _urlreq.Request(
-                url_base + "/pipeline", data=body,
-                headers={"Authorization": "Bearer " + token,
-                         "Content-Type": "application/json"},
-                method="POST")
-            data = json.loads(
-                _urlreq.urlopen(req, timeout=1).read().decode())
+                  "WITHSCORES"]], timeout=1)
             flat = []
             if isinstance(data, list) and data:
                 flat = data[0].get("result") or []
@@ -700,14 +752,11 @@ def save_live_pages(items):
     if not valid or not url_base or not token:
         return valid
     try:
-        body = json.dumps([["HSET", "nexa_live_pages", v["url"],
-                            json.dumps(v)] for v in valid]).encode()
-        req = _urlreq.Request(url_base + "/pipeline", data=body,
-            headers={"Authorization": "Bearer " + token,
-                     "Content-Type": "application/json"},
-            method="POST")
-        with _urlreq.urlopen(req, timeout=5) as r:
-            resp = json.loads(r.read().decode())
+        resp = _redis_pipeline(
+            [["HSET", "nexa_live_pages", v["url"],
+              json.dumps(v)] for v in valid], timeout=5)
+        if not isinstance(resp, list):
+            return valid
         _live_cache["at"] = 0.0
         # Naye page ka record: HSET result 1 = pehli baar add hua.
         # Sirf wahi nexa_recent me jayega, purana dobara nahi.
@@ -720,14 +769,7 @@ def save_live_pages(items):
                      v["url"]] for i, v in enumerate(fresh)]
             cmds.append(["ZREMRANGEBYRANK", "nexa_recent",
                          0, -501])
-            body = json.dumps(cmds).encode()
-            req = _urlreq.Request(url_base + "/pipeline",
-                data=body,
-                headers={"Authorization": "Bearer " + token,
-                         "Content-Type": "application/json"},
-                method="POST")
-            with _urlreq.urlopen(req, timeout=5) as r:
-                r.read()
+            _redis_pipeline(cmds, timeout=5)
     except Exception:
         pass
     return valid
@@ -740,15 +782,9 @@ def get_recent_pages(limit: int = 5) -> list:
     if not url_base or not token:
         return []
     try:
-        body = json.dumps(
+        data = _redis_pipeline(
             [["ZREVRANGE", "nexa_recent", 0, limit - 1,
-              "WITHSCORES"]]).encode()
-        req = _urlreq.Request(url_base + "/pipeline", data=body,
-            headers={"Authorization": "Bearer " + token,
-                     "Content-Type": "application/json"},
-            method="POST")
-        data = json.loads(
-            _urlreq.urlopen(req, timeout=5).read().decode())
+              "WITHSCORES"]], timeout=5)
         flat = []
         if isinstance(data, list) and data:
             flat = data[0].get("result") or []
@@ -760,15 +796,9 @@ def get_recent_pages(limit: int = 5) -> list:
                 continue
         if not pairs:
             return []
-        body = json.dumps(
+        data = _redis_pipeline(
             [["HMGET", "nexa_live_pages"]
-             + [u for u, _ in pairs]]).encode()
-        req = _urlreq.Request(url_base + "/pipeline", data=body,
-            headers={"Authorization": "Bearer " + token,
-                     "Content-Type": "application/json"},
-            method="POST")
-        data = json.loads(
-            _urlreq.urlopen(req, timeout=5).read().decode())
+             + [u for u, _ in pairs]], timeout=5)
         raws = []
         if isinstance(data, list) and data:
             raws = data[0].get("result") or []
@@ -823,12 +853,17 @@ def _fetch_live_pages():
     pages = []
     if url_base and token:
         try:
-            req = _urlreq.Request(
-                url_base + "/hvals/nexa_live_pages",
-                headers={"Authorization": "Bearer " + token})
-            with _urlreq.urlopen(req, timeout=5) as r:
-                data = json.loads(r.read().decode())
-            for raw in data.get("result") or []:
+            data = _redis_pipeline(
+                [["HVALS", "nexa_live_pages"]], timeout=5)
+            raws = []
+            if isinstance(data, list) and data:
+                raws = data[0].get("result") or []
+            if not raws and _live_cache["pages"]:
+                # Pool/connection fail par purana data mat kho
+                pages = _live_cache["pages"]
+                _live_cache["at"] = now
+                return pages
+            for raw in raws:
                 try:
                     pages.append(json.loads(raw))
                 except Exception:
@@ -960,11 +995,12 @@ def health():
     redis_error = ""
     if url_base and token:
         try:
-            req = _urlreq.Request(
-                url_base + "/ping",
-                headers={"Authorization": "Bearer " + token})
-            with _urlreq.urlopen(req, timeout=5) as r:
-                redis_ok = b"PONG" in r.read()
+            data = _redis_pipeline([["PING"]], timeout=5)
+            redis_ok = bool(
+                isinstance(data, list) and data
+                and data[0].get("result") == "PONG")
+            if not redis_ok:
+                redis_error = "pipeline ping failed"
         except Exception as e:
             redis_error = type(e).__name__ + ": " + str(e)[:120]
     return {"ok": True, "indexed_pages": len(docs) + live_count(),
@@ -4428,17 +4464,12 @@ async def click_route(request: Request):
         return JSONResponse({"ok": False, "reason": "no storage"})
     try:
         key = _click_key(qn)
-        body = json.dumps([
+        resp = _redis_pipeline([
             ["ZINCRBY", key, 1, url],
             ["EXPIRE", key, 2592000],
-        ]).encode()
-        req = _urlreq.Request(
-            url_base + "/pipeline", data=body,
-            headers={"Authorization": "Bearer " + token,
-                     "Content-Type": "application/json"},
-            method="POST")
-        with _urlreq.urlopen(req, timeout=3) as r:
-            r.read()
+        ], timeout=3)
+        if not isinstance(resp, list):
+            return JSONResponse({"ok": False}, status_code=502)
     except Exception:
         return JSONResponse({"ok": False}, status_code=502)
     # Boost turant dikhe: is query ka boost + search cache saaf
@@ -4782,7 +4813,20 @@ def _search_uncached(q: str, limit: int = 20, country: str = ""):
     # Pool bada rakho: ek host (Wikipedia/BBC) top par bhara ho to
     # domain-diversity cap ko doosre host milne chahiye, warna cap
     # lag hi nahi pata.
-    order = np.argsort(final)[::-1][:max(limit * 60, limit + 600)]
+    # Step B (user code 2026-12-20): 35,000+ scores ko poora sort
+    # karne ke bajaye sirf Top-K partition karein (6x faster).
+    # Deviation: user ka k = max(limit*3, limit+20) yahan chhota
+    # padta — neeche dedupe + domain-diversity + recommend ko
+    # bada pool chahiye (purana pool max(limit*60, limit+600)),
+    # warna ek host ke duplicate top bhar dete aur asli results
+    # kat jate. Isliye k wahi purana pool size hai, sirf tareeqa
+    # argpartition hai; candidate set aur ranking same rehti hai.
+    k = min(len(final), max(limit * 60, limit + 600))
+    if k > 0 and len(final) > k:
+        top_unsorted = np.argpartition(final, -k)[-k:]
+        order = top_unsorted[np.argsort(final[top_unsorted])[::-1]]
+    else:
+        order = np.argsort(final)[::-1][:k]
 
     # Sawal ki language = results ki language.
     # Hindi wali English (Roman Hindi) sawal -> Roman Hindi title/snippet,
@@ -5501,16 +5545,18 @@ async def ingest(payload: dict):
                 factor = idf_val * tf / (tf + denom_base)
                 ent = _postings.get(term)
                 if ent is None:
-                    _postings[term] = [[doc_idx], [factor]]
+                    _postings[term] = (
+                        np.array([doc_idx], dtype=np.int32),
+                        np.array([factor], dtype=np.float32))
                     new_terms.append(term)
                 elif type(ent[0]) is list:
                     ent[0].append(doc_idx)
                     ent[1].append(factor)
                 else:
-                    # _fast_bm25_scores ne array bana diya tha
+                    # Startup par bane NumPy array (Step C)
                     _postings[term] = (
                         np.append(ent[0], np.int32(doc_idx)),
-                        np.append(ent[1], float(factor)))
+                        np.append(ent[1], np.float32(factor)))
     if added:
         _extend_fast_index(start_idx)
         if new_terms:
