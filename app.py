@@ -79,6 +79,83 @@ def _norm_url_key(url: str) -> str:
     return host + path.rstrip("/")
 
 
+# Ek website = ek result. www/open/music jaise subdomain, /in-en/
+# jaise locale path aur ?nexa-guide jaise query wale ek hi site ke
+# alag-alag address duplicate ginay jate the (Spotify 3 baar).
+# Isliye final list me registrable domain par sirf pehla result.
+_TWO_LEVEL_SUFFIXES = {
+    "co.in", "com.in", "gov.in", "ac.in", "nic.in", "org.in",
+    "net.in", "edu.in", "res.in", "co.uk", "org.uk", "gov.uk",
+    "com.pk", "gov.pk", "edu.pk", "org.pk", "net.pk",
+    "com.sa", "gov.sa", "edu.sa", "org.sa", "net.sa",
+    "com.au", "co.jp", "com.br", "com.mx", "co.za", "com.sg",
+    "com.hk", "com.tw", "co.kr", "com.bd", "com.np", "com.lk",
+    "co.id", "com.my", "com.ph", "com.vn", "com.tr", "com.eg",
+    "com.ng", "com.ar", "com.co", "com.pe", "com.ve", "co.nz",
+}
+# Jahan har subdomain alag website hai (blog/app hosting)
+_HOSTING_SUFFIXES = {
+    "blogspot.com", "wordpress.com", "github.io", "vercel.app",
+    "netlify.app", "pages.dev", "firebaseapp.com", "web.app",
+    "githubusercontent.com", "sites.google.com",
+}
+# Ek hi brand ke alag country domain bhi ek hi website
+_BRAND_LABELS = {
+    "amazon", "spotify", "ebay", "booking", "airbnb", "netflix",
+    "facebook", "instagram", "whatsapp", "google", "youtube",
+    "microsoft", "apple", "samsung", "aliexpress", "daraz",
+    "uber", "twitter", "telegram", "linkedin", "pinterest",
+    "tiktok", "snapchat", "reddit", "twitch", "discord",
+}
+_BRAND_ALIASES = {"x": "twitter"}
+
+
+def _registrable_domain(host: str) -> str:
+    parts = [p for p in host.split(".") if p]
+    if len(parts) <= 2:
+        return host
+    suffix2 = ".".join(parts[-2:])
+    if suffix2 in _TWO_LEVEL_SUFFIXES or suffix2 in _HOSTING_SUFFIXES:
+        return ".".join(parts[-3:])
+    return suffix2
+
+
+def _site_dedupe_key(url: str) -> str:
+    host, path = _host_path(url)
+    # Wikipedia ke alag article alag page hain; ek hi article
+    # doosri bhasha me dobara na aaye isliye slug par dedupe.
+    if host.endswith("wikipedia.org"):
+        slug = path.rstrip("/").rsplit("/", 1)[-1].lower()
+        return "wikipedia:" + slug
+    # Store listing asal website se alag kaam ki hai
+    if host in ("play.google.com", "apps.apple.com"):
+        return host + path.rstrip("/")
+    if host == "t.me":
+        return "brand:telegram"
+    if host == "sites.google.com":
+        seg = path.strip("/").split("/")[0] if path.strip("/") else ""
+        return host + "/" + seg
+    domain = _registrable_domain(host)
+    label = domain.split(".")[0]
+    label = _BRAND_ALIASES.get(label, label)
+    if label in _BRAND_LABELS:
+        return "brand:" + label
+    return domain
+
+
+def _dedupe_one_per_site(results: list) -> list:
+    """Final list me har website sirf ek baar (sabse upar wala
+    result bachega, baaki duplicate hat jayenge)."""
+    seen, out = set(), []
+    for r in results:
+        key = _site_dedupe_key(r.get("url", ""))
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(r)
+    return out
+
+
 def _query_domain(q: str) -> tuple[str, str] | None:
     """'trello.com' / 'https://www.trello.com/' jaisi query pehchano."""
     u = q.strip().lower()
@@ -3114,7 +3191,7 @@ def _apply_recommend(results: list, brain: dict, limit: int) -> list:
     dikhao (ingest se wo index me bhi jodi jati hai)."""
     sites = brain.get("recommend_sites") or []
     if not sites:
-        return results[:limit]
+        return _dedupe_one_per_site(results)[:limit]
     used = set()
     curated = []
     for idx, (title, url, snippet) in enumerate(sites[:max(10, limit)]):
@@ -3167,7 +3244,9 @@ def _apply_recommend(results: list, brain: dict, limit: int) -> list:
             junk.append(r)
         else:
             rest.append(r)
-    return (curated + rest + junk)[:limit]
+    # Ek website ek baar: curated ke baad usi site ke doosre
+    # address (open.spotify.com, /in-en/, guide page) nahi aayenge
+    return _dedupe_one_per_site(curated + rest + junk)[:limit]
 
 
 # ---- Upcoming movies: all-world Wikipedia lists ----
@@ -4736,8 +4815,8 @@ def _search_uncached(q: str, limit: int = 20, country: str = ""):
                              "places, distance and directions."),
             "score": 999.0, "own": True}
         results = [_maps_res] + [r for r in results
-                                 if _norm_url_key(r["url"]) !=
-                                 _norm_url_key(_murl)]
+                                 if _site_dedupe_key(r["url"]) !=
+                                 _site_dedupe_key(_murl)][:limit - 1]
     related = list(brain["related"])
     if len(related) < 6 and len(q.split()) <= 3:
         for s_ in suggest_queries(q, 10):
