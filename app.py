@@ -2837,12 +2837,13 @@ def smart_understand_query(q: str):
     corrected_q = " ".join(corrected_words) if did_spell_fix else ""
     # 3. Intent detection
     intent = "general"
-    if any(k in ql for k in ["near me", "nearby", "nazdeek", "paas",
-                             "hospital", "restaurant",
-                             "dukaan", "dukan", "medical", "pharmacy",
-                             "clinic", "shop", "store", "market",
-                             "masjid", "mosque", "hotel", "petrol",
-                             "mustashfa", "matam", "dawa", "khana"]):
+    # Shabd-poora match: "shopping" me "shop", "banking" me "bank"
+    # local intent na lagaye (list wali search kharab hoti thi)
+    if any(k in ql for k in ["near me"]) or set(words) & {
+            "nearby", "nazdeek", "paas", "hospital", "restaurant",
+            "dukaan", "dukan", "medical", "pharmacy", "clinic",
+            "shop", "store", "market", "masjid", "mosque", "hotel",
+            "petrol", "mustashfa", "matam", "dawa", "khana"}:
         intent = "local"
     elif any(k in ql for k in ["price", "buy", "sasta", "review",
                                "specs", "mobile", "phone"]):
@@ -2924,6 +2925,17 @@ def understand_query(q: str) -> dict:
     _smart_map = {"local": "near_me", "shopping": "buy",
                   "ai_answer": "question"}
     _mapped = _smart_map.get(smart["intent"])
+    # List wali search ("hotel app") par Maps pehle na aaye: near_me
+    # sirf tab jab user khud near me/nazdeek/paas likhe
+    _explicit_near = bool(set(corrected) & {"nearby", "nazdeek",
+                                            "paas"}) \
+        or "near me" in corrected_q
+    if recommend_cat and not _explicit_near:
+        if "near_me" in intents:
+            intents.remove("near_me")
+        if _mapped == "near_me":
+            _mapped = None
+            smart = dict(smart, intent="general")
     if _mapped and _mapped not in intents:
         intents.append(_mapped)
     if smart["intent"] == "local":
