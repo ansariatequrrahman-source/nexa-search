@@ -454,6 +454,26 @@ def _apply_click_boosts(results: list, q: str) -> bool:
     return applied
 
 
+def _domain_diversity(results: list, q: str, max_per_host: int = 2) -> list:
+    """ranking.js hybrid ka domain-diversity hissa: ek host ke
+    max 2 result pehle, baaki peeche (delete nahi, sirf order).
+    Exact domain query (trello.com) par wahi host exempt hai taaki
+    asli site hamesha sabse upar rahe. Own-first order barkarar:
+    ye sirf own results ke andar ki tarteeb hai."""
+    qd = _query_domain(q)
+    exempt = qd[0] if qd else None
+    counts: dict = {}
+    head, deferred = [], []
+    for r in results:
+        host, _p = _host_path(r.get("url", ""))
+        if host == exempt or counts.get(host, 0) < max_per_host:
+            counts[host] = counts.get(host, 0) + 1
+            head.append(r)
+        else:
+            deferred.append(r)
+    return head + deferred
+
+
 def save_live_pages(items):
     url_base, token = _redis_env()
     valid = []
@@ -3880,7 +3900,7 @@ def _search_cache_policy(q: str, count: int = -1):
     if _is_popular_query(q):
         return 3600, ("public, max-age=300, s-maxage=3600, "
                       "stale-while-revalidate=7200")
-    return 900, ("public, max-age=120, s-maxage=900, "
+    return 1800, ("public, max-age=120, s-maxage=1800, "
                  "stale-while-revalidate=1800")
 
 def _etag_json(request, payload, cache_control):
@@ -4208,15 +4228,17 @@ _SEARCH_CACHE_MAX = 5000
 _SEARCH_CACHE_VERSION = [0]  # ingest par badhta hai: purani entry bekaar
 
 
-def search(q: str = "", limit: int = 20, country: str = ""):
+def search(q: str = "", limit: int = 20, country: str = "",
+           lang: str = ""):
     """Internal + route dono ke liye: dict return karta hai.
     Cache key me normalized query + limit + country + version hai,
     isliye ek query ka jawab doosri par kabhi nahi chipakta."""
     q = q[:500]
     limit = max(1, min(limit, 100))
+    # lang bhi key me: ek bhasha ka cached jawab doosri par na chipke
     cache_key = (_SEARCH_CACHE_VERSION[0],
                  _WS_RE.sub(" ", q.strip().lower()),
-                 limit, country.lower())
+                 limit, country.lower(), lang.lower())
     hit = SEARCH_CACHE.get(cache_key)
     if hit and _time.time() - hit[0] < hit[1]:
         # LRU: hit wali entry peeche le jao taaki popular na ude
@@ -4288,10 +4310,10 @@ def _prewarm_run():
 
 @app.get("/search")
 def search_route(request: Request, q: str = Query(..., min_length=1),
-                 limit: int = 20, country: str = ""):
+                 limit: int = 20, country: str = "", lang: str = ""):
     _track_trending_bg(q[:500])
     _maybe_prewarm_bg()
-    result = search(q=q, limit=limit, country=country)
+    result = search(q=q, limit=limit, country=country, lang=lang)
     _ttl, cc = _search_cache_policy(q, result.get("count", -1))
     if result.get("click_boosted"):
         cc = ("public, max-age=30, s-maxage=60, "
@@ -4359,7 +4381,7 @@ def _search_uncached(q: str, limit: int = 20, country: str = ""):
                 seen0.add(key)
                 deduped0.append(r)
         _boosted0 = _apply_click_boosts(deduped0, q)
-        results0 = _apply_recommend(deduped0, brain, limit)
+        results0 = _apply_recommend(_domain_diversity(deduped0, q), brain, limit)
         return {"query": q, "count": len(results0), "results": results0,
                 "corrected_query": brain["corrected_query"],
                 "intent": brain["intents"],
@@ -4506,7 +4528,8 @@ def _search_uncached(q: str, limit: int = 20, country: str = ""):
                 final[i] += 0.8
     # Dedupe (www / trailing-slash wale duplicate) ke baad bhi
     # limit bharne ke liye kuch extra candidates lo
-    order = np.argsort(final)[::-1][:max(limit * 3, limit + 20)]
+    # diversity ke liye pool bada: ek host ke 2 ke baad doosre host milein
+    order = np.argsort(final)[::-1][:max(limit * 6, limit + 40)]
 
     # Sawal ki language = results ki language.
     # Hindi wali English (Roman Hindi) sawal -> Roman Hindi title/snippet,
@@ -4614,7 +4637,7 @@ def _search_uncached(q: str, limit: int = 20, country: str = ""):
         seen_keys.add(key)
         deduped.append(r)
     _boosted = _apply_click_boosts(deduped, q)
-    results = _apply_recommend(deduped, brain, limit)
+    results = _apply_recommend(_domain_diversity(deduped, q), brain, limit)
     # Near-me: sabse upar Google Maps result — touch karte hi Maps
     # khule (app https maps link ko Maps/web me kholta hai, geo bhi
     # external hai). Server-side hai, naya version nahi chahiye.
