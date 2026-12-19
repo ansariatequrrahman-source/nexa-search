@@ -1135,6 +1135,7 @@ _SPELL_FIX = {
     "googel": "google", "criket": "cricket",
     "cricketscore": "cricket score", "namaztime": "namaz time",
     "goldprice": "gold price", "petrolprice": "petrol price",
+    "rolando": "ronaldo", "ronaldoo": "ronaldo",
 }
 # Aam shabd jinhe spelling-correction kabhi na chhede
 _COMMON_WORDS = {
