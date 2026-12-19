@@ -266,6 +266,60 @@ def _fast_bm25_scores(expanded_tokens):
     return scores
 
 
+# ---- Light semantic fallback: hashed char n-gram TF vectors ----
+# Asli embedding model Vercel free par nahi chalta, isliye ye halka
+# fallback hai: sirf top candidates par chhota boost, cold start par
+# koi bada index nahi banta (doc vector pehli baar banta hai, cache
+# me rehta hai). Python hash() har process me badal jata hai, isliye
+# stable zlib.crc32 use hota hai taaki query/doc hamesha match karein.
+_VEC_DIM = 256
+_doc_vec_cache: dict = {}
+
+
+def _char_vec(text: str):
+    import zlib
+    from collections import Counter
+    t = " " + _WS_RE.sub(" ", text.lower())[:400] + " "
+    grams = Counter()
+    for n in (3, 4):
+        for i in range(len(t) - n + 1):
+            grams[t[i:i + n]] += 1
+    vec = np.zeros(_VEC_DIM, dtype=np.float32)
+    for gram, cnt in grams.items():
+        h = zlib.crc32(gram.encode("utf-8"))
+        vec[h % _VEC_DIM] += (1.0 if h & 0x100 else -1.0) \
+            * float(np.log1p(cnt))
+    norm = float(np.linalg.norm(vec))
+    return vec / norm if norm else vec
+
+
+def _light_vector_boost(final, query: str) -> None:
+    """BM25 top candidates ko char n-gram cosine se halka boost.
+    Sirf tab jab asli semantic model band ho (fallback)."""
+    if embedder is not None or not query.strip():
+        return
+    pos = np.nonzero(final > 0)[0]
+    if len(pos) == 0:
+        return
+    if len(pos) > 120:
+        pos = pos[np.argpartition(final[pos], -120)[-120:]]
+    qvec = _char_vec(query)
+    if not qvec.any():
+        return
+    if len(_doc_vec_cache) > 4000:
+        _doc_vec_cache.clear()
+    for i in pos:
+        i = int(i)
+        vec = _doc_vec_cache.get(i)
+        if vec is None:
+            d = docs[i]
+            vec = _char_vec((d["title"] + " ") * 2 + d["text"][:300])
+            _doc_vec_cache[i] = vec
+        cos = float(vec @ qvec)
+        if cos > 0:
+            final[i] += 0.10 * cos
+
+
 def load_index() -> None:
     global docs, bm25, embedder, doc_embeddings
     docs = []
@@ -4530,10 +4584,18 @@ def _search_uncached(q: str, limit: int = 20, country: str = ""):
                 final[i] += 0.7
             elif _phrase in _doc_phrase_hay[i]:
                 final[i] += 0.8
+    # Light semantic fallback boost (asli model band ho tabhi)
+    try:
+        _light_vector_boost(final, search_q)
+    except Exception:
+        pass
     # Dedupe (www / trailing-slash wale duplicate) ke baad bhi
     # limit bharne ke liye kuch extra candidates lo
     # diversity ke liye pool bada: ek host ke 2 ke baad doosre host milein
-    order = np.argsort(final)[::-1][:max(limit * 6, limit + 40)]
+    # Pool bada rakho: ek host (Wikipedia/BBC) top par bhara ho to
+    # domain-diversity cap ko doosre host milne chahiye, warna cap
+    # lag hi nahi pata.
+    order = np.argsort(final)[::-1][:max(limit * 60, limit + 600)]
 
     # Sawal ki language = results ki language.
     # Hindi wali English (Roman Hindi) sawal -> Roman Hindi title/snippet,
