@@ -1434,8 +1434,8 @@ _RECOMMEND = [
      ["music app", "gaana app", "song app", "music streaming"],
      ["music", "gaana", "song streaming"],
      "music streaming app songs spotify jiosaavn free",
-     [("Spotify", "https://www.spotify.com/", "Spotify - music streaming app, gaane aur podcast."),
-      ("YouTube Music", "https://music.youtube.com/", "YouTube Music - gaane aur music videos."),
+     [("YouTube Music", "https://music.youtube.com/", "YouTube Music - gaane aur music videos online."),
+      ("Spotify", "https://www.spotify.com/", "Spotify - music streaming app, gaane aur podcast."),
       ("JioSaavn", "https://www.jiosaavn.com/", "JioSaavn - Hindi aur Indian gaane online."),
       ("Gaana", "https://gaana.com/", "Gaana - Hindi gaane aur music app."),
       ("Apple Music", "https://music.apple.com/", "Apple Music - music streaming service."),
@@ -3048,7 +3048,16 @@ _NATURAL_TRIGGER_ADD = {
     "ai_tools": ["ai website", "ai site", "ai websites list"],
     "status": ["status lagane wala app", "status wala app"],
     "prayer_app": ["नमाज़ ऐप", "नमाज ऐप", "تطبيق أذان"],
-    "music": ["गाना ऐप", "تطبيق أغاني"],
+    "music": ["गाना ऐप", "تطبيق أغاني",
+              "online songs", "online song", "songs online",
+              "song online", "online gaana", "online gaane",
+              "gaana online", "gaane online", "online music",
+              "music online", "listen songs", "listen song",
+              "gaana sunna hai", "gaane sunna hai",
+              "gaana sunna", "hindi songs online",
+              "free songs online", "online hindi songs",
+              "ऑनलाइन गाना", "ऑनलाइन गाने",
+              "أغاني أونلاين", "استماع أغاني"],
 }
 for _cat, _label, _strong, _weak, _exp, _sites in _RECOMMEND:
     for _t in _NATURAL_TRIGGER_ADD.get(_cat, []):
@@ -3069,7 +3078,8 @@ def _detect_recommend(corrected_q: str, corrected_tokens: list):
     video editing na lage."""
     # Plural bhi wahi list de: "video apps" = "video app"
     _plural = {"apps": "app", "movies": "movie", "videos": "video",
-               "tools": "tool", "websites": "website"}
+               "tools": "tool", "websites": "website",
+               "songs": "song", "gaane": "gaana"}
     _norm_tokens = [_plural.get(t, t) for t in corrected_tokens]
     ql = " " + corrected_q + " " + " ".join(_norm_tokens) + " "
     tokset = set(corrected_tokens) | set(_norm_tokens)
