@@ -3146,7 +3146,7 @@ def _apply_recommend(results: list, brain: dict, limit: int) -> list:
             entry = dict(results[match])
             # Guide/redirect wala ajeeb title ho to saaf naam dikhao
             if "nexa-guide" in entry["url"] or \
-                    entry["title"].strip().lower() in ("visit", ""):
+                    entry["title"].strip().lower() in ("visit", "", "music"):
                 entry["title"] = title
                 entry["url"] = url
                 entry["snippet"] = snippet
