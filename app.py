@@ -454,17 +454,21 @@ def _apply_click_boosts(results: list, q: str) -> bool:
     return applied
 
 
-def _domain_diversity(results: list, q: str, max_per_host: int = 2) -> list:
-    """ranking.js hybrid ka domain-diversity hissa: ek host ke
-    max 2 result pehle, baaki peeche (delete nahi, sirf order).
-    Exact domain query (trello.com) par wahi host exempt hai taaki
-    asli site hamesha sabse upar rahe. Own-first order barkarar:
-    ye sirf own results ke andar ki tarteeb hai."""
+def _domain_diversity(results: list, q: str, max_per_host: int = 2,
+                      top_n: int = 12) -> list:
+    """Domain diversity cap: pehle top_n (12) results me ek host ke
+    max 2, baaki uske baad original order me (delete nahi, sirf
+    order). Exact domain query (trello.com) par wahi host exempt
+    hai taaki asli site hamesha sabse upar rahe. Own-first order
+    barkarar: ye sirf own results ke andar ki tarteeb hai."""
     qd = _query_domain(q)
     exempt = qd[0] if qd else None
     counts: dict = {}
     head, deferred = [], []
     for r in results:
+        if len(head) >= top_n:
+            deferred.append(r)
+            continue
         host, _p = _host_path(r.get("url", ""))
         if host == exempt or counts.get(host, 0) < max_per_host:
             counts[host] = counts.get(host, 0) + 1
