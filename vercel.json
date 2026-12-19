@@ -1,5 +1,5 @@
 {
-  "regions": ["fra1"],
+  "regions": ["bom1"],
   "functions": {
     "app.py": { "includeFiles": "index.jsonl", "maxDuration": 30 }
   }
