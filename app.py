@@ -1064,7 +1064,7 @@ _COMMON_WORDS = {
     "weather", "cricket", "football", "school", "college", "hotel",
     "train", "flight", "ticket", "booking", "online", "free",
     "download", "watch", "play", "price", "today", "live", "score",
-    "result", "exam", "job", "jobs", "bank", "hospital", "doctor",
+    "result", "exam", "job", "jobs", "bank", "banking", "hospital", "doctor",
     "medicine", "recipe", "story", "cartoon", "wallpaper", "status",
     "banana", "apple", "mango", "orange", "india", "pakistan",
     "saudi", "delhi", "mumbai", "karachi", "lahore", "riyadh",
@@ -1555,6 +1555,29 @@ _RECOMMEND = [
       ("Bolt", "https://bolt.eu/", "Bolt - cab ride booking app."),
       ("inDrive", "https://indrive.com/", "inDrive - apna kiraya khud tay karke cab."),
       ("BluSmart", "https://blusmart.com/", "BluSmart - electric cab booking India.")]),
+    ("banking_app", "banking app",
+     ["banking app", "banking apps", "bank app", "bank apps",
+      "mobile banking", "net banking app", "online banking app",
+      "banking wala app", "bank ka app"],
+     ["banking", "mobile bank"],
+     "banking app mobile banking net banking yono hdfc icici axis kotak",
+     [("YONO SBI", "https://yonosbi.sbi/", "YONO SBI - State Bank of India mobile banking app, account balance aur paisa bhejna."),
+      ("HDFC Bank MobileBanking", "https://www.hdfcbank.com/", "HDFC Bank - mobile banking app, account, card aur loan India."),
+      ("ICICI iMobile Pay", "https://www.icicibank.com/mobile-banking/imobile-pay", "ICICI iMobile Pay - ICICI Bank mobile banking aur UPI app."),
+      ("Axis Bank Mobile App", "https://www.axisbank.com/", "Axis Bank - mobile banking app, account aur card India."),
+      ("Kotak Mobile Banking", "https://www.kotak.com/", "Kotak Mahindra Bank - mobile banking app aur account."),
+      ("PNB One", "https://www.pnbindia.in/", "PNB One - Punjab National Bank mobile banking app."),
+      ("bob World", "https://www.bankofbaroda.in/", "bob World - Bank of Baroda mobile banking app."),
+      ("Paytm", "https://paytm.com/", "Paytm - UPI, wallet, recharge aur bill payment app."),
+      ("PhonePe", "https://www.phonepe.com/", "PhonePe - UPI payment aur paisa bhejne wala app."),
+      ("Google Pay", "https://pay.google.com/", "Google Pay - UPI paisa bhejna aur payment app."),
+      ("Al Rajhi Bank App", "https://www.alrajhibank.com.sa/", "Al Rajhi Bank - Saudi Arabia mobile banking app, account aur card."),
+      ("SNB AlAhli Mobile", "https://www.alahli.com/", "SNB - Saudi National Bank mobile banking app."),
+      ("STC Pay", "https://www.stcpay.com.sa/", "STC Pay - Saudi Arabia digital wallet aur paisa bhejna."),
+      ("JazzCash", "https://www.jazzcash.com.pk/", "JazzCash - Pakistan mobile banking aur paisa bhejna."),
+      ("Easypaisa", "https://easypaisa.com.pk/", "Easypaisa - Pakistan mobile account aur paisa bhejna."),
+      ("Meezan Bank App", "https://www.meezanbank.com/", "Meezan Bank - Pakistan Islamic mobile banking app."),
+      ("HBL Mobile", "https://www.hbl.com/", "HBL Mobile - Habib Bank Pakistan mobile banking app.")]),
     ("payment", "payment app",
      ["payment app", "upi app", "paisa bhejne wala app",
       "money transfer app"],
@@ -1752,7 +1775,7 @@ def _apply_recommend(results: list, brain: dict, limit: int) -> list:
         return results[:limit]
     used = set()
     curated = []
-    for idx, (title, url, snippet) in enumerate(sites[:10]):
+    for idx, (title, url, snippet) in enumerate(sites[:max(10, limit)]):
         host, _path = _host_path(url)
         # Match ki tarteeb: exact URL > host+path > sirf host
         # (google.com/chrome par chrome webstore wala page na lage)
@@ -2281,7 +2304,7 @@ def smart_understand_query(q: str):
     # 3. Intent detection
     intent = "general"
     if any(k in ql for k in ["near me", "nearby", "nazdeek", "paas",
-                             "hospital", "bank", "atm", "restaurant",
+                             "hospital", "restaurant",
                              "dukaan", "dukan", "medical", "pharmacy",
                              "clinic", "shop", "store", "market",
                              "masjid", "mosque", "hotel", "petrol",
