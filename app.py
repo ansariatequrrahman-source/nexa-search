@@ -4530,25 +4530,42 @@ def search(q: str = "", limit: int = 20, country: str = "",
 
 
 # ---- Prewarm: popular/trending query pehle se cache me ----
-# Halka background thread, ek instance par ek baar, max 16 query,
-# fresh query skip, trending tracking nahi, cold start block nahi.
-_prewarm_state = {"started": False}
+# Halka background thread, max 16 query, fresh query skip,
+# trending tracking nahi, cold start block nahi.
+# Step 3 sach: free Vercel par 0ms / hamesha-warm server mumkin
+# nahi — instance so sakta hai, pehli request cold pad sakti hai.
+# Ye sirf jaage hue instance ko garam rakhta hai: cache + Redis
+# pool connection tayyar, aur 25 minute baad dobara garam.
+# Bahar se baar-baar ping wala trick nahi lagaya (free limit /
+# terms ke khilaf ja sakta hai, fayeda bhi pakka nahi).
+_prewarm_state = {"started": False, "at": 0.0, "running": False}
 
 def _maybe_prewarm_bg():
-    if _prewarm_state["started"]:
+    if _prewarm_state["running"]:
+        return
+    if _prewarm_state["started"] and \
+            _time.time() - _prewarm_state["at"] < 1500:
         return
     if os.environ.get("NEXA_PREWARM", "1") == "0":
         return
     _prewarm_state["started"] = True
+    _prewarm_state["running"] = True
+    _prewarm_state["at"] = _time.time()
     try:
         import threading as _th
         _th.Thread(target=_prewarm_run, daemon=True).start()
     except Exception:
-        pass
+        _prewarm_state["running"] = False
 
 def _prewarm_run():
     try:
         _time.sleep(0.5)  # pehli asli request ko raasta do
+        # Redis pool ka TLS connection pehle se bana lo, taaki
+        # pehli asli search ko handshake ka wait na ho (Step A pool)
+        try:
+            _redis_pipeline([["PING"]], timeout=2)
+        except Exception:
+            pass
         queries, seen = [], set()
         try:
             cand = list(get_trending(10)) + list(_POPULAR_SEARCHES[:24])
@@ -4582,6 +4599,8 @@ def _prewarm_run():
                 pass
     except Exception:
         pass
+    finally:
+        _prewarm_state["running"] = False
 
 
 @app.get("/search")
