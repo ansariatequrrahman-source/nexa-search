@@ -478,11 +478,84 @@ def save_live_pages(items):
                      "Content-Type": "application/json"},
             method="POST")
         with _urlreq.urlopen(req, timeout=5) as r:
-            r.read()
+            resp = json.loads(r.read().decode())
         _live_cache["at"] = 0.0
+        # Naye page ka record: HSET result 1 = pehli baar add hua.
+        # Sirf wahi nexa_recent me jayega, purana dobara nahi.
+        fresh = [v for v, item in zip(valid, resp)
+                 if isinstance(item, dict)
+                 and item.get("result") == 1]
+        if fresh:
+            now = _time.time()
+            cmds = [["ZADD", "nexa_recent", now + i / 1000.0,
+                     v["url"]] for i, v in enumerate(fresh)]
+            cmds.append(["ZREMRANGEBYRANK", "nexa_recent",
+                         0, -501])
+            body = json.dumps(cmds).encode()
+            req = _urlreq.Request(url_base + "/pipeline",
+                data=body,
+                headers={"Authorization": "Bearer " + token,
+                         "Content-Type": "application/json"},
+                method="POST")
+            with _urlreq.urlopen(req, timeout=5) as r:
+                r.read()
     except Exception:
         pass
     return valid
+
+def get_recent_pages(limit: int = 5) -> list:
+    """Sabse naye add hue page, naye se purane ki taraf.
+    Record lagne se pehle ke page isme nahi hain."""
+    limit = max(1, min(int(limit or 5), 50))
+    url_base, token = _redis_env()
+    if not url_base or not token:
+        return []
+    try:
+        body = json.dumps(
+            [["ZREVRANGE", "nexa_recent", 0, limit - 1,
+              "WITHSCORES"]]).encode()
+        req = _urlreq.Request(url_base + "/pipeline", data=body,
+            headers={"Authorization": "Bearer " + token,
+                     "Content-Type": "application/json"},
+            method="POST")
+        data = json.loads(
+            _urlreq.urlopen(req, timeout=5).read().decode())
+        flat = []
+        if isinstance(data, list) and data:
+            flat = data[0].get("result") or []
+        pairs = []
+        for i in range(0, len(flat) - 1, 2):
+            try:
+                pairs.append((str(flat[i]), float(flat[i + 1])))
+            except Exception:
+                continue
+        if not pairs:
+            return []
+        body = json.dumps(
+            [["HMGET", "nexa_live_pages"]
+             + [u for u, _ in pairs]]).encode()
+        req = _urlreq.Request(url_base + "/pipeline", data=body,
+            headers={"Authorization": "Bearer " + token,
+                     "Content-Type": "application/json"},
+            method="POST")
+        data = json.loads(
+            _urlreq.urlopen(req, timeout=5).read().decode())
+        raws = []
+        if isinstance(data, list) and data:
+            raws = data[0].get("result") or []
+        out = []
+        for (url, ts), raw in zip(pairs, raws):
+            title = ""
+            try:
+                title = str(json.loads(raw).get("title", ""))
+            except Exception:
+                pass
+            out.append({"title": title, "url": url,
+                        "added_at": int(ts)})
+        return out
+    except Exception:
+        return []
+
 
 _live_refreshing = {"on": False}
 
@@ -3818,6 +3891,13 @@ async def ai_image(payload: dict):
             last_err = str(e)[:160]
     return JSONResponse({"error": "Photo jawab nahi aaya: " + last_err},
                         status_code=502)
+
+
+@app.get("/recent")
+def recent(n: int = 5):
+    """Sabse naye add hue page ki list (record lagne ke baad se)."""
+    pages = get_recent_pages(n)
+    return {"count": len(pages), "pages": pages}
 
 
 @app.post("/ingest")
