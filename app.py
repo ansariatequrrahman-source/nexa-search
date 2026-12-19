@@ -5213,25 +5213,66 @@ def recent(n: int = 5):
 
 @app.post("/ingest")
 async def ingest(payload: dict):
-    """Browser se aaye naye results index me jodo (auto-index)."""
+    """Browser aur crawler se aaye naye results ko BM25 postings
+    + live Redis me jodo, taaki naye pages turant ranking me aayein."""
     items = payload.get("items", [])
     if not isinstance(items, list):
         items = []
     items = [it for it in items if isinstance(it, dict)][:50]
     save_live_pages(items)
-    seen = {d["url"] for d in docs}
+    # _static_url_set ko mutate mat karo; batch ke andar ke duplicate
+    # alag seen set se pakdo.
+    static_seen = _static_url_set or {d["url"] for d in docs}
+    seen: set = set()
+    start_idx = len(docs)
     added = 0
+    new_terms: list = []
     for it in items:
         url = str(it.get("url", "")).strip()
         title = str(it.get("title", "")).strip()[:200]
         snippet = str(it.get("snippet", "")).strip()[:500]
-        if not url.startswith("http") or not title or url in seen:
+        if not url.startswith("http") or not title \
+                or url in seen or url in static_seen:
             continue
+        text = snippet or title
+        doc_idx = len(docs)
         docs.append({"title": title, "url": url,
-                     "text": snippet or title, "source": "site"})
+                     "text": text, "source": "site"})
         seen.add(url)
         added += 1
+        # Naye doc ke tokens seedha _postings inverted index me:
+        # wahi formula jo _build_fast_index use karta hai
+        # (title x3, idf*(k1+1) * tf/(tf+denom_base)).
+        toks = tokenize((title + " ") * 3 + text)
+        if toks:
+            from collections import Counter
+            tf_map = Counter(toks)
+            dl = len(toks)
+            avgdl = bm25.avgdl if bm25 is not None else 40.0
+            k1 = bm25.k1 if bm25 is not None else 1.5
+            b = bm25.b if bm25 is not None else 0.75
+            denom_base = k1 * (1 - b + b * dl / max(avgdl, 1.0))
+            for term, tf in tf_map.items():
+                idf_val = (bm25.idf.get(term, 1.5) * (k1 + 1)
+                           if bm25 is not None else 2.5)
+                factor = idf_val * tf / (tf + denom_base)
+                ent = _postings.get(term)
+                if ent is None:
+                    _postings[term] = [[doc_idx], [factor]]
+                    new_terms.append(term)
+                elif type(ent[0]) is list:
+                    ent[0].append(doc_idx)
+                    ent[1].append(factor)
+                else:
+                    # _fast_bm25_scores ne array bana diya tha
+                    _postings[term] = (
+                        np.append(ent[0], np.int32(doc_idx)),
+                        np.append(ent[1], float(factor)))
     if added:
+        _extend_fast_index(start_idx)
+        if new_terms:
+            global _vocab_sorted
+            _vocab_sorted = sorted(_postings.keys())
         _SEARCH_CACHE_VERSION[0] += 1
         SEARCH_CACHE.clear()
         _SUGGEST_CACHE.clear()
