@@ -5720,7 +5720,7 @@ def _fetch_single_feed(feed_info):
             req = _urlreq.Request(url, headers={"User-Agent": "Mozilla/5.0 (compatible; NexaSearch/1.0)"})
             xml_bytes = _urlreq.urlopen(req, timeout=8).read()
             root = _ET.fromstring(xml_bytes)
-            for item in root.findall(".//item")[:8]:
+            for item in root.findall(".//item")[:12]:
                 title = (item.findtext("title") or "").strip()
                 link = (item.findtext("link") or "").strip()
                 img = _extract_rss_image(item)
@@ -5738,22 +5738,95 @@ def _fetch_single_feed(feed_info):
     return []
 
 
-@app.get("/news")
-def get_discover_news():
-    from fastapi.responses import JSONResponse
-    feeds = [
-        ("BBC News", "https://feeds.bbci.co.uk/news/world/rss.xml"),
+# Category feeds: app chips (All/India/World/Cricket/Technology/
+# Business/Entertainment) + user ke naam (For You/Tech/Sports) dono.
+# Saare URL asli RSS hain, live verify kiye hue.
+_NEWS_FEEDS = {
+    "all": [
         ("NDTV", "https://feeds.feedburner.com/ndtvnews-top-stories"),
-        ("Arab News", ["https://www.arabnews.com/rss.xml", "https://www.arabnews.pk/rss.xml"]),
-    ]
-    with _ThreadPoolExecutor(max_workers=3) as pool:
+        ("Indian Express", "https://indianexpress.com/feed/"),
+        ("BBC News", "https://feeds.bbci.co.uk/news/world/rss.xml"),
+        ("Arab News", ["https://www.arabnews.com/rss.xml",
+                       "https://www.arabnews.pk/rss.xml"]),
+    ],
+    "india": [
+        ("NDTV", "https://feeds.feedburner.com/ndtvnews-india-news"),
+        ("Times of India",
+         "https://timesofindia.indiatimes.com/rssfeedstopstories.cms"),
+        ("BBC India",
+         "https://feeds.bbci.co.uk/news/world/asia/india/rss.xml"),
+    ],
+    "world": [
+        ("BBC News", "https://feeds.bbci.co.uk/news/world/rss.xml"),
+        ("Al Jazeera", "https://www.aljazeera.com/xml/rss/all.xml"),
+        ("Arab News", ["https://www.arabnews.com/rss.xml",
+                       "https://www.arabnews.pk/rss.xml"]),
+    ],
+    "technology": [
+        ("Gadgets 360", "https://feeds.feedburner.com/gadgets360-latest"),
+        ("BBC Technology",
+         "https://feeds.bbci.co.uk/news/technology/rss.xml"),
+        ("Indian Express",
+         "https://indianexpress.com/section/technology/feed/"),
+    ],
+    "cricket": [
+        ("ESPNcricinfo",
+         "https://www.espncricinfo.com/rss/content/story/feeds/6.xml"),
+        ("BBC Cricket", "https://feeds.bbci.co.uk/sport/cricket/rss.xml"),
+        ("Indian Express",
+         "https://indianexpress.com/section/sports/cricket/feed/"),
+    ],
+    "business": [
+        ("Indian Express",
+         "https://indianexpress.com/section/business/feed/"),
+        ("BBC Business", "https://feeds.bbci.co.uk/news/business/rss.xml"),
+        ("Times of India",
+         "https://timesofindia.indiatimes.com/rssfeeds/3908999.cms"),
+    ],
+    "entertainment": [
+        ("Indian Express",
+         "https://indianexpress.com/section/entertainment/feed/"),
+        ("BBC Entertainment",
+         "https://feeds.bbci.co.uk/news/entertainment_and_arts/rss.xml"),
+        ("Times of India",
+         "https://timesofindia.indiatimes.com/rssfeeds/1081479906.cms"),
+    ],
+}
+_NEWS_CAT_ALIAS = {"for you": "all", "foryou": "all", "": "all",
+                   "tech": "technology", "sports": "cricket",
+                   "sport": "cricket"}
+_news_cache: dict = {}  # category -> (time, merged list)
+
+
+@app.get("/news")
+def get_discover_news(category: str = ""):
+    from fastapi.responses import JSONResponse
+    cat = _NEWS_CAT_ALIAS.get(category.strip().lower(),
+                              category.strip().lower())
+    if cat not in _NEWS_FEEDS:
+        cat = "all"
+    hit = _news_cache.get(cat)
+    if hit and _time.time() - hit[0] < 900:
+        return JSONResponse(
+            content={"news": hit[1], "category": cat},
+            headers={"Cache-Control":
+                     "public, max-age=0, s-maxage=900, "
+                     "stale-while-revalidate=1800"})
+    feeds = _NEWS_FEEDS[cat]
+    with _ThreadPoolExecutor(max_workers=len(feeds)) as pool:
         buckets = list(pool.map(_fetch_single_feed, feeds))
 
-    merged = []
+    # All me India sabse bada hissa: pehle 2 bucket (NDTV/Indian
+    # Express) har round me 2-2, baaki 1-1.
+    merged, seen_urls = [], set()
     for i in range(8):
-        for b in buckets:
-            if i < len(b) and len(merged) < 18:
-                merged.append(b[i])
+        for bi, b in enumerate(buckets):
+            take = 2 if (cat == "all" and bi < 2) else 1
+            for j in range(i * take, i * take + take):
+                if j < len(b) and len(merged) < 18 \
+                        and b[j]["url"] not in seen_urls:
+                    seen_urls.add(b[j]["url"])
+                    merged.append(b[j])
 
     # og:image fallback: sirf top-10 me un items ke liye jinki RSS photo
     # khaali hai, sab parallel (1.5s timeout) taaki /news slow na ho
@@ -5765,8 +5838,10 @@ def get_discover_news():
             if og:
                 item["image"] = og
 
+    if merged:
+        _news_cache[cat] = (_time.time(), merged)
     return JSONResponse(
-        content={"news": merged},
+        content={"news": merged, "category": cat},
         headers={
             "Cache-Control": "public, max-age=0, s-maxage=900, stale-while-revalidate=1800"
         },
