@@ -2261,6 +2261,62 @@ _RECOMMEND += [
       ("Aisle", "https://www.aisle.co/", "Aisle - Indian dating app sheher walon ke liye.")]),
 ]
 
+# Natural Roman Hindi bolne ke tareeke (2026-12-19): log sirf
+# "banking app" nahi likhte, "paise bhejne ka app" / "recharge
+# karna hai" bhi likhte hain — un par bhi wahi list aaye.
+# Sirf strong phrase jode hain, bare shabd (cricket/news/weather)
+# par list nahi aayegi, wo jaan bujh kar waisa hi hai.
+_NATURAL_TRIGGER_ADD = {
+    "payment": ["paise bhejne ka app", "paise bhejne wala app",
+                "paisa bhejna hai", "paise bhejna hai",
+                "paise bhejne hai", "paisa transfer karna",
+                "paise transfer karna", "paisa wala app",
+                "paise wala app", "paisa app"],
+    "fashion": ["kapde kharidne wala app", "kapde kharidna hai",
+                "kapde lene wala app", "kapdon wala app",
+                "kapda app", "kapde app"],
+    "shopping": ["online kharidari", "kharidari wala app",
+                 "saman kharidne wala app"],
+    "video_ott": ["film dekhne ka app", "film dekhna hai",
+                  "movie dekhna hai", "video dekhna hai",
+                  "film dekhne wala app", "video dekhne ka app",
+                  "movie dekhne ka app"],
+    "english_learning": ["english sikhna hai", "english seekhna hai",
+                         "english sikhna", "angrezi sikhna hai",
+                         "angrezi seekhna hai", "english app"],
+    "quran_app": ["quran padhna hai", "quran padhne ka app",
+                  "quran shareef app"],
+    "health_app": ["doctor se baat karni hai", "doctor se baat",
+                   "dawai mangani hai", "dawai mangwana hai",
+                   "dawai order karna", "online doctor"],
+    "recharge_app": ["recharge karna hai", "mobile recharge karna",
+                     "recharge karna", "bill bharna hai",
+                     "bijli bill bharna"],
+    "real_estate": ["ghar kharidna hai", "ghar kharidna",
+                    "flat kharidna hai", "makan kharidna hai",
+                    "ghar lena hai", "kiraye ka ghar"],
+    "car_app": ["car kharidni hai", "car kharidna hai",
+                "gaadi kharidni hai", "second hand car"],
+    "matrimonial": ["shadi ke liye rishta", "shaadi ke liye rishta",
+                    "rishta dhundna hai", "shadi wala app",
+                    "rishta chahiye"],
+    "grocery": ["kirana mangwana hai", "ration mangwana hai",
+                "sabzi mangwani hai", "grocery mangwana"],
+    "job": ["naukri chahiye", "kaam chahiye", "job dhundna hai"],
+    "travel_booking": ["ghumne jana hai", "safar karna hai",
+                       "flight ticket book karna hai"],
+    "food_delivery": ["khana mangwana hai", "khana order karna hai"],
+    "banking_app": ["banking apps list", "bank apps list",
+                    "banking ki list", "bank ki list"],
+    "cricket": ["cricket dekhne ka app", "cricket dekhne wala app",
+                "match dekhne ka app", "match dekhne wala app",
+                "live match app"],
+}
+for _cat, _label, _strong, _weak, _exp, _sites in _RECOMMEND:
+    for _t in _NATURAL_TRIGGER_ADD.get(_cat, []):
+        if _t not in _strong:
+            _strong.append(_t)
+
 _RECOMMEND_MARKERS = {
     "best", "top", "sabse", "accha", "achha", "acha", "badhiya",
     "wala", "wali", "wale", "free", "konsa", "kaun", "which",
@@ -2273,8 +2329,12 @@ def _detect_recommend(corrected_q: str, corrected_tokens: list):
     """Salah wali query pehchano: (category, label, expansion, sites)
     ya None. Longest trigger jeet-ta hai taaki 'photo editing' par
     video editing na lage."""
-    ql = " " + corrected_q + " "
-    tokset = set(corrected_tokens)
+    # Plural bhi wahi list de: "video apps" = "video app"
+    _plural = {"apps": "app", "movies": "movie", "videos": "video",
+               "tools": "tool", "websites": "website"}
+    _norm_tokens = [_plural.get(t, t) for t in corrected_tokens]
+    ql = " " + corrected_q + " " + " ".join(_norm_tokens) + " "
+    tokset = set(corrected_tokens) | set(_norm_tokens)
     has_marker = bool(tokset & _RECOMMEND_MARKERS)
     best = None
     for cat, label, strong, weak, expansion, sites in _RECOMMEND:
