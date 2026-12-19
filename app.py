@@ -15,6 +15,7 @@ Phir browser me: http://localhost:8000/search?q=pakistan+cricket
 import json
 import os
 import re
+from functools import lru_cache
 from datetime import date
 
 import numpy as np
@@ -62,6 +63,7 @@ def tokenize(text: str) -> list[str]:
     return _TOKEN_RE.findall(text.lower())
 
 
+@lru_cache(maxsize=65536)
 def _host_path(url: str) -> tuple[str, str]:
     u = url.strip().lower()
     if u.startswith("https://"):
@@ -74,6 +76,7 @@ def _host_path(url: str) -> tuple[str, str]:
     return host, ("/" + path if path else "")
 
 
+@lru_cache(maxsize=65536)
 def _norm_url_key(url: str) -> str:
     host, path = _host_path(url)
     return host + path.rstrip("/")
@@ -120,6 +123,7 @@ def _registrable_domain(host: str) -> str:
     return suffix2
 
 
+@lru_cache(maxsize=65536)
 def _site_dedupe_key(url: str) -> str:
     host, path = _host_path(url)
     # Wikipedia ke alag article alag page hain; ek hi article
@@ -143,9 +147,11 @@ def _site_dedupe_key(url: str) -> str:
     return domain
 
 
-def _dedupe_one_per_site(results: list) -> list:
+def _dedupe_one_per_site(results: list, limit: int = 0) -> list:
     """Final list me har website sirf ek baar (sabse upar wala
-    result bachega, baaki duplicate hat jayenge)."""
+    result bachega, baaki duplicate hat jayenge). limit mile to
+    utne milte hi ruk jao: aage ke hazaron candidate scan karna
+    bekaar hai, pehle `limit` result bilkul wahi rehte hain."""
     seen, out = set(), []
     for r in results:
         key = _site_dedupe_key(r.get("url", ""))
@@ -153,6 +159,8 @@ def _dedupe_one_per_site(results: list) -> list:
             continue
         seen.add(key)
         out.append(r)
+        if limit and len(out) >= limit:
+            break
     return out
 
 
@@ -353,6 +361,10 @@ _VEC_DIM = 256
 _doc_vec_cache: dict = {}
 
 
+_gram_bucket: dict = {}   # gram -> (bucket, sign), crc dobara nahi
+_log1p_small = [float(np.log1p(i)) for i in range(64)]
+
+
 def _char_vec(text: str):
     import zlib
     from collections import Counter
@@ -362,10 +374,16 @@ def _char_vec(text: str):
         for i in range(len(t) - n + 1):
             grams[t[i:i + n]] += 1
     vec = np.zeros(_VEC_DIM, dtype=np.float32)
+    if len(_gram_bucket) > 200000:
+        _gram_bucket.clear()
     for gram, cnt in grams.items():
-        h = zlib.crc32(gram.encode("utf-8"))
-        vec[h % _VEC_DIM] += (1.0 if h & 0x100 else -1.0) \
-            * float(np.log1p(cnt))
+        bs = _gram_bucket.get(gram)
+        if bs is None:
+            h = zlib.crc32(gram.encode("utf-8"))
+            bs = (h % _VEC_DIM, 1.0 if h & 0x100 else -1.0)
+            _gram_bucket[gram] = bs
+        vec[bs[0]] += bs[1] * (_log1p_small[cnt] if cnt < 64
+                               else float(np.log1p(cnt)))
     norm = float(np.linalg.norm(vec))
     return vec / norm if norm else vec
 
@@ -397,7 +415,60 @@ def _light_vector_boost(final, query: str) -> None:
             final[i] += 0.10 * cos
 
 
+_doc_card_cache: dict = {}
+
+
+def _doc_card(i: int, roman_query: bool):
+    """(title, snippet) — static doc ka card har search me dobara
+    regex/split se na bane. Doc append-only hain, isliye idx par
+    cache surakshit hai; natija bilkul wahi jo pehle banta tha."""
+    key = (i, roman_query)
+    hit = _doc_card_cache.get(key)
+    if hit is not None:
+        return hit
+    d = docs[i]
+    title = d["title"]
+    snippet = re.sub(r"^From Wikipedia, the free encyclopedia\s*", "",
+                     d["text"].split(" Keywords:")[0])[:220].strip()
+    if roman_query and " Keywords:" in d["text"]:
+        roman = d["text"].split(" Keywords:", 1)[1].strip()
+        if ". " in roman:
+            title, snippet = roman.split(". ", 1)
+            if snippet.startswith(title + ". "):
+                snippet = snippet[len(title) + 2:]
+            snippet = snippet[:220].strip()
+    if len(_doc_card_cache) > 30000:
+        _doc_card_cache.clear()
+    _doc_card_cache[key] = (title, snippet)
+    return title, snippet
+
+
+_index_loaded = {"done": False}
+import threading as _load_threading
+_load_lock = _load_threading.Lock()
+
+
 def load_index() -> None:
+    # api/index.py import par aur FastAPI startup par dono bulate
+    # hain: doosri baar poora index dobara banana cold start ko
+    # dugna kar deta tha. Ek baar load ho jaye to wahi rakho
+    # (ingest se jude in-memory doc bhi bache rehte hain).
+    if _index_loaded["done"] and docs and bm25 is not None:
+        return
+    with _load_lock:
+        if _index_loaded["done"] and docs and bm25 is not None:
+            return
+        _load_index_once()
+        _index_loaded["done"] = bool(docs)
+    # Live pages + popular query peeche se garam karo, taaki pehli
+    # asli search ko Upstash se 22k page laane ka intezaar na ho.
+    try:
+        _maybe_prewarm_bg()
+    except Exception:
+        pass
+
+
+def _load_index_once() -> None:
     global docs, bm25, embedder, doc_embeddings
     docs = []
     embedder = None
@@ -530,7 +601,10 @@ def get_clicked_boosts(q: str) -> dict:
     if len(qn) < 2 or len(qn) > 100:
         return {}
     hit = _click_boost_cache.get(qn)
-    if hit and _time.time() - hit[0] < 60:
+    # Khaali boost 5 minute yaad rakho (har nayi query par Upstash
+    # round-trip search ko slow karta tha); asli boost 60s, aur
+    # /click aate hi usi instance par cache saaf ho jata hai.
+    if hit and _time.time() - hit[0] < (60 if hit[1] else 300):
         return hit[1]
     boosts = {}
     url_base, token = _redis_env()
@@ -545,7 +619,7 @@ def get_clicked_boosts(q: str) -> dict:
                          "Content-Type": "application/json"},
                 method="POST")
             data = json.loads(
-                _urlreq.urlopen(req, timeout=2).read().decode())
+                _urlreq.urlopen(req, timeout=1).read().decode())
             flat = []
             if isinstance(data, list) and data:
                 flat = data[0].get("result") or []
@@ -713,6 +787,8 @@ def get_recent_pages(limit: int = 5) -> list:
 
 
 _live_refreshing = {"on": False}
+import threading as _live_threading
+_live_fetch_lock = _live_threading.Lock()
 
 
 def get_live_pages():
@@ -732,7 +808,13 @@ def get_live_pages():
                 _live_refreshing["on"] = False
         _th.Thread(target=_refresh, daemon=True).start()
         return _live_cache["pages"]
-    return _fetch_live_pages()
+    # Single-flight: cold instance par kai search ek saath aayein
+    # to 22k live page ki HVALS fetch sirf ek baar ho, baaki wahi
+    # natija lein (pehle har search apni fetch chalata tha).
+    with _live_fetch_lock:
+        if _time.time() - _live_cache["at"] < 60:
+            return _live_cache["pages"]
+        return _fetch_live_pages()
 
 
 def _fetch_live_pages():
@@ -3191,19 +3273,24 @@ def _apply_recommend(results: list, brain: dict, limit: int) -> list:
     dikhao (ingest se wo index me bhi jodi jati hai)."""
     sites = brain.get("recommend_sites") or []
     if not sites:
-        return _dedupe_one_per_site(results)[:limit]
+        return _dedupe_one_per_site(results, limit)
     used = set()
     curated = []
+    # Har result ka host/path ek hi baar: pehle har curated site ke
+    # liye poori list par _host_path dobara chalta tha (17 x 2400).
+    _pre = [(_host_path(r["url"]), r["url"].rstrip("/"))
+            for r in results]
     for idx, (title, url, snippet) in enumerate(sites[:max(10, limit)]):
         host, _path = _host_path(url)
         # Match ki tarteeb: exact URL > host+path > sirf host
         # (google.com/chrome par chrome webstore wala page na lage)
         match, match_rank = None, 99
+        _url_noslash = url.rstrip("/")
         for j, r in enumerate(results):
             if j in used:
                 continue
-            rhost, rpath = _host_path(r["url"])
-            if r["url"].rstrip("/") == url.rstrip("/"):
+            (rhost, rpath), _rurl_noslash = _pre[j]
+            if _rurl_noslash == _url_noslash:
                 rank = 0
             elif (rhost == host or rhost.endswith("." + host)) and \
                     _path.rstrip("/") and \
@@ -3237,7 +3324,7 @@ def _apply_recommend(results: list, brain: dict, limit: int) -> list:
         if j in used:
             continue
         tl = r["title"].lower()
-        host, _p = _host_path(r["url"])
+        host = _pre[j][0][0]
         if "best-selling" in tl or "best selling" in tl or \
                 "/redirect/" in r["url"] or \
                 host.endswith("thataicollection.com"):
@@ -3246,7 +3333,7 @@ def _apply_recommend(results: list, brain: dict, limit: int) -> list:
             rest.append(r)
     # Ek website ek baar: curated ke baad usi site ke doosre
     # address (open.spotify.com, /in-en/, guide page) nahi aayenge
-    return _dedupe_one_per_site(curated + rest + junk)[:limit]
+    return _dedupe_one_per_site(curated + rest + junk, limit)
 
 
 # ---- Upcoming movies: all-world Wikipedia lists ----
@@ -4447,11 +4534,21 @@ def _prewarm_run():
                 break
         for qn in queries:
             try:
-                search(q=qn, limit=20, country="")
+                # Browser limit=40 maangta hai: wahi garam karo,
+                # warna prewarm ka cache browser ko kabhi nahi
+                # milta tha (cache key me limit hai).
+                search(q=qn, limit=40, country="")
                 suggest_queries(qn, 8)
             except Exception:
                 pass
             _time.sleep(0.05)
+        # Discover news bhi peeche se garam: pehli home khulne par
+        # RSS fetch ka intezaar na ho. Sirf badi categories.
+        for _cat in ("all", "india", "cricket", "world"):
+            try:
+                get_discover_news(category=_cat)
+            except Exception:
+                pass
     except Exception:
         pass
 
@@ -4702,17 +4799,7 @@ def _search_uncached(q: str, limit: int = 20, country: str = ""):
         if final[i] <= 0:
             continue
         d = docs[int(i)]
-        title = d["title"]
-        snippet = re.sub(r"^From Wikipedia, the free encyclopedia\s*", "",
-                         d["text"].split(" Keywords:")[0])[:220].strip()
-        if roman_query and " Keywords:" in d["text"]:
-            roman = d["text"].split(" Keywords:", 1)[1].strip()
-            # "Roman Title. Roman description..." format hai
-            if ". " in roman:
-                title, snippet = roman.split(". ", 1)
-                if snippet.startswith(title + ". "):
-                    snippet = snippet[len(title) + 2:]
-                snippet = snippet[:220].strip()
+        title, snippet = _doc_card(int(i), roman_query)
         results.append({
             "title": title,
             "url": d["url"],
@@ -5889,7 +5976,7 @@ _news_cache: dict = {}  # category -> (time, merged list)
 
 
 @app.get("/news")
-def get_discover_news(category: str = ""):
+def get_discover_news(request: Request = None, category: str = ""):
     from fastapi.responses import JSONResponse
     cat = _NEWS_CAT_ALIAS.get(category.strip().lower(),
                               category.strip().lower())
@@ -5897,11 +5984,10 @@ def get_discover_news(category: str = ""):
         cat = "all"
     hit = _news_cache.get(cat)
     if hit and _time.time() - hit[0] < 900:
-        return JSONResponse(
-            content={"news": hit[1], "category": cat},
-            headers={"Cache-Control":
-                     "public, max-age=0, s-maxage=900, "
-                     "stale-while-revalidate=1800"})
+        return _etag_json(
+            request, {"news": hit[1], "category": cat},
+            "public, max-age=0, s-maxage=900, "
+            "stale-while-revalidate=1800")
     feeds = _NEWS_FEEDS[cat]
     with _ThreadPoolExecutor(max_workers=len(feeds)) as pool:
         buckets = list(pool.map(_fetch_single_feed, feeds))
@@ -5930,9 +6016,7 @@ def get_discover_news(category: str = ""):
 
     if merged:
         _news_cache[cat] = (_time.time(), merged)
-    return JSONResponse(
-        content={"news": merged, "category": cat},
-        headers={
-            "Cache-Control": "public, max-age=0, s-maxage=900, stale-while-revalidate=1800"
-        },
-    )
+    return _etag_json(
+        request, {"news": merged, "category": cat},
+        "public, max-age=0, s-maxage=900, "
+        "stale-while-revalidate=1800")
