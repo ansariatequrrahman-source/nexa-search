@@ -22,9 +22,17 @@ OUT_DIR = os.path.join(HERE, "backup")
 
 
 def fetch_json(url, tries=4):
+    import shutil
+    import subprocess
     last = None
     for i in range(tries):
         try:
+            if shutil.which("curl"):
+                out = subprocess.run(
+                    ["curl", "-fsSL", "--max-time", "60",
+                     "-A", "nexa-backup/1.0", url],
+                    capture_output=True, timeout=70, check=True)
+                return json.loads(out.stdout.decode("utf-8"))
             req = urllib.request.Request(
                 url, headers={"User-Agent": "nexa-backup/1.0"})
             with urllib.request.urlopen(req, timeout=60) as r:
@@ -41,7 +49,7 @@ def fetch_live_pages():
     total = None
     while True:
         data = fetch_json(
-            f"{BASE}/backup/live-pages?offset={offset}&limit=2000")
+            f"{BASE}/backup/live-pages?offset={offset}&limit=500")
         if total is None:
             total = int(data["total"])
         chunk = data.get("pages") or []
