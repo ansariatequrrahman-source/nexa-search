@@ -5366,6 +5366,418 @@ def _currency_card(q: str):
                      "updated": updated},
     }
 
+
+# ---- Saudi har city / area location card (server-side, naya version nahi) ----
+# "Riyadh location", "hospital in Jeddah", "restaurant Khafji",
+# "Al Olaya Riyadh location", "Al Hamra area Jeddah" -> upar location
+# card(s), tap = Google Maps. Purana app inhe aam result card ki
+# tarah dikhata hai, isliye naya APK nahi chahiye.
+_SAUDI_CITIES = {
+    "riyadh": ("Riyadh", 24.7136, 46.6753),
+    "jeddah": ("Jeddah", 21.4858, 39.1925),
+    "makkah": ("Makkah", 21.3891, 39.8579),
+    "mecca": ("Makkah", 21.3891, 39.8579),
+    "makka": ("Makkah", 21.3891, 39.8579),
+    "madinah": ("Madinah", 24.5247, 39.5692),
+    "medina": ("Madinah", 24.5247, 39.5692),
+    "madina": ("Madinah", 24.5247, 39.5692),
+    "dammam": ("Dammam", 26.4207, 50.0888),
+    "khobar": ("Al Khobar", 26.2172, 50.1971),
+    "al khobar": ("Al Khobar", 26.2172, 50.1971),
+    "dhahran": ("Dhahran", 26.2361, 50.0393),
+    "taif": ("Taif", 21.2703, 40.4158),
+    "al taif": ("Taif", 21.2703, 40.4158),
+    "tabuk": ("Tabuk", 28.3838, 36.5550),
+    "buraidah": ("Buraidah", 26.3260, 43.9750),
+    "buraydah": ("Buraidah", 26.3260, 43.9750),
+    "qassim": ("Buraidah (Qassim)", 26.3260, 43.9750),
+    "al qassim": ("Buraidah (Qassim)", 26.3260, 43.9750),
+    "khamis mushait": ("Khamis Mushait", 18.3060, 42.7333),
+    "khamis": ("Khamis Mushait", 18.3060, 42.7333),
+    "abha": ("Abha", 18.2164, 42.5053),
+    "najran": ("Najran", 17.5656, 44.2289),
+    "jubail": ("Al Jubail", 27.0046, 49.6460),
+    "al jubail": ("Al Jubail", 27.0046, 49.6460),
+    "yanbu": ("Yanbu", 24.0895, 38.0618),
+    "hail": ("Hail", 27.5114, 41.7208),
+    "hofuf": ("Al Hofuf (Al Ahsa)", 25.3647, 49.5876),
+    "al hofuf": ("Al Hofuf (Al Ahsa)", 25.3647, 49.5876),
+    "al ahsa": ("Al Ahsa", 25.3647, 49.5876),
+    "ahsa": ("Al Ahsa", 25.3647, 49.5876),
+    "qatif": ("Qatif", 26.5192, 49.9979),
+    "khafji": ("Al Khafji", 28.4322, 48.4917),
+    "al khafji": ("Al Khafji", 28.4322, 48.4917),
+    "arar": ("Arar", 30.9753, 41.0381),
+    "sakaka": ("Sakaka", 29.9697, 40.2064),
+    "jazan": ("Jazan", 16.8892, 42.5511),
+    "jizan": ("Jazan", 16.8892, 42.5511),
+    "al baha": ("Al Baha", 20.0129, 41.4677),
+    "al kharj": ("Al Kharj", 24.1554, 47.3346),
+    "kharj": ("Al Kharj", 24.1554, 47.3346),
+    "unaizah": ("Unaizah", 26.0844, 43.9936),
+    "al rass": ("Al Rass", 25.8694, 43.4972),
+    "hafr al batin": ("Hafr Al Batin", 28.4328, 45.9708),
+    "al majmaah": ("Al Majmaah", 25.9042, 45.3437),
+    "dawadmi": ("Al Dawadmi", 24.5049, 44.4009),
+    "al dawadmi": ("Al Dawadmi", 24.5049, 44.4009),
+    "afif": ("Afif", 23.9061, 42.9200),
+    "wadi al dawasir": ("Wadi Al Dawasir", 20.4620, 44.7845),
+    "sharurah": ("Sharurah", 17.4844, 47.1122),
+    "al qurayyat": ("Al Qurayyat", 31.3318, 37.3428),
+    "turaif": ("Turaif", 31.6736, 38.6639),
+    "rafha": ("Rafha", 29.6265, 43.4875),
+    "al ula": ("Al Ula", 26.6084, 37.9239),
+    "al wajh": ("Al Wajh", 26.2369, 36.4500),
+    "duba": ("Duba", 27.3497, 35.6964),
+    "haql": ("Haql", 29.2932, 34.9383),
+    "rabigh": ("Rabigh", 22.7986, 39.0347),
+    "al lith": ("Al Lith", 20.1506, 40.2686),
+    "al qunfudhah": ("Al Qunfudhah", 19.1264, 41.0788),
+    "sabya": ("Sabya", 17.1493, 42.6253),
+    "abu arish": ("Abu Arish", 16.9675, 42.8322),
+    "bisha": ("Bisha", 20.0126, 42.6050),
+    "al quwayiyah": ("Al Quwayiyah", 24.0610, 45.2719),
+    "al zulfi": ("Al Zulfi", 26.3025, 44.8150),
+    "diriyah": ("Diriyah", 24.7333, 46.5750),
+    "al diriyah": ("Diriyah", 24.7333, 46.5750),
+    "badr": ("Badr", 23.7778, 38.7903),
+    "khaybar": ("Khaybar", 25.6986, 39.2925),
+    "umluj": ("Umluj", 25.0219, 37.2661),
+    "tayma": ("Tayma", 27.6333, 38.5500),
+    "الرياض": ("Riyadh", 24.7136, 46.6753),
+    "جدة": ("Jeddah", 21.4858, 39.1925),
+    "مكة": ("Makkah", 21.3891, 39.8579),
+    "المدينة": ("Madinah", 24.5247, 39.5692),
+    "الدمام": ("Dammam", 26.4207, 50.0888),
+    "الخبر": ("Al Khobar", 26.2172, 50.1971),
+    "الظهران": ("Dhahran", 26.2361, 50.0393),
+    "الطائف": ("Taif", 21.2703, 40.4158),
+    "تبوك": ("Tabuk", 28.3838, 36.5550),
+    "بريدة": ("Buraidah", 26.3260, 43.9750),
+    "خميس مشيط": ("Khamis Mushait", 18.3060, 42.7333),
+    "أبها": ("Abha", 18.2164, 42.5053),
+    "نجران": ("Najran", 17.5656, 44.2289),
+    "الجبيل": ("Al Jubail", 27.0046, 49.6460),
+    "ينبع": ("Yanbu", 24.0895, 38.0618),
+    "حائل": ("Hail", 27.5114, 41.7208),
+    "الأحساء": ("Al Ahsa", 25.3647, 49.5876),
+    "القطيف": ("Qatif", 26.5192, 49.9979),
+    "الخفجي": ("Al Khafji", 28.4322, 48.4917),
+    "عرعر": ("Arar", 30.9753, 41.0381),
+    "سكاكا": ("Sakaka", 29.9697, 40.2064),
+    "جازان": ("Jazan", 16.8892, 42.5511),
+    "الباحة": ("Al Baha", 20.0129, 41.4677),
+    "الخرج": ("Al Kharj", 24.1554, 47.3346),
+    "عنيزة": ("Unaizah", 26.0844, 43.9936),
+    "حفر الباطن": ("Hafr Al Batin", 28.4328, 45.9708),
+}
+_SAUDI_LOC_WORDS = {"location", "address", "map", "maps", "directions",
+                    "direction", "route", "rasta", "kahan", "kidhar",
+                    "area", "district", "mohalla", "muhalla", "hayy",
+                    "حي", "موقع", "عنوان", "خريطة"}
+_SAUDI_NO_LOC = {"app", "apps", "website", "online", "download", "job",
+                 "jobs", "news", "khabar", "weather", "mausam", "price",
+                 "rate", "movie", "film", "song", "video", "photo",
+                 "images", "cricket", "match", "score", "flight",
+                 "ticket", "visa", "salary", "history"}
+_SAUDI_CACHE: dict = {}
+
+
+def _saudi_dist_km(a, b, c, d):
+    import math
+    x = math.radians(c - a)
+    y = math.radians(d - b)
+    h = (math.sin(x / 2) ** 2 + math.cos(math.radians(a)) *
+         math.cos(math.radians(c)) * math.sin(y / 2) ** 2)
+    return 2 * 6371 * math.asin(math.sqrt(h))
+
+
+def _saudi_maps_url(query, lat=None, lon=None):
+    import urllib.parse as _up
+    if lat is not None and lon is not None:
+        return ("https://www.google.com/maps/search/?api=1&query=" +
+                _up.quote_plus(f"{query} {lat},{lon}"))
+    return ("https://www.google.com/maps/search/?api=1&query=" +
+            _up.quote_plus(query))
+
+
+def _saudi_parse(q: str):
+    """(city, lat, lon, category_term, area_text) ya None.
+    Sirf saaf location iraada: city+category, city+location,
+    area+location, ya akela city naam. App/news/weather par nahi."""
+    ql = " " + re.sub(r"\s+", " ", (q or "").strip().lower()) + " "
+    words = re.findall(r"[a-z0-9]+", ql)
+    wset = set(words)
+    if wset & _SAUDI_NO_LOC:
+        return None
+    if "near me" in ql or wset & {"nearby", "nazdeek", "paas"}:
+        return None  # purana near-me card hi chalega
+    city_key, city = "", None
+    for key in sorted(_SAUDI_CITIES, key=len, reverse=True):
+        if (" " + key + " ") in ql or ql.strip() == key:
+            city_key, city = key, _SAUDI_CITIES[key]
+            break
+    cat_word = next((w for w in words if w in _PLACE_CATEGORIES), "")
+    cat_term = _PLACE_CATEGORIES.get(cat_word, ("", ""))[0]
+    loc_word = bool(wset & _SAUDI_LOC_WORDS) or \
+        bool(set(ql.split()) & _SAUDI_LOC_WORDS)
+    rest = ql
+    if city_key:
+        rest = rest.replace(" " + city_key + " ", " ")
+    rest_words = [w for w in re.findall(r"[a-z0-9]+", rest)
+                  if w not in _SAUDI_LOC_WORDS and w != cat_word
+                  and w not in ("in", "at", "the", "saudi", "arabia",
+                                "ksa", "me", "ka", "ki", "ke", "hai",
+                                "chahiye", "chaye", "batao", "show",
+                                "karo", "best", "top", "list", "near")]
+    area = " ".join(rest_words).strip()
+    if city:
+        name, lat, lon = city
+        if cat_term:
+            # "hospital in Jeddah" / "restaurant Khafji" /
+            # "Al Rajhi bank Riyadh" (brand area me reh jata hai)
+            return (name, lat, lon, cat_term, area)
+        if loc_word:
+            return (name, lat, lon, "", area)
+        if not area:
+            return (name, lat, lon, "", "")  # akela city naam
+        return None
+    # City nahi mila: "Al Olaya location" / "hospital saudi arabia"
+    if loc_word and area:
+        return ("", 0.0, 0.0, cat_term, area)
+    if cat_term and ("saudi" in wset or "ksa" in wset):
+        return ("Saudi Arabia", 24.7136, 46.6753, cat_term, area)
+    return None
+
+
+def _saudi_fetch_places(term, lat, lon, city_name, brand=""):
+    """City ke aas-paas asal jagah list: Overpass + Nominatim
+    (city box ke andar) + apni LOCAL_PLACES, parallel, cache."""
+    import urllib.request, urllib.parse, json as _json
+    import threading as _th
+    ckey = (term, brand, round(lat, 3), round(lon, 3))
+    hit = _SAUDI_CACHE.get(ckey)
+    if hit and _time.time() - hit[0] < 3600:
+        return hit[1]
+    headers = {"User-Agent": "NexaBrowser/6.8 (nexa search)"}
+    search_text = (brand + " " + term).strip() if brand else term
+    filt = ""
+    for _w, (_t, _f) in _PLACE_CATEGORIES.items():
+        if _t == term:
+            filt = _f
+            break
+    found = []
+
+    def _overpass():
+        if not filt:
+            return
+        try:
+            body = ("[out:json][timeout:4];("
+                    f"node{filt}(around:20000,{lat},{lon});"
+                    f"way{filt}(around:20000,{lat},{lon});"
+                    f"relation{filt}(around:20000,{lat},{lon});"
+                    ");out center 40;")
+            req = urllib.request.Request(
+                "https://overpass-api.de/api/interpreter",
+                data=urllib.parse.urlencode({"data": body}).encode(),
+                headers=headers)
+            data = _json.loads(
+                urllib.request.urlopen(req, timeout=5).read())
+            for el in data.get("elements", []):
+                tags = el.get("tags", {})
+                name = tags.get("name:en") or tags.get("name")
+                if not name:
+                    continue
+                ctr = el.get("center") or el
+                la, lo = ctr.get("lat"), ctr.get("lon")
+                if la is None or lo is None:
+                    continue
+                d = _saudi_dist_km(lat, lon, la, lo)
+                if d > 45:
+                    continue
+                addr = ", ".join([x for x in [
+                    tags.get("addr:street"), tags.get("addr:city")]
+                    if x])
+                found.append({"name": name, "lat": la, "lon": lo,
+                              "address": addr, "distance_km": round(d, 1)})
+        except Exception:
+            pass
+
+    def _nominatim():
+        try:
+            vb = f"{lon-0.4},{lat+0.35},{lon+0.4},{lat-0.35}"
+            url = ("https://nominatim.openstreetmap.org/search?" +
+                   urllib.parse.urlencode(
+                       {"format": "jsonv2", "limit": 15,
+                        "q": search_text + ", " + city_name,
+                        "viewbox": vb, "bounded": 1,
+                        "countrycodes": "sa", "addressdetails": 1}))
+            req = urllib.request.Request(url, headers=headers)
+            data = _json.loads(
+                urllib.request.urlopen(req, timeout=4).read())
+            for r in data:
+                la, lo = float(r["lat"]), float(r["lon"])
+                d = _saudi_dist_km(lat, lon, la, lo)
+                name = r.get("name") or \
+                    r.get("display_name", "").split(",")[0]
+                if not name or d > 45:
+                    continue
+                found.append({"name": name, "lat": la, "lon": lo,
+                              "address": r.get("display_name", "")[:110],
+                              "distance_km": round(d, 1)})
+        except Exception:
+            pass
+
+    threads = [_th.Thread(target=_overpass, daemon=True),
+               _th.Thread(target=_nominatim, daemon=True)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=5)
+    # Apni local list (Khafji jahan free map data kam hai)
+    try:
+        qwords = set(search_text.lower().split())
+        for name, la, lo, addr, keys in LOCAL_PLACES:
+            d = _saudi_dist_km(lat, lon, la, lo)
+            if d > 45:
+                continue
+            if qwords & set(keys.split()):
+                found.append({"name": name, "lat": la, "lon": lo,
+                              "address": addr,
+                              "distance_km": round(d, 1)})
+    except Exception:
+        pass
+    out, seen = [], set()
+    for p in sorted(found, key=lambda x: x["distance_km"]):
+        key = (p["name"].lower(), round(p["lat"], 3), round(p["lon"], 3))
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(p)
+        if len(out) >= 6:
+            break
+    if out:
+        if len(_SAUDI_CACHE) >= 500:
+            _SAUDI_CACHE.clear()
+        _SAUDI_CACHE[ckey] = (_time.time(), out)
+    return out
+
+
+def _saudi_geocode_area(area, city_name="", lat=0.0, lon=0.0):
+    """Area/district ka asal point: city ho to usi box ke andar
+    dhoondho (galat sheher wala Al Olaya na aaye), warna poora
+    Saudi. (lat, lon, display) ya None."""
+    import urllib.request, urllib.parse, json as _json
+    headers = {"User-Agent": "NexaBrowser/6.8 (nexa search)"}
+    params = {"format": "jsonv2", "limit": 10,
+              "q": area + (", " + city_name if city_name else "") +
+              ", Saudi Arabia",
+              "countrycodes": "sa", "addressdetails": 1}
+    if lat and lon:
+        params["viewbox"] = f"{lon-0.4},{lat+0.35},{lon+0.4},{lat-0.35}"
+        params["bounded"] = 1
+    try:
+        url = ("https://nominatim.openstreetmap.org/search?" +
+               urllib.parse.urlencode(params))
+        data = _json.loads(urllib.request.urlopen(
+            urllib.request.Request(url, headers=headers),
+            timeout=4).read())
+    except Exception:
+        return None
+    best = None
+    for r in data:
+        try:
+            la, lo = float(r["lat"]), float(r["lon"])
+        except Exception:
+            continue
+        if lat and lon and _saudi_dist_km(lat, lon, la, lo) > 45:
+            continue
+        score = float(r.get("importance") or 0)
+        if r.get("type") in ("suburb", "neighbourhood", "city",
+                             "town", "village", "administrative",
+                             "quarter", "district"):
+            score += 1.0
+        if best is None or score > best[0]:
+            best = (score, la, lo, r.get("display_name", "")[:110])
+    if best:
+        return best[1], best[2], best[3]
+    return None
+
+
+def _saudi_location_cards(q: str):
+    """Location card list ya []. Har card tap = Google Maps."""
+    parsed = _saudi_parse(q)
+    if not parsed:
+        return []
+    city, lat, lon, cat_term, area = parsed
+    hing = any(w in q.lower() for w in
+               ("kahan", "paas", "nazdeek", "dukaan", "chahiye",
+                "chaye", "batao"))
+    tap = ("Touch karo — Google Maps me location aur directions "
+           "milenge." if hing else
+           "Tap to open Google Maps for location and directions.")
+    cards = []
+    if cat_term and city:
+        brand = area if area and area not in city.lower() else ""
+        places = _saudi_fetch_places(cat_term, lat, lon, city, brand)
+        label = (brand + " " + cat_term).strip().title()
+        cards.append({
+            "title": f"\U0001F4CD {label} in {city} — Locations",
+            "url": _saudi_maps_url(f"{label} in {city}, Saudi Arabia"),
+            "snippet": (f"{city}, Saudi Arabia me {label.lower()} ki "
+                        f"list. {tap}" if hing else
+                        f"List of {label.lower()} in {city}, "
+                        f"Saudi Arabia. {tap}"),
+            "score": 9999, "own": True,
+            "location": {"city": city, "category": cat_term,
+                         "lat": lat, "lon": lon}})
+        for i, p in enumerate(places):
+            addr = f" \u00b7 {p['address']}" if p["address"] else ""
+            cards.append({
+                "title": f"\U0001F4CD {chr(65+i)}. {p['name']} — {city}",
+                "url": _saudi_maps_url(p["name"] + ", " + city,
+                                       p["lat"], p["lon"]),
+                "snippet": (f"{cat_term.title()} \u00b7 "
+                            f"{p['distance_km']} km from {city} "
+                            f"center{addr} \u00b7 {tap}"),
+                "score": 9998 - i, "own": True,
+                "location": {"city": city, "category": cat_term,
+                             "name": p["name"], "lat": p["lat"],
+                             "lon": p["lon"],
+                             "distance_km": p["distance_km"]}})
+        return cards
+    # City / area location card
+    title_name = city
+    disp = f"{city}, Saudi Arabia" if city else "Saudi Arabia"
+    plat, plon = lat, lon
+    if area:
+        title_name = area.title() + (f", {city}" if city else "")
+        geo = _saudi_geocode_area(area, city, lat, lon)
+        if geo:
+            plat, plon, disp = geo
+        else:
+            plat = plon = None
+    cards.append({
+        "title": f"\U0001F4CD {title_name} — Location",
+        "url": _saudi_maps_url(title_name + ", Saudi Arabia",
+                               plat, plon),
+        "snippet": f"{disp} \u00b7 {tap}",
+        "score": 9999, "own": True,
+        "location": {"city": city, "area": area,
+                     "lat": plat, "lon": plon}})
+    if city and not area:
+        # City card ke saath aam zaroorat ki list bhi
+        for cat in ("hospital", "restaurant", "mall", "hotel"):
+            cards.append({
+                "title": f"\U0001F4CD {cat.title()} in {city}",
+                "url": _saudi_maps_url(
+                    f"{cat} in {city}, Saudi Arabia"),
+                "snippet": tap, "score": 9990, "own": True,
+                "location": {"city": city, "category": cat,
+                             "lat": lat, "lon": lon}})
+    return cards
+
+
 def search(q: str = "", limit: int = 20, country: str = "",
            lang: str = ""):
     """Internal + route dono ke liye: dict return karta hai.
@@ -5384,6 +5796,14 @@ def search(q: str = "", limit: int = 20, country: str = "",
         return hit[2]
     result = _search_uncached(q, limit, country.lower())
     result = _maybe_web_fallback(q, result, limit)
+    _loc_cards = [] if _currency_card(q) else _saudi_location_cards(q)
+    if _loc_cards:
+        _loc_urls = {c["url"] for c in _loc_cards}
+        _rest = [r for r in result.get("results", [])
+                 if r.get("url") not in _loc_urls]
+        result["results"] = _loc_cards + _rest
+        result["count"] = len(result["results"])
+        result["location_cards"] = len(_loc_cards)
     _cur = _currency_card(q)
     if _cur:
         _rest = [r for r in result.get("results", [])
@@ -5405,6 +5825,8 @@ def search(q: str = "", limit: int = 20, country: str = "",
         ttl = min(ttl, 60)  # click boost CDN/memory me na atke
     if result.get("currency"):
         ttl = min(ttl, 3600)  # rate roz badalta hai
+    if result.get("location_cards"):
+        ttl = min(ttl, 3600)  # jagah list ghante bhar taaza
     while len(SEARCH_CACHE) >= _SEARCH_CACHE_MAX:
         SEARCH_CACHE.pop(next(iter(SEARCH_CACHE)), None)
     SEARCH_CACHE[cache_key] = (_time.time(), ttl, result)
@@ -6677,6 +7099,17 @@ def places(q: str = Query(..., min_length=1), lat: float = 0, lon: float = 0):
     import threading as _th
     from fastapi.responses import JSONResponse
     _search, _osm_filter, _cat = _normalize_place_query(q)
+    if (lat == 0 and lon == 0):
+        # City/area naam ho to wahi ka center use karo:
+        # /places?q=hospital in Jeddah bina GPS ke bhi list de
+        _sp = _saudi_parse(q)
+        if _sp and _sp[1] and _sp[2]:
+            lat, lon = _sp[1], _sp[2]
+            if _sp[3]:
+                _search, _cat = _sp[3], _sp[3]
+                _osm_filter = next(
+                    (f for _t, f in _PLACE_CATEGORIES.values()
+                     if _t == _cat), _osm_filter)
     if not (-90 <= lat <= 90 and -180 <= lon <= 180) or \
             (lat == 0 and lon == 0):
         import urllib.parse as _up
