@@ -4584,8 +4584,11 @@ def _prewarm_run():
             try:
                 # Browser limit=40 maangta hai: wahi garam karo,
                 # warna prewarm ka cache browser ko kabhi nahi
-                # milta tha (cache key me limit hai).
-                search(q=qn, limit=40, country="")
+                # milta tha (cache key me limit hai). Lang bhi
+                # cache key me hai, isliye en + hi dono garam karo
+                # taaki dono bhasha ke user ko cache hit mile.
+                for _lng in ("en", "hi"):
+                    search(q=qn, limit=40, country="", lang=_lng)
                 suggest_queries(qn, 8)
             except Exception:
                 pass
