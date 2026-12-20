@@ -1,0 +1,16 @@
+{
+  "generated_at_utc": "2026-12-20T17:51:34.371924+00:00",
+  "static_pages": 18170,
+  "live_pages": 23017,
+  "live_total_reported_by_server": 23017,
+  "total_unique_pages": 40733,
+  "health_indexed_pages": 40733,
+  "health_live_pages": 23017,
+  "redis_ok": true,
+  "files": [
+    "backup/all-pages.jsonl",
+    "backup/live-pages.jsonl",
+    "index.jsonl"
+  ],
+  "note": "all-pages = static index.jsonl + live Redis pages, URL se dedupe. Restore: live-pages ko /ingest se wapas bhejo ya index.jsonl me mila do."
+}
