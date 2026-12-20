@@ -5982,6 +5982,47 @@ def recent(n: int = 5):
     return {"count": len(pages), "pages": pages}
 
 
+@app.get("/backup/live-pages")
+def backup_live_pages(offset: int = 0, limit: int = 1000):
+    """Daily GitHub backup ke liye live (Redis) pages, page by page.
+
+    Sirf wahi public title/url/snippet jo search results me sab ko
+    dikhta hai; koi user data, key ya token nahi. Order URL se fixed
+    hai taaki har din ka backup pichhle din se saaf compare ho.
+    Static pages pehle se GitHub ke index.jsonl me hain; backup script
+    dono ko mila kar all-pages backup banata hai."""
+    from fastapi.responses import JSONResponse
+    offset = max(0, int(offset or 0))
+    limit = max(1, min(int(limit or 1000), 2000))
+    pages = []
+    seen = set()
+    for v in sorted(get_live_pages(), key=lambda x: x.get("url", "")):
+        url = str(v.get("url", "")).strip()
+        if not url or url in seen:
+            continue
+        seen.add(url)
+        pages.append({
+            "title": str(v.get("title", ""))[:200],
+            "url": url,
+            "snippet": str(v.get("snippet", ""))[:500],
+        })
+    chunk = pages[offset:offset + limit]
+    next_offset = offset + len(chunk)
+    return JSONResponse(
+        {
+            "total": len(pages),
+            "offset": offset,
+            "count": len(chunk),
+            "next_offset": next_offset if next_offset < len(pages) else None,
+            "pages": chunk,
+        },
+        headers={
+            "Cache-Control": "public, max-age=0, s-maxage=3600, "
+                             "stale-while-revalidate=3600",
+        },
+    )
+
+
 @app.post("/ingest")
 async def ingest(payload: dict):
     """Browser aur crawler se aaye naye results ko BM25 postings
