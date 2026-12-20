@@ -5048,19 +5048,28 @@ _SEARCH_CACHE_VERSION = [0]  # ingest par badhta hai: purani entry bekaar
 # roz update). Purana app bhi bina naye version ke dikhayega:
 # search result card + AI instant jawab dono yahi se aate hain.
 _CURRENCIES = {
-    "SAR": ("Saudi Riyal", ["sar", "saudi riyal", "riyal", "rial"]),
+    "SAR": ("Saudi Riyal", ["sar", "saudi riyal", "riyal", "rial",
+                             "ريال", "रियाल"]),
     "INR": ("Indian Rupee", ["inr", "indian rupee", "rupee", "rupees",
-                             "rupya", "rupaye", "rs"]),
-    "PKR": ("Pakistani Rupee", ["pkr", "pakistani rupee", "pak rupee"]),
-    "USD": ("US Dollar", ["usd", "us dollar", "dollar", "dollars"]),
-    "AED": ("UAE Dirham", ["aed", "dirham", "uae dirham", "dubai dirham"]),
-    "EUR": ("Euro", ["eur", "euro", "euros"]),
+                             "rupya", "rupaye", "rs", "روبية",
+                             "रुपये", "रुपया"]),
+    "PKR": ("Pakistani Rupee", ["pkr", "pakistani rupee", "pak rupee",
+                             "روبية باكستانية"]),
+    "USD": ("US Dollar", ["usd", "us dollar", "dollar", "dollars",
+                           "دولار", "डॉलर"]),
+    "AED": ("UAE Dirham", ["aed", "dirham", "uae dirham", "dubai dirham",
+                           "درهم", "दिरहम"]),
+    "EUR": ("Euro", ["eur", "euro", "euros", "يورو"]),
     "GBP": ("British Pound", ["gbp", "pound", "pounds", "british pound"]),
     "BDT": ("Bangladeshi Taka", ["bdt", "taka", "bangladeshi taka"]),
-    "QAR": ("Qatari Riyal", ["qar", "qatari riyal", "qatar riyal"]),
-    "KWD": ("Kuwaiti Dinar", ["kwd", "kuwaiti dinar", "kuwait dinar"]),
-    "OMR": ("Omani Rial", ["omr", "omani rial", "oman rial"]),
-    "BHD": ("Bahraini Dinar", ["bhd", "bahraini dinar", "bahrain dinar"]),
+    "QAR": ("Qatari Riyal", ["qar", "qatari riyal", "qatar riyal",
+                             "ريال قطري"]),
+    "KWD": ("Kuwaiti Dinar", ["kwd", "kuwaiti dinar", "kuwait dinar",
+                             "دينار كويتي"]),
+    "OMR": ("Omani Rial", ["omr", "omani rial", "oman rial",
+                           "ريال عماني"]),
+    "BHD": ("Bahraini Dinar", ["bhd", "bahraini dinar", "bahrain dinar",
+                             "دينار بحريني"]),
     "JPY": ("Japanese Yen", ["jpy", "yen", "japanese yen"]),
     "CNY": ("Chinese Yuan", ["cny", "yuan", "chinese yuan"]),
     "AUD": ("Australian Dollar", ["aud", "australian dollar"]),
@@ -5265,9 +5274,17 @@ _cur_cache = {}  # base -> (time, rates dict, updated str)
 def _parse_currency_query(q: str):
     """(amount, from_code, to_code) ya None. Sirf saaf currency
     sawal par chale, aam search kabhi na bigde."""
-    ql = " " + re.sub(r"[^a-z0-9. ]+", " ", q.strip().lower()) + " "
+    raw = q.strip().lower()
+    # Arabic-Indic / Devanagari ank -> aam ank (١٠٠ -> 100)
+    for _i in range(10):
+        raw = raw.replace(chr(0x660 + _i), str(_i)) \
+                 .replace(chr(0x966 + _i), str(_i))
+    # 1,000 / 1,00,000 ka comma amount me hi rahe, 1 na bane
+    raw = re.sub(r"(?<=\d),(?=\d)", "", raw)
+    ql = " " + re.sub(r"[^a-z0-9. \u0600-\u06ff\u0900-\u097f]+",
+                      " ", raw) + " "
     ql = re.sub(r"\s+", " ", ql)
-    found = []  # (pos, code)
+    found = []  # (pos, code, alias)
     taken = []
     for alias in _CUR_ALIASES_SORTED:
         for m in re.finditer(r"(?<![a-z])" + re.escape(alias) +
@@ -5275,14 +5292,15 @@ def _parse_currency_query(q: str):
             if any(m.start() < e and m.end() > st for st, e in taken):
                 continue
             taken.append((m.start(), m.end()))
-            found.append((m.start(), _CUR_ALIAS[alias]))
+            found.append((m.start(), _CUR_ALIAS[alias], alias))
     if not found:
         return None
     found.sort()
-    codes = []
-    for _pos, code in found:
+    codes, alias_of = [], {}
+    for _pos, code, alias in found:
         if code not in codes:
             codes.append(code)
+            alias_of[code] = alias
     amount = 1.0
     m = re.search(r"(\d+(?:\.\d+)?)", ql)
     if m:
@@ -5292,11 +5310,23 @@ def _parse_currency_query(q: str):
             amount = 1.0
     if amount <= 0 or amount > 1e9:
         amount = 1.0
+    # won/try/php/pound/rand/franc/rs aam English shabd bhi hain:
+    # "india won today", "learn php today" par card na aaye.
+    _amb = {"won", "try", "php", "pound", "pounds", "rand",
+            "franc", "rs", "peso"}
+    _strong = re.search(
+        r"\b(rate|price|kitna|kitne|bhav|value|convert|exchange)\b"
+        r"|سعر|كم|صرف|تحويل|कितने|कितना|रेट|भाव", ql)
     if len(codes) >= 2:
+        if all(alias_of[c] in _amb for c in codes[:2]) \
+                and not _strong and not m \
+                and not re.search(r"\b(to|in)\b", ql):
+            return None
         return amount, codes[0], codes[1]
-    # Ek hi currency: sirf rate wala sawal ho to default jodi
-    if re.search(r"\b(rate|price|kitna|kitne|bhav|value|convert|"
-                 r"exchange|aaj ka|today)\b", ql):
+    # Ek hi currency: sirf rate wala sawal ho to default jodi.
+    # Ambiguous naam par sirf pakka rate shabd, "today" akela nahi.
+    _weak = re.search(r"\b(aaj ka|today)\b|اليوم|आज", ql)
+    if _strong or (_weak and alias_of[codes[0]] not in _amb):
         frm = codes[0]
         to = "INR" if frm != "INR" else "SAR"
         return amount, frm, to
@@ -5374,7 +5404,10 @@ def _currency_card(q: str):
 # tarah dikhata hai, isliye naya APK nahi chahiye.
 _SAUDI_CITIES = {
     "riyadh": ("Riyadh", 24.7136, 46.6753),
+    "riyad": ("Riyadh", 24.7136, 46.6753),
     "jeddah": ("Jeddah", 21.4858, 39.1925),
+    "jedda": ("Jeddah", 21.4858, 39.1925),
+    "jiddah": ("Jeddah", 21.4858, 39.1925),
     "makkah": ("Makkah", 21.3891, 39.8579),
     "mecca": ("Makkah", 21.3891, 39.8579),
     "makka": ("Makkah", 21.3891, 39.8579),
@@ -5476,10 +5509,25 @@ _SAUDI_LOC_WORDS = {"location", "address", "map", "maps", "directions",
                     "area", "district", "mohalla", "muhalla", "hayy",
                     "حي", "موقع", "عنوان", "خريطة"}
 _SAUDI_NO_LOC = {"app", "apps", "website", "online", "download", "job",
-                 "jobs", "news", "khabar", "weather", "mausam", "price",
-                 "rate", "movie", "film", "song", "video", "photo",
-                 "images", "cricket", "match", "score", "flight",
-                 "ticket", "visa", "salary", "history"}
+                 "jobs", "news", "khabar", "samachar", "weather",
+                 "mausam", "price", "rate", "movie", "film", "song",
+                 "video", "photo", "images", "cricket", "match",
+                 "score", "flight", "ticket", "visa", "salary",
+                 "history"}
+# Arabic category shabd -> wahi term jo _PLACE_CATEGORIES deta hai
+_SAUDI_AR_CATEGORIES = {
+    "مستشفى": "hospital", "مستشفيات": "hospital",
+    "عيادة": "clinic", "فندق": "hotel", "فنادق": "hotel",
+    "مطعم": "restaurant", "مطاعم": "restaurant",
+    "مول": "mall", "صيدلية": "pharmacy", "بنك": "bank",
+    "مسجد": "mosque", "مدرسة": "school", "سوق": "market",
+    "مقهى": "cafe", "كافيه": "cafe", "صراف": "atm",
+    "حديقة": "park", "مطار": "airport", "صالون": "salon",
+    "مخبز": "bakery", "محطة": "station",
+}
+_SAUDI_AR_NO_LOC = {"أخبار", "اخبار", "طقس", "تطبيق", "وظائف",
+                    "وظيفة", "مباراة", "سعر", "أسعار", "فيلم",
+                    "صور", "فيديو", "تذاكر", "طيران"}
 _SAUDI_CACHE: dict = {}
 
 
@@ -5505,20 +5553,32 @@ def _saudi_parse(q: str):
     """(city, lat, lon, category_term, area_text) ya None.
     Sirf saaf location iraada: city+category, city+location,
     area+location, ya akela city naam. App/news/weather par nahi."""
-    ql = " " + re.sub(r"\s+", " ", (q or "").strip().lower()) + " "
+    ql = " " + re.sub(r"\s+", " ",
+                      re.sub(r"[-_?.,!]+", " ",
+                             (q or "").strip().lower())) + " "
     words = re.findall(r"[a-z0-9]+", ql)
     wset = set(words)
     if wset & _SAUDI_NO_LOC:
+        return None
+    # Arabic token, "ال" hata kar bhi ("المستشفى" -> "مستشفى")
+    ar_tokens = [t[2:] if t.startswith("ال") and len(t) > 3 else t
+                 for t in ql.split()]
+    if set(ar_tokens) & _SAUDI_AR_NO_LOC:
         return None
     if "near me" in ql or wset & {"nearby", "nazdeek", "paas"}:
         return None  # purana near-me card hi chalega
     city_key, city = "", None
     for key in sorted(_SAUDI_CITIES, key=len, reverse=True):
-        if (" " + key + " ") in ql or ql.strip() == key:
+        # Arabic me "بجدة" / "بالرياض" chipka hua bhi aata hai
+        if (" " + key + " ") in ql or (" ب" + key + " ") in ql \
+                or ql.strip() == key:
             city_key, city = key, _SAUDI_CITIES[key]
             break
     cat_word = next((w for w in words if w in _PLACE_CATEGORIES), "")
     cat_term = _PLACE_CATEGORIES.get(cat_word, ("", ""))[0]
+    if not cat_term:
+        cat_term = next((_SAUDI_AR_CATEGORIES[t] for t in ar_tokens
+                         if t in _SAUDI_AR_CATEGORIES), "")
     loc_word = bool(wset & _SAUDI_LOC_WORDS) or \
         bool(set(ql.split()) & _SAUDI_LOC_WORDS)
     rest = ql
@@ -5527,9 +5587,17 @@ def _saudi_parse(q: str):
     rest_words = [w for w in re.findall(r"[a-z0-9]+", rest)
                   if w not in _SAUDI_LOC_WORDS and w != cat_word
                   and w not in ("in", "at", "the", "saudi", "arabia",
-                                "ksa", "me", "ka", "ki", "ke", "hai",
-                                "chahiye", "chaye", "batao", "show",
-                                "karo", "best", "top", "list", "near")]
+                                "ksa", "me", "mein", "mai", "main",
+                                "mujhe", "muje", "humein", "ka", "ki",
+                                "ke", "hai", "hain", "chahiye",
+                                "chahie", "chaiye", "chaye", "batao",
+                                "bataiye", "dikhao", "dhundho",
+                                "dhoondo", "search", "show", "karo",
+                                "kar", "do", "please", "plz", "acha",
+                                "achha", "accha", "good", "sasta",
+                                "cheap", "wala", "wali", "koi", "ek",
+                                "famous", "nearest", "best", "top",
+                                "list", "near")]
     area = " ".join(rest_words).strip()
     if city:
         name, lat, lon = city
@@ -5712,8 +5780,10 @@ def _saudi_location_cards(q: str):
     city, lat, lon, cat_term, area = parsed
     hing = any(w in q.lower() for w in
                ("kahan", "paas", "nazdeek", "dukaan", "chahiye",
-                "chaye", "batao"))
-    tap = ("Touch karo — Google Maps me location aur directions "
+                "chaye", "batao", "mein", "mujhe"))
+    ar = bool(re.search(r"[\u0600-\u06ff]", q))
+    tap = ("اضغط لفتح خرائط Google للموقع والاتجاهات." if ar else
+           "Touch karo — Google Maps me location aur directions "
            "milenge." if hing else
            "Tap to open Google Maps for location and directions.")
     cards = []
@@ -5724,7 +5794,9 @@ def _saudi_location_cards(q: str):
         cards.append({
             "title": f"\U0001F4CD {label} in {city} — Locations",
             "url": _saudi_maps_url(f"{label} in {city}, Saudi Arabia"),
-            "snippet": (f"{city}, Saudi Arabia me {label.lower()} ki "
+            "snippet": (f"قائمة {label.lower()} في {city}، "
+                        f"السعودية. {tap}" if ar else
+                        f"{city}, Saudi Arabia me {label.lower()} ki "
                         f"list. {tap}" if hing else
                         f"List of {label.lower()} in {city}, "
                         f"Saudi Arabia. {tap}"),
@@ -7029,6 +7101,8 @@ _PLACES_CACHE: dict = {}
 
 _PLACE_CATEGORIES = {
     "hospital": ("hospital", '[amenity~"hospital|clinic"]'),
+    "aspatal": ("hospital", '[amenity~"hospital|clinic"]'),
+    "haspatal": ("hospital", '[amenity~"hospital|clinic"]'),
     "clinic": ("clinic", '[amenity~"clinic|hospital"]'),
     "mustashfa": ("hospital", '[amenity~"hospital|clinic"]'),
     "restaurant": ("restaurant", '[amenity~"restaurant|fast_food|cafe"]'),
