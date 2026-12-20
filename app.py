@@ -689,10 +689,13 @@ def get_clicked_boosts(q: str) -> dict:
     return boosts
 
 
-def _apply_click_boosts(results: list, q: str) -> bool:
+def _apply_click_boosts(results: list, q: str, boosts=None) -> bool:
     """Clicked URL ka score badhao, phir dobara sort. Curated
-    recommend iske BAAD lagta hai, isliye curated top barkarar."""
-    boosts = get_clicked_boosts(q)
+    recommend iske BAAD lagta hai, isliye curated top barkarar.
+    boosts pehle se parallel fetch kiya hua ho to wahi use karo,
+    warna yahin fetch karo (purana raasta)."""
+    if boosts is None:
+        boosts = get_clicked_boosts(q)
     if not boosts:
         return False
     by_norm = {}
@@ -821,30 +824,53 @@ import threading as _live_threading
 _live_fetch_lock = _live_threading.Lock()
 
 
-def get_live_pages():
+def _start_live_refresh():
+    """Live pages + processed index peeche se garam karo.
+    Single-flight: ek samay par ek hi refresh thread."""
+    if _live_refreshing["on"]:
+        return
+    if _time.time() - _live_refreshing.get("at", 0.0) < 30:
+        return
+    _live_refreshing["on"] = True
+    _live_refreshing["at"] = _time.time()
+    import threading as _th
+
+    def _refresh():
+        try:
+            _live_cache["at"] = 0.0
+            pages = _fetch_live_pages()
+            _build_live_processed(pages)
+        except Exception:
+            pass
+        finally:
+            _live_refreshing["on"] = False
+    _th.Thread(target=_refresh, daemon=True).start()
+
+
+def get_live_pages(blocking: bool = True):
     now = _time.time()
     if now - _live_cache["at"] < 60:
         return _live_cache["pages"]
-    if _live_cache["pages"] and not _live_refreshing["on"]:
+    if _live_cache["pages"]:
         # Purana data turant do, peeche se fresh lao (search ruke nahi)
-        _live_refreshing["on"] = True
-        import threading as _th
-
-        def _refresh():
-            try:
-                _live_cache["at"] = 0.0
-                _fetch_live_pages()
-            finally:
-                _live_refreshing["on"] = False
-        _th.Thread(target=_refresh, daemon=True).start()
+        _start_live_refresh()
         return _live_cache["pages"]
-    # Single-flight: cold instance par kai search ek saath aayein
-    # to 22k live page ki HVALS fetch sirf ek baar ho, baaki wahi
-    # natija lein (pehle har search apni fetch chalata tha).
+    if not blocking:
+        # Cold instance par search ko 22k page ki HVALS fetch +
+        # processed-build ka intezaar mat karao (yahi pehli search
+        # ko kai second slow karta tha): static/curated result
+        # turant do, live page peeche se garam hokar agli search
+        # se jud jayenge.
+        _start_live_refresh()
+        return _live_cache["pages"]
+    # Single-flight: health/count jaise caller sahi ginati ke liye
+    # ruk sakte hain; HVALS fetch sirf ek baar ho.
     with _live_fetch_lock:
         if _time.time() - _live_cache["at"] < 60:
             return _live_cache["pages"]
-        return _fetch_live_pages()
+        pages = _fetch_live_pages()
+        _build_live_processed(pages)
+        return pages
 
 
 def _fetch_live_pages():
@@ -878,10 +904,11 @@ _live_processed = {"src": None, "items": [], "word_idx": {},
                    "trigram": {}, "vocab": [], "host_idx": {}}
 
 
-def get_live_processed():
-    """Live pages ka pehle se tayyar roop (lowercase, host, stem),
-    taaki har search me dobara hisaab na ho."""
-    pages = get_live_pages()
+def _build_live_processed(pages):
+    """Live pages ka tayyar roop banao aur atomically swap karo.
+    Ye ~0.7s ka kaam hai (22k page): search path me kabhi nahi,
+    sirf background refresh / blocking health path me chalta hai,
+    warna har 60s refresh ke baad ek search slow padti thi."""
     if _live_processed["src"] is pages:
         return _live_processed["items"]
     items = []
@@ -919,6 +946,16 @@ def get_live_processed():
                            trigram=trigram, vocab=list(word_idx),
                            host_idx=host_idx)
     return items
+
+
+def get_live_processed():
+    """Search path: kabhi block nahi. Live data tayyar ho to wahi,
+    warna purana/empty processed turant do aur background me
+    fetch+build shuru kar do (agli search se live jud jayega)."""
+    pages = get_live_pages(blocking=False)
+    if _live_processed["src"] is not pages:
+        _start_live_refresh()
+    return _live_processed["items"]
 
 
 def _live_candidates(tokens, qhost=""):
@@ -4571,6 +4608,10 @@ def _maybe_prewarm_bg():
 
 def _prewarm_run():
     try:
+        # Live pages sabse pehle peeche se garam karo: search ab
+        # inka intezaar nahi karti, isliye jitni jaldi tayyar
+        # hon utni jaldi agli search me judenge.
+        _start_live_refresh()
         _time.sleep(0.5)  # pehli asli request ko raasta do
         # Redis pool ka TLS connection pehle se bana lo, taaki
         # pehli asli search ko handshake ka wait na ho (Step A pool)
@@ -4631,6 +4672,24 @@ def search_route(request: Request, q: str = Query(..., min_length=1),
     return _etag_json(request, result, cc)
 
 def _search_uncached(q: str, limit: int = 20, country: str = ""):
+    # Click boost ka Upstash round-trip ranking hisaab ke saath
+    # parallel chalao: pehle ye search ke aakhir me serial rukta
+    # tha. Apply ke samay max 300ms intezaar, warna bina boost
+    # result do (boost agli baar cache se mil jayega).
+    _boost_box: dict = {}
+    def _fetch_boosts():
+        try:
+            _boost_box["boosts"] = get_clicked_boosts(q)
+        except Exception:
+            _boost_box["boosts"] = {}
+    import threading as _bth
+    _boost_thread = _bth.Thread(target=_fetch_boosts, daemon=True)
+    _boost_thread.start()
+
+    def _boosts_ready():
+        _boost_thread.join(timeout=0.3)
+        return _boost_box.get("boosts") or {}
+
     # NEXA Brain: spelling + intent samjho, phir search karo
     brain = understand_query(q)
     search_q = brain["corrected_query"] or q
@@ -4690,7 +4749,7 @@ def _search_uncached(q: str, limit: int = 20, country: str = ""):
             if key not in seen0:
                 seen0.add(key)
                 deduped0.append(r)
-        _boosted0 = _apply_click_boosts(deduped0, q)
+        _boosted0 = _apply_click_boosts(deduped0, q, _boosts_ready())
         results0 = _apply_recommend(_domain_diversity(deduped0, q), brain, limit)
         return {"query": q, "count": len(results0), "results": results0,
                 "corrected_query": brain["corrected_query"],
@@ -4981,7 +5040,7 @@ def _search_uncached(q: str, limit: int = 20, country: str = ""):
             if "wikipedia.org" in r["url"] and "(" in r["title"]:
                 r["score"] = round(r["score"] - 0.8, 4)
         deduped.sort(key=lambda r: (-r["score"], r["url"]))
-    _boosted = _apply_click_boosts(deduped, q)
+    _boosted = _apply_click_boosts(deduped, q, _boosts_ready())
     results = _apply_recommend(_domain_diversity(deduped, q), brain, limit)
     # Near-me: sabse upar Google Maps result — touch karte hi Maps
     # khule (app https maps link ko Maps/web me kholta hai, geo bhi
