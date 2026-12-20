@@ -154,6 +154,68 @@ TOPICS["ur"] += ["پاکستان ریلوے اسٹیشن شہر","پاکستان
 TOPICS["ar"] += ["السعودية متحف تراث موقع","السعودية سكة حديد نقل",
  "الإسلام عالم إمام تاريخ","مسجد عمارة مشهورة عالم"]
 
+# Batch 2026-12-20: India sabse zyada, phir Pakistan, Saudi/Arab, World
+# (Wikipedia 429 ke kaaran ye topics agle run me chalenge)
+TOPICS["en"] += [
+ # India: padhai, jobs, sarkari, health, paisa, khana, safar, tech, cricket
+ "Indian government job vacancy recruitment","Indian bank exam preparation",
+ "Indian railway recruitment board exam","Indian police constable recruitment",
+ "Indian army recruitment rally","Indian teacher eligibility test",
+ "Indian nursing entrance exam","Indian pharmacy diploma college",
+ "Indian ITI industrial training institute","Indian open university distance education",
+ "Indian scholarship minority student","Indian hostel mess college life",
+ "Ayushman card hospital treatment India","Indian health insurance claim",
+ "Indian diabetes thyroid treatment doctor","Indian eye hospital cataract surgery",
+ "Indian dental clinic treatment","Indian ayurveda yoga centre",
+ "PM Awas Yojana housing India","Indian LPG gas subsidy Ujjwala",
+ "Indian electricity bill payment","Indian water supply municipal corporation",
+ "Indian property registration stamp duty","Indian land record bhulekh",
+ "Indian court case status eCourts","Indian consumer complaint forum",
+ "Indian passport seva kendra appointment","Indian visa application travel",
+ "Indian train tatkal ticket booking","Indian bus transport corporation",
+ "Indian hill station Uttarakhand Himachal","Indian pilgrimage yatra temple tour",
+ "Indian wedding catering decoration","Indian birthday cake bakery shop",
+ "Indian biryani kebab restaurant dish","Indian chaat street food vendor",
+ "Indian mango fruit variety season","Indian vegetable market price mandi",
+ "Indian gold jewellery design price","Indian saree lehenga fashion design",
+ "Indian mobile recharge plan Jio Airtel","Indian broadband wifi internet plan",
+ "Indian laptop computer shop price","Indian online course coding class",
+ "Indian AI startup technology company","Indian gaming esports player team",
+ "Indian cricket academy coaching","Indian IPL auction player price",
+ "Indian women football hockey player","Indian para athlete Paralympics",
+ "Indian film shooting location studio","Indian OTT web series actor",
+ # Pakistan
+ "Pakistan government job vacancy","Pakistan board exam result education",
+ "Pakistan health card hospital treatment","Pakistan electricity bill payment",
+ "Pakistan property plot housing society","Pakistan train ticket booking railway",
+ "Pakistani biryani karahi food dish","Pakistan mobile package Jazz Zong",
+ "Pakistan cricket academy player","Pakistani film cinema actor",
+ # Saudi / Arab / Islam
+ "Saudi Arabia work visa iqama transfer","Saudi Arabia driving licence test",
+ "Saudi Arabia rent apartment Riyadh Jeddah","Saudi Arabia school admission education",
+ "Saudi Arabia health insurance hospital","Saudi Arabia gold price market",
+ "Saudi Arabia Hajj Umrah visa package","Islamic dua for health rizq success",
+ "Quran memorization hifz learning","Arabic speaking learning course",
+ # World useful
+ "AI video generator editing tool","AI photo editor background remover",
+ "free online translator language tool","resume builder job application tips",
+ "online earning freelancing skill","healthy breakfast recipe weight loss",
+ "home remedy cough cold fever","smartphone battery charging tips",
+ "video editing CapCut tutorial","YouTube Shorts growth tips creator",
+]
+TOPICS["hi"] += ["भारत सरकारी नौकरी भर्ती","भारत बैंक परीक्षा तैयारी",
+ "भारत आयुष्मान कार्ड अस्पताल","भारत पीएम आवास योजना",
+ "भारत बिजली बिल भुगतान","भारत भूमि रिकॉर्ड भूलेख",
+ "भारत ट्रेन तत्काल टिकट","भारत पहाड़ी पर्यटन यात्रा",
+ "भारत बिरयानी खाना रेसिपी","भारत मोबाइल रिचार्ज प्लान",
+ "भारत ऑनलाइन कोर्स पढ़ाई","भारत क्रिकेट अकादमी खिलाड़ी"]
+TOPICS["ur"] += ["پاکستان سرکاری نوکری بھرتی","پاکستان بورڈ امتحان نتیجہ",
+ "پاکستان ہیلتھ کارڈ ہسپتال","پاکستان بجلی بل ادائیگی",
+ "پاکستان بریانی کھانا ترکیب","اسلامی دعا صحت رزق"]
+TOPICS["ar"] += ["السعودية تأشيرة عمل إقامة","السعودية رخصة قيادة اختبار",
+ "السعودية إيجار شقة الرياض","السعودية تأمين صحي مستشفى",
+ "الحج العمرة تأشيرة باقة","دعاء الصحة الرزق النجاح"]
+
 def api(lang,params):
     params={**params,"format":"json","formatversion":"2"}
     url=f"https://{lang}.wikipedia.org/w/api.php?"+urllib.parse.urlencode(params)
