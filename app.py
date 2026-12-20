@@ -5800,7 +5800,9 @@ def search(q: str = "", limit: int = 20, country: str = "",
     if _loc_cards:
         _loc_urls = {c["url"] for c in _loc_cards}
         _rest = [r for r in result.get("results", [])
-                 if r.get("url") not in _loc_urls]
+                 if r.get("url") not in _loc_urls
+                 and not str(r.get("title", "")).startswith(
+                     ("See nearby places", "Google Maps me paas"))]
         result["results"] = _loc_cards + _rest
         result["count"] = len(result["results"])
         result["location_cards"] = len(_loc_cards)
