@@ -4538,6 +4538,342 @@ def trending():
                  "s-maxage=60, stale-while-revalidate=120"})
 
 
+
+# ---- Web fallback: apna index pehle, kamzor ho to bahar ke results ----
+# User rule (2026-12-20): jo apne search engine me nahi hai wo
+# dusre search engine se aaye, apna result hamesha pehle, aur
+# kaam ke naye page apne aap index me jud jayein taaki engine
+# bada ho. Pehle normal search sirf apna index deti thi (phone
+# fallback sirf server fail/khaali par chalta tha), isliye
+# kamzor query par 40 alag-alag own result aa jate the.
+_WEB_FB_CACHE: dict = {}
+_WEB_FB_TTL = 1800
+_WEB_BLOCK_TERMS = (
+    "torrent", "pirated", "pirate bay", "1win", "bet365",
+    "betting", "casino", "stake.com", "dream11", "mod apk",
+    "modded apk", "happymod", "lucky patcher", "cracked apk",
+    "free movie download", "watch free movies online hd",
+)
+_WEB_BLOCK_HOSTS = ("duckduckgo.com", "bing.com", "startpage.com",
+                    "google.com", "search.yahoo.com")
+_WEB_STOP = {
+    "kya", "hai", "hain", "kaise", "kon", "kaun", "kab", "kahan",
+    "kyun", "mein", "ka", "ki", "ke", "ko", "se", "aur", "bhi",
+    "nahi", "mera", "meri", "mujhe", "tum", "aap", "the", "a",
+    "an", "of", "to", "in", "on", "for", "and", "is", "are",
+    "how", "what", "where", "when", "why", "who", "best",
+}
+
+
+def _web_tokens(q: str) -> list:
+    return [t for t in dict.fromkeys(tokenize(q))
+            if len(t) > 2 and t not in _WEB_STOP]
+
+
+def _result_hits(r: dict, tokens: list) -> int:
+    hay = (str(r.get("title", "")) + " " +
+           str(r.get("snippet", "")) + " " +
+           str(r.get("url", ""))).lower()
+    return sum(1 for t in tokens if t in hay)
+
+
+def _web_blocked(title: str, url: str) -> bool:
+    host, _p = _host_path(url)
+    if any(host == h or host.endswith("." + h)
+           for h in _WEB_BLOCK_HOSTS):
+        return True
+    hay = (title + " " + url).lower()
+    return any(term in hay for term in _WEB_BLOCK_TERMS)
+
+
+def _strip_html(s: str) -> str:
+    import html as _html
+    s = re.sub(r"(?is)<(script|style)[^>]*>.*?</\1>", " ", s or "")
+    s = re.sub(r"<[^>]+>", " ", s)
+    return _WS_RE.sub(" ", _html.unescape(s)).strip()
+
+
+def _web_fetch(url: str, timeout: float = 3.0) -> str:
+    import urllib.request
+    req = urllib.request.Request(url, headers={
+        "User-Agent": ("Mozilla/5.0 (Linux; Android 14) "
+                       "AppleWebKit/537.36 (KHTML, like Gecko) "
+                       "Chrome/124.0 Mobile Safari/537.36"),
+        "Accept-Language": "en-US,en;q=0.9,hi;q=0.8",
+    })
+    with urllib.request.urlopen(req, timeout=timeout) as res:
+        return res.read(900_000).decode("utf-8", "replace")
+
+
+def _web_from_ddg(q: str) -> list:
+    import urllib.parse
+    out = []
+    html = _web_fetch("https://html.duckduckgo.com/html/?q=" +
+                      urllib.parse.quote_plus(q))
+    pat = re.compile(
+        r'<a[^>]+class="result__a"[^>]+href="([^"]+)"[^>]*>'
+        r'([\s\S]*?)</a>[\s\S]*?'
+        r'(?:<a[^>]+class="result__snippet"[^>]*>([\s\S]*?)</a>)?')
+    for m in pat.finditer(html):
+        if len(out) >= 15:
+            break
+        url = m.group(1).replace("&amp;", "&")
+        uddg = re.search(r"[?&]uddg=([^&]+)", url)
+        if uddg:
+            url = urllib.parse.unquote(uddg.group(1))
+        if url.startswith("//"):
+            url = "https:" + url
+        if url.startswith("http"):
+            out.append({"title": _strip_html(m.group(2)),
+                        "url": url,
+                        "snippet": _strip_html(m.group(3) or "")})
+    return out
+
+
+def _web_from_bing(q: str) -> list:
+    import base64
+    import urllib.parse
+    out = []
+    # RSS pehle: halka hai aur format pakka hai. HTML markup
+    # baar-baar badalta hai (mobile par b_algoheader, desktop
+    # par h2>a), isliye dono parser backup me hain.
+    try:
+        xml = _web_fetch(
+            "https://www.bing.com/search?format=rss&count=15&q=" +
+            urllib.parse.quote_plus(q))
+        for m in re.finditer(
+                r"<item><title>(.*?)</title><link>(.*?)</link>"
+                r"<description>(.*?)</description>", xml, re.S):
+            if len(out) >= 15:
+                break
+            url = _strip_html(m.group(2))
+            if url.startswith("http"):
+                out.append({"title": _strip_html(m.group(1)),
+                            "url": url,
+                            "snippet": _strip_html(m.group(3))})
+        if out:
+            return out
+    except Exception:
+        pass
+    html = _web_fetch(
+        "https://www.bing.com/search?count=15&mkt=en-US&q=" +
+        urllib.parse.quote_plus(q))
+    for block in html.split('<li class="b_algo"')[1:]:
+        if len(out) >= 15:
+            break
+        link = (re.search(
+                    r'b_algoheader"><a[^>]+href="([^"]+)"[^>]*>'
+                    r"<h2>([\s\S]*?)</h2>", block)
+                or re.search(
+                    r'<h2[^>]*>\s*<a[^>]+href="([^"]+)"[^>]*>'
+                    r"([\s\S]*?)</a>", block))
+        if not link:
+            continue
+        url = link.group(1).replace("&amp;", "&")
+        enc = re.search(r"[?&]u=a1([^&]+)", url)
+        if enc:
+            try:
+                b64 = enc.group(1).replace("-", "+").replace("_", "/")
+                b64 += "=" * (-len(b64) % 4)
+                url = base64.b64decode(b64).decode("utf-8", "replace")
+            except Exception:
+                pass
+        snip = re.search(r"<p[^>]*>([\s\S]*?)</p>", block)
+        if url.startswith("http"):
+            out.append({"title": _strip_html(link.group(2)),
+                        "url": url,
+                        "snippet": _strip_html(
+                            snip.group(1) if snip else "")})
+    return out
+
+
+def _web_from_ddg_lite(q: str) -> list:
+    import urllib.parse
+    out = []
+    html = _web_fetch("https://lite.duckduckgo.com/lite/?q=" +
+                      urllib.parse.quote_plus(q))
+    link_re = re.compile(
+        r"<a[^>]+href=['\"]([^'\"]+)['\"][^>]*"
+        r"class=['\"][^'\"]*result-link[^'\"]*['\"][^>]*>"
+        r"([\s\S]*?)</a>")
+    snips = re.findall(
+        r"<td[^>]*class=['\"][^'\"]*result-snippet[^'\"]*['\"]"
+        r"[^>]*>([\s\S]*?)</td>", html)
+    for i, m in enumerate(link_re.finditer(html)):
+        if len(out) >= 15:
+            break
+        url = m.group(1).replace("&amp;", "&")
+        uddg = re.search(r"[?&]uddg=([^&]+)", url)
+        if uddg:
+            url = urllib.parse.unquote(uddg.group(1))
+        if url.startswith("//"):
+            url = "https:" + url
+        if url.startswith("http"):
+            out.append({"title": _strip_html(m.group(2)),
+                        "url": url,
+                        "snippet": _strip_html(
+                            snips[i] if i < len(snips) else "")})
+    return out
+
+
+def _web_from_wikipedia(q: str) -> list:
+    import urllib.parse
+    out = []
+    data = json.loads(_web_fetch(
+        "https://en.wikipedia.org/w/api.php?action=query"
+        "&list=search&format=json&srlimit=10&srsearch=" +
+        urllib.parse.quote_plus(q)))
+    for r in (data.get("query") or {}).get("search") or []:
+        title = str(r.get("title", "")).strip()
+        if title:
+            out.append({
+                "title": title,
+                "url": "https://en.wikipedia.org/wiki/" +
+                       urllib.parse.quote(title.replace(" ", "_")),
+                "snippet": _strip_html(str(r.get("snippet", "")))})
+    return out
+
+
+def _fetch_web_results(q: str, tokens: list) -> list:
+    """Public web sources parallel; har source fail ho sakta hai,
+    jo aaye wahi, relevance + blocklist + dedupe ke baad."""
+    key = _WS_RE.sub(" ", q.strip().lower())
+    hit = _WEB_FB_CACHE.get(key)
+    if hit and _time.time() - hit[0] < _WEB_FB_TTL:
+        return [dict(r) for r in hit[1]]
+    import threading as _th
+    buckets: dict = {}
+
+    def _run(name, fn):
+        try:
+            buckets[name] = fn(q)
+        except Exception:
+            buckets[name] = []
+
+    threads = [_th.Thread(target=_run, args=(n, f), daemon=True)
+               for n, f in (("ddg", _web_from_ddg),
+                            ("lite", _web_from_ddg_lite),
+                            ("bing", _web_from_bing),
+                            ("wiki", _web_from_wikipedia))]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=3.5)
+    need = min(2, len(tokens)) if tokens else 0
+    out, seen = [], set()
+    for name in ("ddg", "lite", "bing", "wiki"):
+        for r in buckets.get(name) or []:
+            title = str(r.get("title", "")).strip()[:200]
+            url = str(r.get("url", "")).strip()
+            snippet = str(r.get("snippet", "")).strip()[:300]
+            if len(title) < 3 or not url.startswith("http"):
+                continue
+            if _web_blocked(title, url):
+                continue
+            cand = {"title": title, "url": url, "snippet": snippet,
+                    "score": 0.1, "own": False}
+            if tokens and _result_hits(cand, tokens) < need:
+                continue
+            k = _norm_url_key(url)
+            if k in seen:
+                continue
+            seen.add(k)
+            out.append(cand)
+            if len(out) >= 20:
+                break
+    if len(_WEB_FB_CACHE) >= 500:
+        _WEB_FB_CACHE.pop(next(iter(_WEB_FB_CACHE)), None)
+    _WEB_FB_CACHE[key] = (_time.time(), [dict(r) for r in out])
+    return out
+
+
+def _auto_add_web_pages(web: list, own: list) -> None:
+    """Kaam ke naye web page peeche se index me jodo (dedupe,
+    pirated/betting/modded kabhi nahi). Search ruke nahi."""
+    own_keys = {_norm_url_key(str(r.get("url", ""))) for r in own}
+    items, seen = [], set()
+    for r in web[:15]:
+        url = str(r.get("url", "")).strip()
+        title = str(r.get("title", "")).strip()
+        k = _norm_url_key(url)
+        if (not url.startswith("http") or len(title) < 3
+                or k in own_keys or k in seen
+                or _web_blocked(title, url)):
+            continue
+        seen.add(k)
+        items.append({"title": title[:200], "url": url,
+                      "snippet": str(r.get("snippet", ""))[:500]})
+    if not items:
+        return
+
+    def _save():
+        try:
+            save_live_pages(items)
+            # Naye page agli search se jud jayein: live refresh
+            # ki 30s throttle hata kar peeche se garam karo.
+            _live_refreshing["at"] = 0.0
+            _start_live_refresh()
+        except Exception:
+            pass
+
+    import threading as _th
+    _th.Thread(target=_save, daemon=True).start()
+
+
+def _maybe_web_fallback(q: str, result: dict, limit: int) -> dict:
+    """Own results kamzor hon to web results merge karo.
+    Order hamesha: apne (relevant) pehle, phir web, phir baaki
+    apne. Mazboot own search par web fetch bilkul nahi (speed)."""
+    if os.environ.get("NEXA_WEB_FALLBACK", "1") == "0":
+        return result
+    if _query_domain(q):
+        return result
+    if "near_me" in (result.get("intent") or []):
+        return result
+    own = list(result.get("results") or [])
+    web_q = str(result.get("corrected_query") or q).strip() or q
+    tokens = _web_tokens(web_q)
+    if not tokens:
+        return result
+    top = own[:10]
+    covered = {t for t in tokens
+               if any(t in (str(r.get("title", "")) + " " +
+                            str(r.get("snippet", "")) + " " +
+                            str(r.get("url", ""))).lower()
+                      for r in top)}
+    coverage = len(covered) / len(tokens)
+    weak = len(own) < 8 or coverage < 0.5
+    if not weak:
+        return result
+    try:
+        web = _fetch_web_results(web_q, tokens)
+    except Exception:
+        web = []
+    if not web:
+        return result
+    own_keys = {_norm_url_key(str(r.get("url", ""))) for r in own}
+    web = [r for r in web
+           if _norm_url_key(r["url"]) not in own_keys
+           and not _web_blocked(str(r.get("title", "")),
+                                str(r.get("url", "")))]
+    if not web:
+        return result
+    relevant_own = [r for r in own if _result_hits(r, tokens) >= 1]
+    head = relevant_own[:10] if relevant_own else own[:3]
+    head_keys = {_norm_url_key(str(r.get("url", ""))) for r in head}
+    rest_own = [r for r in own
+                if _norm_url_key(str(r.get("url", "")))
+                not in head_keys]
+    merged = (head + web + rest_own)[:limit]
+    result = dict(result)
+    result["results"] = merged
+    result["count"] = len(merged)
+    result["web_fallback"] = True
+    result["own_count"] = sum(1 for r in merged if r.get("own"))
+    _auto_add_web_pages(web, own)
+    return result
+
+
 SEARCH_CACHE: dict = {}  # key -> (time, ttl, result)
 _SEARCH_CACHE_MAX = 5000
 _SEARCH_CACHE_VERSION = [0]  # ingest par badhta hai: purani entry bekaar
@@ -4560,6 +4896,7 @@ def search(q: str = "", limit: int = 20, country: str = "",
         SEARCH_CACHE[cache_key] = SEARCH_CACHE.pop(cache_key)
         return hit[2]
     result = _search_uncached(q, limit, country.lower())
+    result = _maybe_web_fallback(q, result, limit)
     # Ek hi round trip me render ka sab kuch: har result par
     # title/url/snippet/score/own pakka (purana app extra field
     # ignore karta hai, naya app own badge isi se lagata hai)
