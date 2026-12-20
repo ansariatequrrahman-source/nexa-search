@@ -5041,6 +5041,331 @@ _SEARCH_CACHE_MAX = 5000
 _SEARCH_CACHE_VERSION = [0]  # ingest par badhta hai: purani entry bekaar
 
 
+
+# ---- Currency converter card (Google jaisa, server-side) ----
+# "1 sar to inr", "100 riyal kitne rupee", "dollar ka rate" par
+# live rate sabse upar. Free source: open.er-api.com (bina key,
+# roz update). Purana app bhi bina naye version ke dikhayega:
+# search result card + AI instant jawab dono yahi se aate hain.
+_CURRENCIES = {
+    "SAR": ("Saudi Riyal", ["sar", "saudi riyal", "riyal", "rial"]),
+    "INR": ("Indian Rupee", ["inr", "indian rupee", "rupee", "rupees",
+                             "rupya", "rupaye", "rs"]),
+    "PKR": ("Pakistani Rupee", ["pkr", "pakistani rupee", "pak rupee"]),
+    "USD": ("US Dollar", ["usd", "us dollar", "dollar", "dollars"]),
+    "AED": ("UAE Dirham", ["aed", "dirham", "uae dirham", "dubai dirham"]),
+    "EUR": ("Euro", ["eur", "euro", "euros"]),
+    "GBP": ("British Pound", ["gbp", "pound", "pounds", "british pound"]),
+    "BDT": ("Bangladeshi Taka", ["bdt", "taka", "bangladeshi taka"]),
+    "QAR": ("Qatari Riyal", ["qar", "qatari riyal", "qatar riyal"]),
+    "KWD": ("Kuwaiti Dinar", ["kwd", "kuwaiti dinar", "kuwait dinar"]),
+    "OMR": ("Omani Rial", ["omr", "omani rial", "oman rial"]),
+    "BHD": ("Bahraini Dinar", ["bhd", "bahraini dinar", "bahrain dinar"]),
+    "JPY": ("Japanese Yen", ["jpy", "yen", "japanese yen"]),
+    "CNY": ("Chinese Yuan", ["cny", "yuan", "chinese yuan"]),
+    "AUD": ("Australian Dollar", ["aud", "australian dollar"]),
+    "CAD": ("Canadian Dollar", ["cad", "canadian dollar"]),
+    "NPR": ("Nepalese Rupee", ["npr", "nepali rupee", "nepal rupee"]),
+    "LKR": ("Sri Lankan Rupee", ["lkr", "sri lankan rupee"]),
+    "EGP": ("Egyptian Pound", ["egp", "egyptian pound"]),
+    "TRY": ("Turkish Lira", ["try", "lira", "turkish lira"]),
+    "SGD": ("Singapore Dollar", ["sgd", "singapore dollar"]),
+    "MYR": ("Malaysian Ringgit", ["myr", "ringgit", "malaysian ringgit"]),
+    "IDR": ("Indonesian Rupiah", ["idr", "rupiah", "indonesian rupiah"]),
+    "PHP": ("Philippine Peso", ["php", "peso", "philippine peso"]),
+    "KRW": ("South Korean Won", ["krw", "won", "korean won"]),
+    "RUB": ("Russian Ruble", ["rub", "ruble", "russian ruble"]),
+    "ZAR": ("South African Rand", ["zar", "rand", "south african rand"]),
+    "CHF": ("Swiss Franc", ["chf", "swiss franc", "franc"]),
+    "NZD": ("New Zealand Dollar", ["nzd", "new zealand dollar"]),
+}
+# Duniya ki saari currency (166 code, free source wali list)
+_ALL_CURRENCY_NAMES = {
+    "AED": "UAE Dirham",
+    "AFN": "Afghan Afghani",
+    "ALL": "Albanian Lek",
+    "AMD": "Armenian Dram",
+    "ANG": "Netherlands Antillean Guilder",
+    "AOA": "Angolan Kwanza",
+    "ARS": "Argentine Peso",
+    "AUD": "Australian Dollar",
+    "AWG": "Aruban Florin",
+    "AZN": "Azerbaijani Manat",
+    "BAM": "Bosnia-Herzegovina Mark",
+    "BBD": "Barbadian Dollar",
+    "BDT": "Bangladeshi Taka",
+    "BGN": "Bulgarian Lev",
+    "BHD": "Bahraini Dinar",
+    "BIF": "Burundian Franc",
+    "BMD": "Bermudian Dollar",
+    "BND": "Brunei Dollar",
+    "BOB": "Bolivian Boliviano",
+    "BRL": "Brazilian Real",
+    "BSD": "Bahamian Dollar",
+    "BTN": "Bhutanese Ngultrum",
+    "BWP": "Botswanan Pula",
+    "BYN": "Belarusian Ruble",
+    "BZD": "Belize Dollar",
+    "CAD": "Canadian Dollar",
+    "CDF": "Congolese Franc",
+    "CHF": "Swiss Franc",
+    "CLF": "Chilean Unit of Account",
+    "CLP": "Chilean Peso",
+    "CNH": "Chinese Yuan (Offshore)",
+    "CNY": "Chinese Yuan",
+    "COP": "Colombian Peso",
+    "CRC": "Costa Rican Colon",
+    "CUP": "Cuban Peso",
+    "CVE": "Cape Verdean Escudo",
+    "CZK": "Czech Koruna",
+    "DJF": "Djiboutian Franc",
+    "DKK": "Danish Krone",
+    "DOP": "Dominican Peso",
+    "DZD": "Algerian Dinar",
+    "EGP": "Egyptian Pound",
+    "ERN": "Eritrean Nakfa",
+    "ETB": "Ethiopian Birr",
+    "EUR": "Euro",
+    "FJD": "Fijian Dollar",
+    "FKP": "Falkland Islands Pound",
+    "FOK": "Faroese Krona",
+    "GBP": "British Pound",
+    "GEL": "Georgian Lari",
+    "GGP": "Guernsey Pound",
+    "GHS": "Ghanaian Cedi",
+    "GIP": "Gibraltar Pound",
+    "GMD": "Gambian Dalasi",
+    "GNF": "Guinean Franc",
+    "GTQ": "Guatemalan Quetzal",
+    "GYD": "Guyanese Dollar",
+    "HKD": "Hong Kong Dollar",
+    "HNL": "Honduran Lempira",
+    "HRK": "Croatian Kuna",
+    "HTG": "Haitian Gourde",
+    "HUF": "Hungarian Forint",
+    "IDR": "Indonesian Rupiah",
+    "ILS": "Israeli Shekel",
+    "IMP": "Isle of Man Pound",
+    "INR": "Indian Rupee",
+    "IQD": "Iraqi Dinar",
+    "IRR": "Iranian Rial",
+    "ISK": "Icelandic Krona",
+    "JEP": "Jersey Pound",
+    "JMD": "Jamaican Dollar",
+    "JOD": "Jordanian Dinar",
+    "JPY": "Japanese Yen",
+    "KES": "Kenyan Shilling",
+    "KGS": "Kyrgyzstani Som",
+    "KHR": "Cambodian Riel",
+    "KID": "Kiribati Dollar",
+    "KMF": "Comorian Franc",
+    "KRW": "South Korean Won",
+    "KWD": "Kuwaiti Dinar",
+    "KYD": "Cayman Islands Dollar",
+    "KZT": "Kazakhstani Tenge",
+    "LAK": "Laotian Kip",
+    "LBP": "Lebanese Pound",
+    "LKR": "Sri Lankan Rupee",
+    "LRD": "Liberian Dollar",
+    "LSL": "Lesotho Loti",
+    "LYD": "Libyan Dinar",
+    "MAD": "Moroccan Dirham",
+    "MDL": "Moldovan Leu",
+    "MGA": "Malagasy Ariary",
+    "MKD": "Macedonian Denar",
+    "MMK": "Myanmar Kyat",
+    "MNT": "Mongolian Tugrik",
+    "MOP": "Macanese Pataca",
+    "MRU": "Mauritanian Ouguiya",
+    "MUR": "Mauritian Rupee",
+    "MVR": "Maldivian Rufiyaa",
+    "MWK": "Malawian Kwacha",
+    "MXN": "Mexican Peso",
+    "MYR": "Malaysian Ringgit",
+    "MZN": "Mozambican Metical",
+    "NAD": "Namibian Dollar",
+    "NGN": "Nigerian Naira",
+    "NIO": "Nicaraguan Cordoba",
+    "NOK": "Norwegian Krone",
+    "NPR": "Nepalese Rupee",
+    "NZD": "New Zealand Dollar",
+    "OMR": "Omani Rial",
+    "PAB": "Panamanian Balboa",
+    "PEN": "Peruvian Sol",
+    "PGK": "Papua New Guinean Kina",
+    "PHP": "Philippine Peso",
+    "PKR": "Pakistani Rupee",
+    "PLN": "Polish Zloty",
+    "PYG": "Paraguayan Guarani",
+    "QAR": "Qatari Riyal",
+    "RON": "Romanian Leu",
+    "RSD": "Serbian Dinar",
+    "RUB": "Russian Ruble",
+    "RWF": "Rwandan Franc",
+    "SAR": "Saudi Riyal",
+    "SBD": "Solomon Islands Dollar",
+    "SCR": "Seychellois Rupee",
+    "SDG": "Sudanese Pound",
+    "SEK": "Swedish Krona",
+    "SGD": "Singapore Dollar",
+    "SHP": "Saint Helena Pound",
+    "SLE": "Sierra Leonean Leone",
+    "SLL": "Sierra Leonean Leone",
+    "SOS": "Somali Shilling",
+    "SRD": "Surinamese Dollar",
+    "SSP": "South Sudanese Pound",
+    "STN": "Sao Tome Dobra",
+    "SYP": "Syrian Pound",
+    "SZL": "Swazi Lilangeni",
+    "THB": "Thai Baht",
+    "TJS": "Tajikistani Somoni",
+    "TMT": "Turkmenistani Manat",
+    "TND": "Tunisian Dinar",
+    "TOP": "Tongan Paanga",
+    "TRY": "Turkish Lira",
+    "TTD": "Trinidad and Tobago Dollar",
+    "TVD": "Tuvaluan Dollar",
+    "TWD": "Taiwan Dollar",
+    "TZS": "Tanzanian Shilling",
+    "UAH": "Ukrainian Hryvnia",
+    "UGX": "Ugandan Shilling",
+    "USD": "US Dollar",
+    "UYU": "Uruguayan Peso",
+    "UZS": "Uzbekistani Som",
+    "VES": "Venezuelan Bolivar",
+    "VND": "Vietnamese Dong",
+    "VUV": "Vanuatu Vatu",
+    "WST": "Samoan Tala",
+    "XAF": "Central African Franc",
+    "XCD": "East Caribbean Dollar",
+    "XCG": "Caribbean Guilder",
+    "XDR": "Special Drawing Rights",
+    "XOF": "West African Franc",
+    "XPF": "CFP Franc",
+    "YER": "Yemeni Rial",
+    "ZAR": "South African Rand",
+    "ZMW": "Zambian Kwacha",
+    "ZWG": "Zimbabwe Gold",
+    "ZWL": "Zimbabwean Dollar",
+}
+_CUR_CODE_ALIAS_SKIP = ['ALL', 'ANG', 'AWG', 'BAM', 'BBD', 'BIF', 'BMD', 'BND', 'BOB', 'BSD', 'BTN', 'BWP', 'BYN', 'BZD', 'CDF', 'CLF', 'COP', 'CRC', 'CUP', 'CVE', 'DJF', 'DOP', 'ERN', 'FKP', 'FOK', 'GEL', 'GGP', 'GIP', 'GMD', 'GNF', 'GTQ', 'GYD', 'HNL', 'HRK', 'HTG', 'IMP', 'JEP', 'KID', 'KMF', 'KYD', 'LAK', 'LRD', 'LSL', 'MAD', 'MDL', 'MGA', 'MKD', 'MMK', 'MNT', 'MOP', 'MRU', 'MUR', 'MVR', 'MWK', 'MZN', 'NAD', 'NGN', 'NIO', 'PAB', 'PEN', 'PGK', 'PYG', 'RON', 'RSD', 'RWF', 'SBD', 'SCR', 'SDG', 'SHP', 'SLE', 'SLL', 'SOS', 'SRD', 'SSP', 'STN', 'SZL', 'TJS', 'TMT', 'TOP', 'TRY', 'TTD', 'TVD', 'TZS', 'UGX', 'UYU', 'UZS', 'VES', 'VUV', 'WST', 'XAF', 'XCD', 'XCG', 'XDR', 'XOF', 'XPF', 'YER', 'ZMW', 'ZWG', 'ZWL']
+for _code, _name in _ALL_CURRENCY_NAMES.items():
+    if _code not in _CURRENCIES:
+        _CURRENCIES[_code] = (_name, [] if _code in
+                              _CUR_CODE_ALIAS_SKIP else
+                              [_code.lower()])
+_CUR_ALIAS = {}
+for _code, (_name, _aliases) in _CURRENCIES.items():
+    for _a in _aliases:
+        _CUR_ALIAS.setdefault(_a, _code)
+# Lamba alias pehle, taaki "saudi riyal" "riyal" se pehle mile
+_CUR_ALIASES_SORTED = sorted(_CUR_ALIAS, key=len, reverse=True)
+_cur_cache = {}  # base -> (time, rates dict, updated str)
+
+def _parse_currency_query(q: str):
+    """(amount, from_code, to_code) ya None. Sirf saaf currency
+    sawal par chale, aam search kabhi na bigde."""
+    ql = " " + re.sub(r"[^a-z0-9. ]+", " ", q.strip().lower()) + " "
+    ql = re.sub(r"\s+", " ", ql)
+    found = []  # (pos, code)
+    taken = []
+    for alias in _CUR_ALIASES_SORTED:
+        for m in re.finditer(r"(?<![a-z])" + re.escape(alias) +
+                             r"(?![a-z])", ql):
+            if any(m.start() < e and m.end() > st for st, e in taken):
+                continue
+            taken.append((m.start(), m.end()))
+            found.append((m.start(), _CUR_ALIAS[alias]))
+    if not found:
+        return None
+    found.sort()
+    codes = []
+    for _pos, code in found:
+        if code not in codes:
+            codes.append(code)
+    amount = 1.0
+    m = re.search(r"(\d+(?:\.\d+)?)", ql)
+    if m:
+        try:
+            amount = float(m.group(1))
+        except Exception:
+            amount = 1.0
+    if amount <= 0 or amount > 1e9:
+        amount = 1.0
+    if len(codes) >= 2:
+        return amount, codes[0], codes[1]
+    # Ek hi currency: sirf rate wala sawal ho to default jodi
+    if re.search(r"\b(rate|price|kitna|kitne|bhav|value|convert|"
+                 r"exchange|aaj ka|today)\b", ql):
+        frm = codes[0]
+        to = "INR" if frm != "INR" else "SAR"
+        return amount, frm, to
+    return None
+
+def _currency_rate(frm: str, to: str):
+    """(rate, updated) ya (None, ""). 1 ghante cache, free API."""
+    now = _time.time()
+    hit = _cur_cache.get(frm)
+    if hit and now - hit[0] < 3600 and to in hit[1]:
+        return hit[1][to], hit[2]
+    try:
+        req = _urlreq.Request(
+            "https://open.er-api.com/v6/latest/" + frm,
+            headers={"User-Agent": "NEXA-SEARCH/1.0"})
+        with _urlreq.urlopen(req, timeout=4) as resp:
+            data = json.loads(resp.read().decode("utf-8", "ignore"))
+        rates = data.get("rates") or {}
+        if data.get("result") != "success" or to not in rates:
+            return None, ""
+        updated = str(data.get("time_last_update_utc") or "")[:16]
+        _cur_cache[frm] = (now, rates, updated)
+        return float(rates[to]), updated
+    except Exception:
+        if hit and to in hit[1]:  # purana rate, khaali se behtar
+            return hit[1][to], hit[2]
+        return None, ""
+
+def _fmt_money(v: float) -> str:
+    if v == int(v) and abs(v) < 1e12:
+        return f"{int(v):,}"
+    if v >= 100:
+        return f"{v:,.2f}"
+    if v >= 1:
+        return f"{v:,.2f}".rstrip("0").rstrip(".") \
+            if "." in f"{v:,.2f}" else f"{v:,.2f}"
+    return f"{v:.4f}".rstrip("0").rstrip(".")
+
+def _currency_card(q: str):
+    """Search result card dict ya None."""
+    parsed = _parse_currency_query(q)
+    if not parsed:
+        return None
+    amount, frm, to = parsed
+    if frm == to:
+        return None
+    rate, updated = _currency_rate(frm, to)
+    if not rate:
+        return None
+    result = amount * rate
+    fname, tname = _CURRENCIES[frm][0], _CURRENCIES[to][0]
+    snip = (f"{_fmt_money(amount)} {fname} = {_fmt_money(result)} "
+            f"{tname} \u00b7 1 {frm} = {_fmt_money(rate)} {to} \u00b7 "
+            f"100 {frm} = {_fmt_money(100 * rate)} {to} \u00b7 "
+            f"1000 {frm} = {_fmt_money(1000 * rate)} {to}")
+    if updated:
+        snip += f" \u00b7 Rate: {updated}"
+    return {
+        "title": f"{_fmt_money(amount)} {frm} = "
+                 f"{_fmt_money(result)} {to} \u2014 {fname} to {tname}",
+        "url": ("https://www.xe.com/currencyconverter/convert/"
+                f"?Amount={amount:g}&From={frm}&To={to}"),
+        "snippet": snip, "score": 9999, "own": True,
+        "currency": {"amount": amount, "from": frm, "to": to,
+                     "from_name": fname, "to_name": tname,
+                     "rate": rate, "result": result,
+                     "updated": updated},
+    }
+
 def search(q: str = "", limit: int = 20, country: str = "",
            lang: str = ""):
     """Internal + route dono ke liye: dict return karta hai.
@@ -5059,6 +5384,13 @@ def search(q: str = "", limit: int = 20, country: str = "",
         return hit[2]
     result = _search_uncached(q, limit, country.lower())
     result = _maybe_web_fallback(q, result, limit)
+    _cur = _currency_card(q)
+    if _cur:
+        _rest = [r for r in result.get("results", [])
+                 if r.get("url") != _cur["url"]]
+        result["results"] = [_cur] + _rest
+        result["count"] = len(result["results"])
+        result["currency"] = _cur["currency"]
     # Ek hi round trip me render ka sab kuch: har result par
     # title/url/snippet/score/own pakka (purana app extra field
     # ignore karta hai, naya app own badge isi se lagata hai)
@@ -5071,6 +5403,8 @@ def search(q: str = "", limit: int = 20, country: str = "",
     ttl, _cc = _search_cache_policy(q, result.get("count", -1))
     if result.get("click_boosted"):
         ttl = min(ttl, 60)  # click boost CDN/memory me na atke
+    if result.get("currency"):
+        ttl = min(ttl, 3600)  # rate roz badalta hai
     while len(SEARCH_CACHE) >= _SEARCH_CACHE_MAX:
         SEARCH_CACHE.pop(next(iter(SEARCH_CACHE)), None)
     SEARCH_CACHE[cache_key] = (_time.time(), ttl, result)
@@ -5748,6 +6082,22 @@ def _instant_answer(q: str, lang: str):
         except Exception:
             pass
 
+    # Currency: "1 sar to inr" par live rate turant
+    _cur = _currency_card(q)
+    if _cur:
+        c = _cur["currency"]
+        lines = [
+            f"{_fmt_money(c['amount'])} {c['from_name']} = "
+            f"{_fmt_money(c['result'])} {c['to_name']}",
+            f"1 {c['from']} = {_fmt_money(c['rate'])} {c['to']} \u00b7 "
+            f"100 {c['from']} = {_fmt_money(100 * c['rate'])} {c['to']} "
+            f"\u00b7 1000 {c['from']} = "
+            f"{_fmt_money(1000 * c['rate'])} {c['to']}",
+        ]
+        if c["updated"]:
+            lines.append(f"Rate: {c['updated']}")
+        return "\n".join(lines)
+
     # Salaam / haal-chaal
     if ql in ("hi", "hello", "hey", "assalamualaikum",
               "assalamu alaikum", "salam", "नमस्ते", "السلام عليكم"):
@@ -5782,6 +6132,31 @@ def _instant_answer(q: str, lang: str):
                 }.get(L, "I was made by Zindagi. NEXA SEARCH and "
                          "NEXA BROWSER are also his.")
     return None
+
+
+@app.get("/currency")
+def currency_route(amount: float = 1, frm: str = "SAR",
+                   to: str = "INR", q: str = ""):
+    """Live currency rate JSON. q do to sawal se samjhega,
+    warna frm/to/amount se."""
+    if q:
+        parsed = _parse_currency_query(q)
+        if not parsed:
+            return {"ok": False, "error": "currency not understood"}
+        amount, frm, to = parsed
+    frm, to = frm.upper()[:3], to.upper()[:3]
+    if frm not in _CURRENCIES or to not in _CURRENCIES or frm == to:
+        return {"ok": False, "error": "unknown currency"}
+    if amount <= 0 or amount > 1e9:
+        amount = 1.0
+    rate, updated = _currency_rate(frm, to)
+    if not rate:
+        return {"ok": False, "error": "rate unavailable"}
+    return {"ok": True, "amount": amount, "from": frm, "to": to,
+            "from_name": _CURRENCIES[frm][0],
+            "to_name": _CURRENCIES[to][0], "rate": rate,
+            "result": amount * rate, "updated": updated,
+            "source": "open.er-api.com"}
 
 
 @app.get("/ai")
