@@ -4836,13 +4836,21 @@ def _maybe_web_fallback(q: str, result: dict, limit: int) -> dict:
     if not tokens:
         return result
     top = own[:10]
-    covered = {t for t in tokens
-               if any(t in (str(r.get("title", "")) + " " +
-                            str(r.get("snippet", "")) + " " +
-                            str(r.get("url", ""))).lower()
-                      for r in top)}
+    # Shabd-poora match: "bigbasket" me "basket" ginne se kamzor
+    # search mazboot lagti thi. Top-10 ke shabd set se milao.
+    top_words = set()
+    for r in top:
+        top_words.update(tokenize(
+            str(r.get("title", "")) + " " +
+            str(r.get("snippet", "")) + " " +
+            str(r.get("url", ""))))
+    covered = {t for t in tokens if t in top_words}
     coverage = len(covered) / len(tokens)
-    weak = len(own) < 8 or coverage < 0.5
+    # Dimag category (recommend) wali list apni taakat hai:
+    # aadhe shabd milein to web fetch ki zaroorat nahi.
+    if result.get("intent") and coverage >= 0.5:
+        return result
+    weak = len(own) < 8 or coverage <= 0.75
     if not weak:
         return result
     try:
