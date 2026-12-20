@@ -4863,7 +4863,14 @@ def _maybe_web_fallback(q: str, result: dict, limit: int) -> dict:
     coverage = len(covered) / len(tokens)
     # Dimag category (recommend) wali list apni taakat hai:
     # aadhe shabd milein to web fetch ki zaroorat nahi.
-    if result.get("intent") and coverage >= 0.5:
+    # Curated list bhari ho (>=8) to bhi web merge nahi — warna
+    # "फोटो ai" jaisi query par web results curated photo-AI
+    # websites ko neeche dhakel dete the.
+    _intent = result.get("intent") or []
+    if any(str(i).startswith("recommend:") for i in _intent) \
+            and len(own) >= 8:
+        return result
+    if _intent and coverage >= 0.5:
         return result
     weak = len(own) < 8 or coverage <= 0.75
     if not weak:
