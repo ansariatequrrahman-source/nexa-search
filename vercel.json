@@ -1,6 +1,6 @@
 {
   "regions": ["bom1"],
   "functions": {
-    "app.py": { "includeFiles": "index.jsonl", "maxDuration": 30 }
+    "app.py": { "includeFiles": ["index.jsonl", "index_cache.pkl.gz"], "maxDuration": 30 }
   }
 }
