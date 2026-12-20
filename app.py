@@ -178,7 +178,7 @@ def _query_domain(q: str) -> tuple[str, str] | None:
     return host, path
 
 
-def _build_fast_index() -> None:
+def _build_fast_index(build_postings: bool = True) -> None:
     """Query-time scan ki jagah pehle se tayyar data: inverted index
     (sirf match wale docs par score) + doc metadata. Ranking bilkul
     wahi rehti hai, sirf tez ho jati hai. Step C (user code
@@ -190,8 +190,9 @@ def _build_fast_index() -> None:
     global _doc_is_site, _doc_is_guide, _doc_bad, _doc_stem
     global _site_token_idx, _static_url_set
     global _dated_idx, _meta_ready_for
-    _postings = {}
-    if bm25 is not None:
+    if build_postings:
+        _postings = {}
+    if build_postings and bm25 is not None and getattr(bm25, "doc_freqs", None):
         k1, b, avgdl = bm25.k1, bm25.b, bm25.avgdl
         k1p1 = k1 + 1
         idf = {t: v * k1p1 for t, v in bm25.idf.items() if v}
@@ -472,12 +473,144 @@ def load_index() -> None:
         pass
 
 
+class _Bm25Stats:
+    """BM25Okapi ka halka roop: sirf wohi field jo app use karta
+    hai (k1, b, avgdl, idf). Poora corpus/doc_freqs yaad rakhne
+    ki zaroorat nahi, cold start halka rehta hai."""
+    def __init__(self, idf, avgdl, k1=1.5, b=0.75):
+        self.idf = idf
+        self.avgdl = avgdl
+        self.k1 = k1
+        self.b = b
+        self.doc_freqs = []
+        self.doc_len = []
+
+
+_INDEX_CACHE_FILE = os.path.join(
+    os.path.dirname(__file__), "index_cache.pkl.gz")
+
+
+def _index_file_sha() -> str:
+    import hashlib
+    h = hashlib.sha256()
+    with open(INDEX_FILE, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _try_load_index_cache() -> bool:
+    """Tayyar index cache (build_index_cache.py se banta hai):
+    cold start par tokenize + BM25 + postings ka poora hisaab
+    dobara karne ki jagah tayyar postings seedha load karo.
+    Cache sirf tab jab index.jsonl ka sha bilkul match kare;
+    warna False aur aam tez build chalega (ranking wahi)."""
+    global docs, bm25, _postings, _vocab_sorted
+    if not (os.path.exists(_INDEX_CACHE_FILE)
+            and os.path.exists(INDEX_FILE)):
+        return False
+    try:
+        import gzip
+        import pickle
+        with gzip.open(_INDEX_CACHE_FILE, "rb") as f:
+            state = pickle.load(f)
+        if state.get("version") != 1:
+            return False
+        if state.get("index_sha256") != _index_file_sha():
+            print("Index cache purana hai, tez build chalega")
+            return False
+        docs = state["docs"]
+        terms = state["terms"]
+        idx, fac, off = state["idx"], state["fac"], state["off"]
+        _postings = {
+            terms[i]: (idx[off[i]:off[i + 1]],
+                       fac[off[i]:off[i + 1]])
+            for i in range(len(terms))
+        }
+        bm25 = _Bm25Stats(state["idf"], state["avgdl"])
+        _build_fast_index(build_postings=False)
+        _vocab_sorted = sorted(_postings.keys())
+        print(f"BM25 index ready (cache): {len(docs)} pages")
+        return True
+    except Exception as e:
+        print(f"Index cache load nahi hua ({e}); tez build chalega")
+        docs = []
+        bm25 = None
+        _postings = {}
+        return False
+
+
+def _build_bm25_fast() -> None:
+    """Ek hi pass me tokenize + freq + idf + postings (NumPy).
+    Formula aur ranking rank-bm25 wali hi hai (idf epsilon
+    correction samet), sirf hisaab vectorized hai taaki cache
+    na mile tab bhi pehli search jaldi khule."""
+    global bm25, _postings, _vocab_sorted
+    import math
+    from collections import Counter
+    k1, b, epsilon = 1.5, 0.75, 0.25
+    vocab: dict = {}
+    df: list = []
+    doc_len: list = []
+    rows_t: list = []
+    rows_d: list = []
+    rows_f: list = []
+    for i, d in enumerate(docs):
+        toks = tokenize((d["title"] + " ") * 3 + d["text"])
+        doc_len.append(len(toks))
+        for term, tf in Counter(toks).items():
+            tid = vocab.get(term)
+            if tid is None:
+                tid = len(vocab)
+                vocab[term] = tid
+                df.append(0)
+            df[tid] += 1
+            rows_t.append(tid)
+            rows_d.append(i)
+            rows_f.append(tf)
+    n = len(docs)
+    avgdl = (sum(doc_len) / n) if n else 0.0
+    terms = [None] * len(vocab)
+    for term, tid in vocab.items():
+        terms[tid] = term
+    dfa = np.array(df, dtype=np.float64)
+    idf_arr = np.log(n - dfa + 0.5) - np.log(dfa + 0.5)
+    if len(idf_arr):
+        idf_arr = np.where(idf_arr < 0,
+                           epsilon * float(idf_arr.mean()), idf_arr)
+    idf = {terms[i]: float(idf_arr[i]) for i in range(len(terms))}
+    bm25 = _Bm25Stats(idf, avgdl, k1, b)
+    if rows_t:
+        tid_arr = np.array(rows_t, dtype=np.int64)
+        doc_arr = np.array(rows_d, dtype=np.int32)
+        tf_arr = np.array(rows_f, dtype=np.float64)
+        denom = k1 * (1 - b + b * np.array(doc_len, dtype=np.float64)
+                      / max(avgdl, 1.0))
+        fac = (idf_arr[tid_arr] * (k1 + 1) * tf_arr
+               / (tf_arr + denom[doc_arr])).astype(np.float32)
+        order = np.argsort(tid_arr, kind="stable")
+        tid_s, doc_s, fac_s = tid_arr[order], doc_arr[order], fac[order]
+        counts = np.bincount(tid_s, minlength=len(terms))
+        off = np.zeros(len(terms) + 1, dtype=np.int64)
+        off[1:] = np.cumsum(counts)
+        _postings = {
+            terms[i]: (doc_s[off[i]:off[i + 1]],
+                       fac_s[off[i]:off[i + 1]])
+            for i in range(len(terms)) if idf_arr[i]
+        }
+    else:
+        _postings = {}
+    _build_fast_index(build_postings=False)
+    _vocab_sorted = sorted(_postings.keys())
+
+
 def _load_index_once() -> None:
     global docs, bm25, embedder, doc_embeddings
     docs = []
     embedder = None
     doc_embeddings = None
-    if os.path.exists(INDEX_FILE):
+    _from_cache = _try_load_index_cache()
+    if not _from_cache and os.path.exists(INDEX_FILE):
         with open(INDEX_FILE, encoding="utf-8") as f:
             for line in f:
                 line = line.strip()
@@ -489,10 +622,9 @@ def _load_index_once() -> None:
     if not docs:
         print("index.jsonl khaali hai - pehle crawler chalao: python crawler.py")
         return
-    corpus = [tokenize((d["title"] + " ") * 3 + d["text"]) for d in docs]
-    bm25 = BM25Okapi(corpus)
-    _build_fast_index()
-    print(f"BM25 index ready: {len(docs)} pages")
+    if not _from_cache:
+        _build_bm25_fast()
+        print(f"BM25 index ready: {len(docs)} pages")
     if os.environ.get("NEXA_SEMANTIC", "1") == "0":
         print("Semantic band (NEXA_SEMANTIC=0); sirf BM25 chalega")
         return
