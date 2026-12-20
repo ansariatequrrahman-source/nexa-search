@@ -3182,6 +3182,18 @@ _RECOMMEND += [
 ]
 
 _NATURAL_TRIGGER_ADD = {
+    "video_editing": ["वीडियो एडिटिंग ऐप", "वीडियो एडिटर", "वीडियो एडिट करना",
+                      "تطبيق تحرير فيديو", "تحرير فيديو", "تحرير الفيديو",
+                      "مونتاج فيديو", "أفضل تطبيق تحرير", "تطبيق مونتاج"],
+    "photo_editing": ["फोटो एडिटिंग ऐप", "फोटो एडिटर", "تطبيق تحرير صور",
+                      "تحرير الصور", "تعديل الصور"],
+    "pdf": ["pdf बनाना", "पीडीएफ बनाना", "pdf बनाना है", "إنشاء pdf",
+            "تحويل pdf", "تطبيق pdf"],
+    "ai_video": ["ai वीडियो बनाना", "एआई वीडियो", "فيديو بالذكاء الاصطناعي",
+                 "إنشاء فيديو ai"],
+    "ai_image": ["ai फोटो बनाना", "एआई इमेज", "صورة بالذكاء الاصطناعي"],
+    "food_delivery": ["खाना ऑर्डर", "खाना मंगवाना", "طلب طعام", "توصيل طعام"],
+    "browser": ["ब्राउज़र ऐप", "متصفح سريع", "تطبيق متصفح"],
     "payment": ["paise bhejne ka app", "paise bhejne wala app",
                 "paisa bhejna hai", "paise bhejna hai",
                 "paise bhejne hai", "paisa transfer karna",
@@ -4945,6 +4957,30 @@ def _search_uncached(q: str, limit: int = 20, country: str = ""):
             continue
         seen_keys.add(key)
         deduped.append(r)
+    # Betting/spam guide page kabhi result me na aaye
+    deduped = [r for r in deduped
+               if "1win" not in (r["url"] + r["title"]).lower()]
+    # Domain query (trello.com): sirf wahi site / usi naam wale page,
+    # 'com' token se aaye shaadi.com/fast.com jaise bekaar result hatao
+    if qdomain:
+        _lbl = qdomain[0].split(".")[0]
+        deduped = [r for r in deduped
+                   if _host_path(r["url"])[0] == qdomain[0]
+                   or _lbl in r["title"].lower()
+                   or _lbl in _host_path(r["url"])[0]]
+        if not any(_host_path(r["url"])[0] == qdomain[0]
+                   for r in deduped):
+            deduped.insert(0, {"title": qdomain[0],
+                               "url": "https://" + qdomain[0] + qdomain[1],
+                               "snippet": qdomain[0] + " - direct website kholo.",
+                               "score": 999.0, "own": True})
+    # Ek-shabd topic (cricket) par Wikipedia ke anjaan khiladi/person
+    # page upar na aayein: "(Pakistani cricketer)" wale title neeche
+    if len(tokens) == 1:
+        for r in deduped:
+            if "wikipedia.org" in r["url"] and "(" in r["title"]:
+                r["score"] = round(r["score"] - 0.8, 4)
+        deduped.sort(key=lambda r: (-r["score"], r["url"]))
     _boosted = _apply_click_boosts(deduped, q)
     results = _apply_recommend(_domain_diversity(deduped, q), brain, limit)
     # Near-me: sabse upar Google Maps result — touch karte hi Maps
@@ -5889,6 +5925,31 @@ def _videos_uncached(q: str):
                         "thumb": "https://i.ytimg.com/vi/" + vid + "/hqdefault.jpg"})
             if len(out) >= 24:
                 break
+        # Fallback: YouTube layout badle to videoId ke paas wala title
+        # dhoondo (pehle sirf 2 video aate the)
+        if len(out) < 8:
+            for m in re.finditer(r'"videoId":"([\w-]{11})"', page):
+                vid = m.group(1)
+                if vid in seen:
+                    continue
+                seg = page[m.start():m.start() + 3000]
+                tm = re.search(
+                    r'"title":\{(?:"runs":\[\{"text":|'
+                    r'"simpleText":)("(?:[^"\\]|\\.)*")', seg)
+                if not tm:
+                    continue
+                try:
+                    title = _j.loads(tm.group(1))
+                except Exception:
+                    continue
+                if not title or len(title) < 3:
+                    continue
+                seen.add(vid)
+                out.append({"id": vid, "title": title,
+                            "url": "https://www.youtube.com/watch?v=" + vid,
+                            "thumb": "https://i.ytimg.com/vi/" + vid + "/hqdefault.jpg"})
+                if len(out) >= 24:
+                    break
     except Exception:
         pass
     return {"query": q, "count": len(out), "videos": out}
