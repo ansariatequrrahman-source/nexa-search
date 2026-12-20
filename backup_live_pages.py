@@ -141,6 +141,16 @@ def main():
         json.dump(manifest, f, ensure_ascii=False, indent=2)
         f.write("\n")
     print(json.dumps(manifest, ensure_ascii=False))
+    # Tayyar index cache bhi fresh kar do, taaki cold start par
+    # pehli search jaldi khule. Fail ho to backup phir bhi sahi
+    # hai: server purane cache ko sha mismatch par ignore karke
+    # khud tez build kar lega.
+    try:
+        import build_index_cache
+        build_index_cache.main()
+    except Exception as e:
+        print(f"index cache nahi bana ({e}), backup theek hai",
+              file=sys.stderr)
     return 0
 
 
