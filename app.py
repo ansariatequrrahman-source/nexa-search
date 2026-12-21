@@ -7412,9 +7412,15 @@ def _images_uncached(q: str):
         for r in data.get("results", []):
             if not r.get("url"):
                 continue
-            out.append({"page": r.get("foreign_landing_url") or r["url"],
-                        "image": r["url"],
-                        "thumb": r.get("thumbnail") or r["url"],
+            img = r["url"]
+            # Openverse /thumb/ endpoint aksar 424 deta hai (tooti
+            # thumbnail, 2026-12-21 video) aur Wikimedia thumb
+            # size bhi kabhi 400 deta hai. Original image hi thumb
+            # hai; app onerror par card chhupa deta hai.
+            thumb = img
+            out.append({"page": r.get("foreign_landing_url") or img,
+                        "image": img,
+                        "thumb": thumb,
                         "title": r.get("title") or q})
     except Exception:
         pass
