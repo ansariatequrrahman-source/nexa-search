@@ -5750,7 +5750,12 @@ def _saudi_fetch_places(term, lat, lon, city_name, brand=""):
             d = _saudi_dist_km(lat, lon, la, lo)
             if d > 45:
                 continue
-            if qwords & set(keys.split()):
+            if (qwords & set(keys.split())
+                    and not ({"bike", "motorcycle", "cycle", "car"}
+                             & qwords
+                             and not ({"bike", "motorcycle", "cycle",
+                                       "car", "dealer", "showroom"}
+                                      & set(keys.split())))):
                 found.append({"name": name, "lat": la, "lon": lo,
                               "address": addr,
                               "distance_km": round(d, 1)})
@@ -6109,7 +6114,12 @@ def _tab_filter(results: list, base_tokens: list, tab: str,
     need = 1 if len(base_tokens) <= 2 else (len(base_tokens) + 1) // 2
     out = []
     for r in results:
-        if _tab_hit(r, base_tokens) < need:
+        if tab == "maps":
+            _th = {"title": r.get("title", ""), "snippet": "",
+                   "url": r.get("url", "")}
+            if _tab_hit(_th, base_tokens) < 1:
+                continue
+        elif _tab_hit(r, base_tokens) < need:
             continue
         if strict and not _tab_signal(r, tab):
             continue
