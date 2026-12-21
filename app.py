@@ -6029,12 +6029,217 @@ def _prewarm_run():
         _prewarm_state["running"] = False
 
 
+
+# ---- Tab relevance (v12.96): News/Shopping/Maps tab par sirf
+# query se matlab wale result. Pehle tab param server ignore karta
+# tha aur app "Bike news" bhejta tha, isliye generic news sites
+# (NDTV/BBC home) upar aa jati thi, Bike ki khabar nahi. Ab base
+# shabd (bike) title/snippet/host me hona lazmi hai, tab ka signal
+# bhi, apne result pehle, kam hon to web se supplement.
+_TAB_STRIP = {"news", "khabar", "price", "buy", "online",
+              "shopping", "near", "me", "maps", "map", "location",
+              "video", "videos", "images", "image", "photo"}
+_NEWS_HOSTS = ("ndtv.com", "aajtak.in", "bbc.com", "bbc.co.uk",
+               "indianexpress.com", "hindustantimes.com",
+               "timesofindia.indiatimes.com", "news18.com",
+               "abplive.com", "zeenews.india.com", "dawn.com",
+               "arabnews.com", "aljazeera.com", "reuters.com",
+               "thehindu.com", "jagran.com", "amarujala.com",
+               "bikewale.com", "carwale.com", "zigwheels.com",
+               "gaadiwaadi.com", "rushlane.com", "autocarindia.com",
+               "espncricinfo.com", "cricbuzz.com", "gadgets360.com",
+               "techcrunch.com", "theverge.com")
+_COMMERCE_HOSTS = ("amazon.", "flipkart.com", "meesho.com",
+                   "myntra.com", "ajio.com", "snapdeal.com",
+                   "jiomart.com", "daraz.", "noon.com", "temu.com",
+                   "ebay.", "aliexpress.com", "bikewale.com",
+                   "bikedekho.com", "carwale.com", "cardekho.com",
+                   "olx.", "quikr.com", "croma.com", "nykaa.com",
+                   "jarir.com", "extra.com", "souq.com", "namshi.com",
+                   "shein.com", "myntra", "firstcry.com", "pepperfry.com")
+
+
+def _tab_base_query(q: str) -> str:
+    words = [w for w in re.split(r"\s+", q.strip())
+             if w and w.lower().strip(".,") not in _TAB_STRIP]
+    return " ".join(words) or q.strip()
+
+
+def _tab_hit(r: dict, base_tokens: list) -> int:
+    hay = (str(r.get("title", "")) + " " + str(r.get("snippet", ""))
+           + " " + str(r.get("url", ""))).lower()
+    words = set(tokenize(hay))
+    hits = 0
+    for t in base_tokens:
+        if t in words or any(w.startswith(t) for w in words if len(w) > len(t)):
+            hits += 1
+    return hits
+
+
+def _tab_signal(r: dict, tab: str) -> bool:
+    host, path = _host_path(str(r.get("url", "")))
+    hay = (str(r.get("title", "")) + " " + str(r.get("snippet", ""))
+           + " " + host + " " + path).lower()
+    if tab == "news":
+        return (any(host == h or host.endswith("." + h) or h in host
+                    for h in _NEWS_HOSTS)
+                or any(w in hay for w in ("news", "khabar", "article",
+                                          "latest update", "breaking")))
+    if tab == "shopping":
+        return (any(h in host for h in _COMMERCE_HOSTS)
+                or any(w in hay for w in ("price", "buy", "shop",
+                                          "store", "order", "offer",
+                                          "sale", "₹", "rs.", "sar ")))
+    if tab == "maps":
+        if host in ("maps.apple.com", "bing.com") and path in ("", "/"):
+            return False
+        if "zomato." in host and not any(
+                w in hay for w in ("restaurant", "food", "khana")):
+            return False
+        return any(w in hay for w in ("showroom", "dealer",
+                                      "location", "address",
+                                      "directions", "near me", "map",
+                                      "justdial", "service centre",
+                                      "service center", "nearby"))
+    return True
+
+
+def _tab_filter(results: list, base_tokens: list, tab: str,
+                strict: bool = True) -> list:
+    need = 1 if len(base_tokens) <= 2 else (len(base_tokens) + 1) // 2
+    out = []
+    for r in results:
+        if _tab_hit(r, base_tokens) < need:
+            continue
+        if strict and not _tab_signal(r, tab):
+            continue
+        out.append(r)
+    return out
+
+
+
+def _bing_news_search(base: str) -> list:
+    """Asli khabar articles: Bing News RSS. Generic news home
+    page ki jagah query wali khabar (Bike news -> bike khabar)."""
+    import urllib.parse as _up
+    out = []
+    try:
+        xml = _web_fetch(
+            "https://www.bing.com/news/search?format=rss&mkt=en-IN&q="
+            + _up.quote_plus(base + " news"), timeout=4)
+        for m in re.finditer(
+                r"<item><title>(.*?)</title><link>(.*?)</link>"
+                r"<description>(.*?)</description>"
+                r"(?:<pubDate>(.*?)</pubDate>)?"
+                r"(?:<News:Source>(.*?)</News:Source>)?",
+                xml, re.S):
+            title = _strip_html(m.group(1))
+            link = _strip_html(m.group(2))
+            um = re.search(r"[?&]url=([^&]+)", link)
+            if um:
+                link = _up.unquote(um.group(1))
+            if len(title) < 5 or not link.startswith("http"):
+                continue
+            if _web_blocked(title, link):
+                continue
+            src = _strip_html(m.group(5) or "")
+            snip = _strip_html(m.group(3) or "")
+            out.append({"title": title[:200], "url": link,
+                        "snippet": ((src + " - ") if src else "")
+                        + snip[:240],
+                        "score": 0.2, "own": False})
+            if len(out) >= 15:
+                break
+    except Exception:
+        pass
+    return out
+
+
+def _tab_search(q: str, tab: str, limit: int, country: str,
+                lang: str) -> dict:
+    base = _tab_base_query(q)
+    base_tokens = [t for t in _web_tokens(base) if t not in _TAB_STRIP]
+    if not base_tokens:
+        return search(q=q, limit=limit, country=country, lang=lang)
+    mod_q = {"news": base + " news",
+             "shopping": base + " price buy online",
+             "maps": base}[tab]
+    own_all = list(search(q=mod_q, limit=40, country=country,
+                          lang=lang).get("results") or [])
+    own = _tab_filter(own_all, base_tokens, tab, strict=True)
+    if tab != "maps" and len(own) < 8:
+        # Signal sakht ho to query-relevant baaki apne result bhi,
+        # lekin base shabd bina wala generic kabhi nahi.
+        seen = {_norm_url_key(str(r.get("url", ""))) for r in own}
+        for r in _tab_filter(own_all, base_tokens, tab, strict=False):
+            if _norm_url_key(str(r.get("url", ""))) not in seen:
+                own.append(r)
+    web = []
+    if tab == "news" and len(own) < 10:
+        web = _tab_filter(_bing_news_search(base), base_tokens,
+                          tab, strict=False)
+    if tab != "maps" and len(own) + len(web) < 10:
+        try:
+            web_q = mod_q + (" india" if tab == "shopping" else "")
+            _wt = base_tokens + (["news"] if tab == "news" else [])
+            web_all = _fetch_web_results(web_q, _wt)
+            if not web_all and tab == "shopping":
+                web_all = _fetch_web_results(mod_q, _wt)
+            _extra = _tab_filter(web_all, base_tokens, tab, strict=True)
+            if len(_extra) < 5:
+                seen = {_norm_url_key(str(r.get("url", ""))) for r in _extra}
+                for r in _tab_filter(web_all, base_tokens, tab,
+                                     strict=False):
+                    if _norm_url_key(str(r.get("url", ""))) not in seen:
+                        _extra.append(r)
+            web = web + _extra
+        except Exception:
+            web = []
+    merged, seen = [], set()
+    for r in own + web:
+        k = _norm_url_key(str(r.get("url", "")))
+        if k in seen or not str(r.get("url", "")).startswith("http"):
+            continue
+        seen.add(k)
+        merged.append(r)
+    if web:
+        try:
+            _auto_add_web_pages(web, own)
+        except Exception:
+            pass
+    if tab == "maps":
+        import urllib.parse as _up
+        maps_card = {
+            "title": base + " near me - Google Maps",
+            "url": ("https://www.google.com/maps/search/?api=1&query="
+                    + _up.quote_plus(base + " near me")),
+            "snippet": ("Tap karke Google Maps me paas ke " + base
+                        + " places, distance aur directions dekho."),
+            "score": 999.0, "own": True}
+        merged = [maps_card] + [r for r in merged
+                                if "google.com/maps" not in
+                                str(r.get("url", ""))]
+    merged = merged[:max(1, min(limit, 100))]
+    for r in merged:
+        r.setdefault("title", ""); r.setdefault("url", "")
+        r.setdefault("snippet", ""); r.setdefault("score", 0)
+        r.setdefault("own", True)
+    return {"query": q, "tab": tab, "count": len(merged),
+            "results": merged, "corrected_query": "",
+            "intent": ["tab:" + tab], "fresh": tab == "news"}
+
+
 @app.get("/search")
 def search_route(request: Request, q: str = Query(..., min_length=1),
-                 limit: int = 20, country: str = "", lang: str = ""):
+                 limit: int = 20, country: str = "", lang: str = "",
+                 tab: str = ""):
     _track_trending_bg(q[:500])
     _maybe_prewarm_bg()
-    result = search(q=q, limit=limit, country=country, lang=lang)
+    _tab = tab.strip().lower()
+    if _tab in ("news", "shopping", "maps"):
+        result = _tab_search(q, _tab, limit, country, lang)
+    else:
+        result = search(q=q, limit=limit, country=country, lang=lang)
     _ttl, cc = _search_cache_policy(q, result.get("count", -1))
     if result.get("click_boosted"):
         cc = ("public, max-age=30, s-maxage=60, "
@@ -7392,7 +7597,11 @@ def _media_cached(kind, q, producer):
         if len(_MEDIA_CACHE) >= 1000:
             _MEDIA_CACHE.clear()
         _MEDIA_CACHE[_key] = (_time.time(), result)
-    return JSONResponse(result, headers=_headers)
+        return JSONResponse(result, headers=_headers)
+    # Khaali jawab CDN par cache ho jaye to Images/Videos ghante
+    # bhar "kuch nahi mila"/Loading par atke rehte the (v12.96).
+    return JSONResponse(result, headers={
+        "Cache-Control": "no-store"})
 
 
 @app.get("/images")
@@ -7401,30 +7610,82 @@ def images(q: str = Query(..., min_length=1)):
 
 
 def _images_uncached(q: str):
+    # v12.96: ek source slow/fail ho to Images tab Loading par
+    # atka rehta tha. Openverse + Wikimedia parallel, dono ka
+    # timeout chhota, jo pehle aaye wahi merge.
     import urllib.request, urllib.parse, json as _j
-    headers = {"User-Agent": "NexaBrowser/6.9 (nexa search)"}
-    out = []
-    try:
-        url = "https://api.openverse.org/v1/images/?" + urllib.parse.urlencode(
-            {"q": q, "page_size": 20})
-        data = _j.loads(urllib.request.urlopen(
-            urllib.request.Request(url, headers=headers), timeout=5).read())
-        for r in data.get("results", []):
-            if not r.get("url"):
-                continue
-            img = r["url"]
-            # Openverse /thumb/ endpoint aksar 424 deta hai (tooti
-            # thumbnail, 2026-12-21 video) aur Wikimedia thumb
-            # size bhi kabhi 400 deta hai. Original image hi thumb
-            # hai; app onerror par card chhupa deta hai.
-            thumb = img
-            out.append({"page": r.get("foreign_landing_url") or img,
-                        "image": img,
-                        "thumb": thumb,
-                        "title": r.get("title") or q})
-    except Exception:
-        pass
-    return {"query": q, "count": len(out), "images": out}
+    import threading as _th
+    buckets = {}
+
+    def _openverse():
+        out = []
+        try:
+            url = "https://api.openverse.org/v1/images/?" + \
+                urllib.parse.urlencode({"q": q, "page_size": 20})
+            req = urllib.request.Request(
+                url, headers={"User-Agent": "NexaBrowser/6.9 (nexa search)"})
+            data = _j.loads(urllib.request.urlopen(req, timeout=4).read())
+            for r in data.get("results", []):
+                img = r.get("url")
+                if not img:
+                    continue
+                # Flickr badi _b photo phone par slow; thumb _n (320px)
+                thumb = re.sub(r"_(b|h|k|o)(\.[a-z]+)$", r"_n\2", img) \
+                    if "staticflickr.com" in img else img
+                out.append({"page": r.get("foreign_landing_url") or img,
+                            "image": img, "thumb": thumb,
+                            "title": r.get("title") or q})
+        except Exception:
+            pass
+        buckets["openverse"] = out
+
+    def _wikimedia():
+        out = []
+        try:
+            url = ("https://commons.wikimedia.org/w/api.php?action=query"
+                   "&generator=search&gsrnamespace=6&gsrlimit=20"
+                   "&prop=imageinfo&iiprop=url&iiurlwidth=400"
+                   "&format=json&gsrsearch="
+                   + urllib.parse.quote_plus(q + " filetype:bitmap"))
+            req = urllib.request.Request(url, headers={
+                "User-Agent": "NexaBrowser/1.0 (Android; https://nexa-search-zeta.vercel.app)"})
+            data = _j.loads(urllib.request.urlopen(req, timeout=4).read())
+            pages = ((data.get("query") or {}).get("pages") or {})
+            for pg in pages.values():
+                info = (pg.get("imageinfo") or [{}])[0]
+                img = info.get("url") or ""
+                thumb = info.get("thumburl") or img
+                if not img.startswith("http"):
+                    continue
+                title = str(pg.get("title", q)).replace("File:", "")
+                title = re.sub(r"\.(jpe?g|png|webp)$", "", title,
+                               flags=re.I)
+                out.append({"page": info.get("descriptionurl") or img,
+                            "image": img, "thumb": thumb,
+                            "title": title or q})
+        except Exception:
+            pass
+        buckets["wikimedia"] = out
+
+    threads = [_th.Thread(target=f, daemon=True)
+               for f in (_openverse, _wikimedia)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=4.5)
+    out, seen = [], set()
+    # Dono source interleaved: ek hi type ki photo na bhare
+    a = buckets.get("openverse") or []
+    b = buckets.get("wikimedia") or []
+    for i in range(max(len(a), len(b))):
+        for src in (a, b):
+            if i < len(src):
+                k = src[i]["image"].split("?")[0].lower()
+                if k not in seen:
+                    seen.add(k)
+                    out.append(src[i])
+    return {"query": q, "count": len(out[:24]), "images": out[:24]}
+
 
 
 @app.get("/videos")
@@ -7433,56 +7694,99 @@ def videos(q: str = Query(..., min_length=1)):
 
 
 def _videos_uncached(q: str):
-    import urllib.request, urllib.parse, re, json as _j
-    headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120 Safari/537.36"}
-    out = []
-    seen = set()
-    try:
-        url = "https://www.youtube.com/results?" + urllib.parse.urlencode({"search_query": q})
-        page = urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=8).read().decode("utf-8", "ignore")
-        pat = r'"videoRenderer":\{"videoId":"([\w-]{11})".*?"title":\{"runs":\[\{"text":("(?:[^"\\]|\\.)*")\}'
-        for m in re.finditer(pat, page):
-            vid = m.group(1)
-            if vid in seen:
-                continue
-            seen.add(vid)
-            try:
-                title = _j.loads(m.group(2))
-            except Exception:
-                title = m.group(2)
-            out.append({"id": vid, "title": title,
-                        "url": "https://www.youtube.com/watch?v=" + vid,
-                        "thumb": "https://i.ytimg.com/vi/" + vid + "/hqdefault.jpg"})
-            if len(out) >= 24:
-                break
-        # Fallback: YouTube layout badle to videoId ke paas wala title
-        # dhoondo (pehle sirf 2 video aate the)
-        if len(out) < 8:
-            for m in re.finditer(r'"videoId":"([\w-]{11})"', page):
+    # v12.96: YouTube scrape kabhi consent/block page deta hai,
+    # tab Videos sirf 2-3 ya khaali aata tha aur tab Loading
+    # lagta tha. Do YouTube query + Bing web parallel.
+    import urllib.request, urllib.parse, json as _j
+    import threading as _th
+    headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120 Safari/537.36",
+               "Accept-Language": "en-US,en;q=0.9,hi;q=0.8"}
+    buckets = {}
+
+    def _yt(query, key):
+        out, seen = [], set()
+        try:
+            url = "https://www.youtube.com/results?" + \
+                urllib.parse.urlencode({"search_query": query})
+            page = urllib.request.urlopen(
+                urllib.request.Request(url, headers=headers),
+                timeout=5).read().decode("utf-8", "ignore")
+            pat = r'"videoRenderer":\{"videoId":"([\w-]{11})".*?"title":\{"runs":\[\{"text":("(?:[^"\\]|\\.)*")\}'
+            for m in re.finditer(pat, page):
                 vid = m.group(1)
                 if vid in seen:
                     continue
-                seg = page[m.start():m.start() + 3000]
-                tm = re.search(
-                    r'"title":\{(?:"runs":\[\{"text":|'
-                    r'"simpleText":)("(?:[^"\\]|\\.)*")', seg)
-                if not tm:
-                    continue
-                try:
-                    title = _j.loads(tm.group(1))
-                except Exception:
-                    continue
-                if not title or len(title) < 3:
-                    continue
                 seen.add(vid)
+                try:
+                    title = _j.loads(m.group(2))
+                except Exception:
+                    title = m.group(2)
                 out.append({"id": vid, "title": title,
                             "url": "https://www.youtube.com/watch?v=" + vid,
                             "thumb": "https://i.ytimg.com/vi/" + vid + "/hqdefault.jpg"})
                 if len(out) >= 24:
                     break
-    except Exception:
-        pass
-    return {"query": q, "count": len(out), "videos": out}
+            if len(out) < 8:
+                for m in re.finditer(r'"videoId":"([\w-]{11})"', page):
+                    vid = m.group(1)
+                    if vid in seen:
+                        continue
+                    seg = page[m.start():m.start() + 3000]
+                    tm = re.search(
+                        r'"title":\{(?:"runs":\[\{"text":|'
+                        r'"simpleText":)("(?:[^"\\]|\\.)*")', seg)
+                    if not tm:
+                        continue
+                    try:
+                        title = _j.loads(tm.group(1))
+                    except Exception:
+                        continue
+                    if not title or len(title) < 3:
+                        continue
+                    seen.add(vid)
+                    out.append({"id": vid, "title": title,
+                                "url": "https://www.youtube.com/watch?v=" + vid,
+                                "thumb": "https://i.ytimg.com/vi/" + vid + "/hqdefault.jpg"})
+                    if len(out) >= 24:
+                        break
+        except Exception:
+            pass
+        buckets[key] = out
+
+    def _web():
+        out = []
+        try:
+            for r in _fetch_web_results(q + " youtube video",
+                                        _web_tokens(q) + ["youtube"]):
+                m = re.search(r"(?:v=|youtu\.be/)([\w-]{11})",
+                              str(r.get("url", "")))
+                if not m:
+                    continue
+                vid = m.group(1)
+                out.append({"id": vid, "title": r.get("title") or q,
+                            "url": "https://www.youtube.com/watch?v=" + vid,
+                            "thumb": "https://i.ytimg.com/vi/" + vid + "/hqdefault.jpg"})
+        except Exception:
+            pass
+        buckets["web"] = out
+
+    threads = [_th.Thread(target=_yt, args=(q, "yt1"), daemon=True),
+               _th.Thread(target=_yt, args=(q + " video", "yt2"),
+                          daemon=True),
+               _th.Thread(target=_web, daemon=True)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=5.5)
+    out, seen = [], set()
+    for key in ("yt1", "yt2", "web"):
+        for v in buckets.get(key) or []:
+            if v["id"] in seen:
+                continue
+            seen.add(v["id"])
+            out.append(v)
+    return {"query": q, "count": len(out[:24]), "videos": out[:24]}
+
 
 # Upstash env live
 
