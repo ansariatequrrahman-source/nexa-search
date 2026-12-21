@@ -7386,6 +7386,12 @@ _PLACE_CATEGORIES = {
     "dentist": ("dentist", '[amenity="dentist"]'),
     "station": ("station", '[railway="station"]'),
     "airport": ("airport", '[aeroway="aerodrome"]'),
+    "bike": ("bike shop", '[shop~"motorcycle|bicycle"]'),
+    "motorcycle": ("motorcycle shop", '[shop="motorcycle"]'),
+    "cycle": ("cycle shop", '[shop="bicycle"]'),
+    "car": ("car dealer", '[shop="car"]'),
+    "gaadi": ("car dealer", '[shop="car"]'),
+    "gadi": ("car dealer", '[shop="car"]'),
 }
 _PLACE_STOP = {"near", "me", "nearby", "nazdeek", "paas", "aas", "mere",
                "meri", "ki", "ka", "ke", "ko", "hai", "hain", "kahan",
