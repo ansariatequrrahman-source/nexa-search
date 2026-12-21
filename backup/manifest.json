@@ -1,11 +1,11 @@
 {
-  "generated_at_utc": "2026-12-20T17:51:34.371924+00:00",
-  "static_pages": 18170,
-  "live_pages": 23017,
-  "live_total_reported_by_server": 23017,
-  "total_unique_pages": 40733,
-  "health_indexed_pages": 40733,
-  "health_live_pages": 23017,
+  "generated_at_utc": "2026-12-21T03:16:37.880308+00:00",
+  "static_pages": 19554,
+  "live_pages": 23251,
+  "live_total_reported_by_server": 23251,
+  "total_unique_pages": 42340,
+  "health_indexed_pages": 42340,
+  "health_live_pages": 23251,
   "redis_ok": true,
   "files": [
     "backup/all-pages.jsonl",
