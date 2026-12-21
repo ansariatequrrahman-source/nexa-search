@@ -216,6 +216,68 @@ TOPICS["ar"] += ["السعودية تأشيرة عمل إقامة","السعود
  "السعودية إيجار شقة الرياض","السعودية تأمين صحي مستشفى",
  "الحج العمرة تأشيرة باقة","دعاء الصحة الرزق النجاح"]
 
+# Batch 2026-12-21: India sabse zyada, phir Pakistan, Saudi/Arab, World
+# (Wikipedia 429 ke kaaran ye topics agle run me chalenge)
+TOPICS["en"] += [
+ # India: padhai, jobs, sarkari, health, paisa, khana, safar, tech, cricket
+ "Indian district collector office","Indian municipal council nagar palika",
+ "Indian panchayat village council","Indian state legislative assembly",
+ "Indian high court judge","Indian consumer court complaint",
+ "Indian police recruitment constable exam","Indian SSC GD constable",
+ "Indian railway NTPC exam","Indian bank clerk PO exam",
+ "Indian nursing GNM ANM course","Indian polytechnic diploma college",
+ "Indian pharmacy BPharm college","Indian agriculture university",
+ "Indian law college LLB","Indian hotel management institute",
+ "Indian fashion design institute","Indian film institute Pune",
+ "Indian scholarship post matric","Indian student credit card loan",
+ "Indian Kisan credit card","Indian crop insurance fasal bima",
+ "Indian soil health card","Indian fertiliser subsidy urea",
+ "Indian cold storage warehouse","Indian dairy farming cow buffalo",
+ "Indian poultry farming chicken","Indian fish farming pond",
+ "Indian honey bee keeping","Indian mushroom farming",
+ "Indian solar rooftop subsidy","Indian electric scooter bike",
+ "Indian CNG petrol pump","Indian toll plaza FASTag",
+ "Indian metro rail project city","Indian bullet train project",
+ "Indian seaport cargo terminal","Indian dry port logistics",
+ "Indian wedding hall banquet","Indian catering service food",
+ "Indian tiffin mess service","Indian bakery cake shop",
+ "Indian sweet shop mithai","Indian juice sugarcane shop",
+ "Indian mobile repair shop","Indian computer institute course",
+ "Indian spoken English institute","Indian typing shorthand course",
+ "Indian cricket coaching academy","Indian football academy club",
+ "Indian kabaddi league team","Indian kho kho game",
+ # Pakistan
+ "Pakistan district administration","Pakistan municipal corporation city",
+ "Pakistan police recruitment","Pakistan army recruitment",
+ "Pakistan nursing college","Pakistan polytechnic institute",
+ "Pakistan agriculture university","Pakistan solar panel price",
+ "Pakistan electric bike","Pakistan wedding hall catering",
+ "Pakistan mobile repair shop","Pakistan computer institute",
+ # Saudi / Arab / Islam
+ "Saudi Arabia municipality baladiya","Saudi Arabia driving school",
+ "Saudi Arabia car rental","Saudi Arabia hotel Makkah Madinah",
+ "Saudi Arabia restaurant food delivery","Saudi Arabia pharmacy hospital",
+ "Saudi Arabia mobile shop repair","Saudi Arabia money exchange remittance",
+ "Islamic wedding nikah dua","Islamic baby name meaning",
+ # World useful
+ "AI resume builder job","AI voice generator tool",
+ "free PDF converter tool online","online image compressor tool",
+ "password manager safety tips","two factor authentication security",
+ "healthy weight gain diet","vitamin D deficiency symptoms",
+ "back pain exercise remedy","eye strain screen tips",
+]
+TOPICS["hi"] += ["भारत जिला कलेक्टर कार्यालय","भारत नगर पालिका परिषद",
+ "भारत पुलिस भर्ती परीक्षा","भारत रेलवे एनटीपीसी परीक्षा",
+ "भारत नर्सिंग कॉलेज कोर्स","भारत किसान क्रेडिट कार्ड",
+ "भारत सौर ऊर्जा सब्सिडी","भारत इलेक्ट्रिक स्कूटर बाइक",
+ "भारत शादी हॉल कैटरिंग","भारत मोबाइल रिपेयर दुकान"]
+TOPICS["ur"] += ["پاکستان ضلعی انتظامیہ","پاکستان پولیس بھرتی",
+ "پاکستان نرسنگ کالج","پاکستان سولر پینل قیمت",
+ "پاکستان شادی ہال کھانا","اسلامی بچے کا نام معنی"]
+TOPICS["ar"] += ["السعودية بلدية خدمات","السعودية مدرسة قيادة",
+ "السعودية تأجير سيارات","السعودية فندق مكة المدينة",
+ "السعودية صيدلية مستشفى","اسم طفل إسلامي معنى"]
+
 def api(lang,params):
     params={**params,"format":"json","formatversion":"2"}
     url=f"https://{lang}.wikipedia.org/w/api.php?"+urllib.parse.urlencode(params)
