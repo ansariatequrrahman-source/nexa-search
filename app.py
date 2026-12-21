@@ -7565,7 +7565,10 @@ def places(q: str = Query(..., min_length=1), lat: float = 0, lon: float = 0):
     for name, la, lo, addr, keys in LOCAL_PLACES:
         d=dist(lat,lon,la,lo)
         if d>60: continue
-        if qwords & set(keys.split()) or _search.lower() in name.lower():
+        if ((qwords & set(keys.split())
+             and not ({"bike", "motorcycle", "cycle", "car"} & qwords
+                      and not ({"bike", "motorcycle", "cycle", "car", "dealer", "showroom"} & set(keys.split()))))
+                or _search.lower() in name.lower()):
             key=(name.lower(),round(la,3),round(lo,3))
             if key in seen: continue
             seen.add(key)
