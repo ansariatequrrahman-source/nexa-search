@@ -4293,8 +4293,19 @@ _POPULAR_SEARCHES = [
     "breaking bad cast", "stranger things cast",
     "squid game season 2", "mirzapur season 3",
     "movie download", "new movie 2026", "bollywood movie",
+    "movie trailer", "movie review", "movie cast", "movie songs",
+    "movie ticket booking", "movies", "movies near me",
     "upcoming movies", "aane wali movies", "upcoming hindi movies",
     "hollywood upcoming movies", "2026 movies list",
+    "hindi news", "hindi news live", "hindi samachar",
+    "hindi song", "hindi songs", "hindi movie", "hindi movies",
+    "hindi to english", "hindi to english translation",
+    "hindi language", "hindi serial", "hindi cartoon",
+    "hindi shayari", "hindi status", "hindi news today",
+    "photo ai", "photo ai generator", "photo ai generator free",
+    "photo ai app", "photo ai website", "photo ai online",
+    "photo editing",
+    "photo editor online", "video ai", "video ai generator",
     "web series watch online", "hotstar", "netflix", "prime video",
     "gaana download", "new song 2026", "mp3 song download",
     "photo editing app", "video editing app", "logo banana hai",
@@ -4474,6 +4485,20 @@ _KNOWN_SITE_SUGGEST = {
     "telegram", "twitter", "snapchat", "linkedin", "github",
     "spotify", "gmail", "paytm", "phonepe", "irctc",
 }
+# Ek shabd wali query ke khaas tail (aam tail se pehle ye)
+_SUGGEST_TAILS = {
+    "hindi": ("news", "song", "movie", "to english", "language",
+              "samachar"),
+    "movie": ("trailer", "review", "cast", "songs", "download",
+              "ticket booking"),
+    "movies": ("near me", "trailer", "review", "download"),
+    "photo": ("ai", "editing app", "editor online", "to pdf"),
+    "video": ("ai", "editing app", "download", "converter"),
+    "song": ("download", "lyrics", "video", "mp3"),
+    "cricket": ("live score", "news", "match today", "score"),
+    "news": ("today", "live", "hindi", "india"),
+    "game": ("download", "online", "free", "play online"),
+}
 
 
 def suggest_queries(q: str, limit: int = 8) -> list:
@@ -4605,6 +4630,18 @@ def suggest_queries(q: str, limit: int = 8) -> list:
         if base in _KNOWN_SITE_SUGGEST:
             for tail in ("download", "login", "online"):
                 offer(base + " " + tail, 300)
+    # 6) DuckDuckGo jaisa: ek shabd par sujhav kam hon to aam
+    #    iraade wale tail do ("hindi" -> hindi news/song/movie,
+    #    "movie" -> movie trailer/review). Sirf jab kuch asal
+    #    sujhav mila ho, taaki bekaar shabd ("asdfqwer") par
+    #    zabardasti ke sujhav na banein. Roman Hindi query par
+    #    offer() ka language rule inhe khud rok deta hai.
+    if found and len(found) < 6 and " " not in qn and len(qn) >= 3 \
+            and qn not in _KNOWN_SITE_SUGGEST:
+        tails = _SUGGEST_TAILS.get(qn) or (
+            "news", "video", "online", "download", "app", "website")
+        for i, tail in enumerate(tails):
+            offer(qn + " " + tail, 340 - i * 10)
     result = [t for t, _ in
               sorted(found.values(), key=lambda x: -x[1])]
     # Adhoori query khud sujhav na bane ("you" -> "you" nahi),
