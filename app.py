@@ -15,6 +15,7 @@ Phir browser me: http://localhost:8000/search?q=pakistan+cricket
 import json
 import os
 import re
+import urllib.parse
 from functools import lru_cache
 from datetime import date
 
@@ -129,7 +130,7 @@ def _site_dedupe_key(url: str) -> str:
     # Wikipedia ke alag article alag page hain; ek hi article
     # doosri bhasha me dobara na aaye isliye slug par dedupe.
     if host.endswith("wikipedia.org"):
-        slug = path.rstrip("/").rsplit("/", 1)[-1].lower()
+        slug = urllib.parse.unquote(path.rstrip("/").rsplit("/", 1)[-1]).lower()
         return "wikipedia:" + slug
     # Store listing asal website se alag kaam ki hai
     if host in ("play.google.com", "apps.apple.com"):
@@ -1526,6 +1527,8 @@ _COMMON_WORDS = {
     "antivirus", "cleaner", "keyboard", "resume", "logo",
     "editing", "vpn", "status", "wallpaper", "ringtone",
     "clock", "time", "date", "day", "year", "world", "people",
+    "delivery", "arabia", "areas", "area", "cities", "city", "list",
+    "places", "district", "districts", "food", "restaurant",
 }
 # (intent, trigger shabd/phrase, expansion terms, boost keywords, boost hosts)
 _INTENTS = [
@@ -5543,7 +5546,8 @@ _SAUDI_CITIES = {
 }
 _SAUDI_LOC_WORDS = {"location", "address", "map", "maps", "directions",
                     "direction", "route", "rasta", "kahan", "kidhar",
-                    "area", "district", "mohalla", "muhalla", "hayy",
+                    "area", "areas", "district", "districts", "places",
+                    "mohalla", "muhalla", "hayy",
                     "حي", "موقع", "عنوان", "خريطة"}
 _SAUDI_NO_LOC = {"app", "apps", "website", "online", "download", "job",
                  "jobs", "news", "khabar", "samachar", "weather",
@@ -5642,7 +5646,7 @@ def _saudi_parse(q: str):
             # "hospital in Jeddah" / "restaurant Khafji" /
             # "Al Rajhi bank Riyadh" (brand area me reh jata hai)
             return (name, lat, lon, cat_term, area)
-        if loc_word:
+        if loc_word or area.startswith("al "):
             return (name, lat, lon, "", area)
         if not area:
             return (name, lat, lon, "", "")  # akela city naam
