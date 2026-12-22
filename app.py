@@ -8101,7 +8101,7 @@ async def ai_image(payload: dict):
         return JSONResponse({"error": "Photo sahi nahi aayi"},
                             status_code=400)
     if mime not in ("image/jpeg", "image/png", "image/webp",
-                    "image/gif"):
+                    "image/gif", "application/pdf"):
         mime = "image/jpeg"
     question = question[:500]
     if not image_b64 or len(image_b64) > 6_000_000:
@@ -8139,6 +8139,52 @@ async def ai_image(payload: dict):
     return JSONResponse({"error": "Photo jawab nahi aaya: " + last_err},
                         status_code=502)
 
+
+
+@app.post("/ai-text")
+async def ai_text(payload: dict):
+    """Text file (txt/csv/json/docx) + sawal: Gemini jawab."""
+    import urllib.request
+    from fastapi.responses import JSONResponse
+    gemini_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    if not gemini_key:
+        return JSONResponse({"error": "AI key nahi lagi"}, status_code=503)
+    text = payload.get("text", "")
+    question = payload.get("q", "") or "Is file me kya hai? Detail me batao."
+    if not isinstance(text, str) or not text.strip():
+        return JSONResponse({"error": "File text nahi aaya"}, status_code=400)
+    text = text[:20000]
+    question = str(question)[:500]
+    prompt = ("File content:\n---\n" + text + "\n---\nSawal: " + question +
+              "\nJawab usi language me do jis me sawal hai. "
+              "Roman Hindi sawal -> Roman Hindi jawab. English -> English.")
+    body = json.dumps({
+        "contents": [{"parts": [{"text": prompt}]}],
+        "generationConfig": {"temperature": 0.4, "maxOutputTokens": 700},
+    }).encode()
+    models = [os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite"),
+              "gemini-3.5-flash", "gemini-flash-latest",
+              "gemini-2.5-flash", "gemini-2.0-flash",
+              "gemini-1.5-flash"]
+    last_err = ""
+    for model in dict.fromkeys(models):
+        req = urllib.request.Request(
+            "https://generativelanguage.googleapis.com/v1beta/models/"
+            + model + ":generateContent", data=body,
+            headers={"x-goog-api-key": gemini_key,
+                     "Content-Type": "application/json",
+                     "User-Agent": "NexaSearch/1.0"})
+        try:
+            with urllib.request.urlopen(req, timeout=20) as res:
+                data = json.loads(res.read().decode())
+            parts = data["candidates"][0]["content"]["parts"]
+            answer = "".join(x.get("text", "") for x in parts).strip()
+            if answer:
+                return {"answer": answer}
+        except Exception as e:
+            last_err = str(e)[:160]
+    return JSONResponse({"error": "File jawab nahi aaya: " + last_err},
+                        status_code=502)
 
 @app.get("/recent")
 def recent(n: int = 5):
