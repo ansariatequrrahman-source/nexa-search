@@ -8200,18 +8200,42 @@ def news_image_proxy(u: str = ""):
         if parsed.scheme != "https" or not _news_img_host_ok(
                 parsed.hostname or ""):
             return _Resp(status_code=400)
-        req = _urlreq.Request(u, headers={
-            "User-Agent": "Mozilla/5.0 (Linux; Android 14) "
-            "AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36",
-            # WebP nahi maango: JPEG/PNG har phone par decode hota hai
-            "Accept": "image/jpeg,image/png,image/*;q=0.8",
-        })
-        with _urlreq.urlopen(req, timeout=10) as resp:
-            if resp.status != 200 or not _news_img_host_ok(
-                    urlparse(resp.geturl()).hostname or ""):
-                return _Resp(status_code=502)
-            ctype = (resp.headers.get("Content-Type") or "").lower()
-            data = resp.read(3 * 1024 * 1024 + 1)
+        # Pehle weserv se 720px JPEG (halki, ~20-65KB, smooth
+        # scroll), fail ho to original host se seedha. Phone sirf
+        # apne server se baat karta hai, isliye host block/WebP
+        # wali dikkat phone tak nahi pahunchti.
+        import urllib.parse as _up3
+        candidates = [
+            "https://images.weserv.nl/?url=" + _up3.quote(
+                u[len("https://"):], safe="") + "&w=720&output=jpg",
+            u,
+        ]
+        data, ctype = b"", ""
+        for cand in candidates:
+            try:
+                req = _urlreq.Request(cand, headers={
+                    "User-Agent": "Mozilla/5.0 (Linux; Android 14) "
+                    "AppleWebKit/537.36 Chrome/131.0 Mobile "
+                    "Safari/537.36",
+                    # WebP nahi maango: JPEG har phone par decode hota hai
+                    "Accept": "image/jpeg,image/png,image/*;q=0.8",
+                })
+                with _urlreq.urlopen(req, timeout=10) as resp:
+                    if resp.status != 200:
+                        continue
+                    final_host = urlparse(
+                        resp.geturl()).hostname or ""
+                    if final_host != "images.weserv.nl" and \
+                            not _news_img_host_ok(final_host):
+                        continue
+                    ctype = (resp.headers.get(
+                        "Content-Type") or "").lower()
+                    data = resp.read(3 * 1024 * 1024 + 1)
+                if len(data) >= 100:
+                    break
+            except Exception:
+                data = b""
+                continue
         if len(data) > 3 * 1024 * 1024 or len(data) < 100:
             return _Resp(status_code=502)
         if data[:3] == b"\xff\xd8\xff":
