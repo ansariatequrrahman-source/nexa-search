@@ -7962,6 +7962,11 @@ def _fetch_single_feed(feed_info):
                         "url": link,
                         "source": source_name,
                         "image": img,
+                        "kind": "article",
+                        "duration": "",
+                        "time": _rel_time(item.findtext("pubDate") or
+                                          item.findtext(
+                            "{http://purl.org/dc/elements/1.1/}date") or ""),
                     })
         except Exception:
             out = []
@@ -7969,6 +7974,119 @@ def _fetch_single_feed(feed_info):
             return out
     return []
 
+
+
+def _rel_time(raw: str) -> str:
+    """RSS pubDate -> '2h ago' jaisa asal samay; parse na ho to khaali
+    (kabhi jhootha time nahi)."""
+    raw = (raw or "").strip()
+    if not raw:
+        return ""
+    try:
+        from email.utils import parsedate_to_datetime
+        dt = parsedate_to_datetime(raw)
+        if dt is None:
+            return ""
+        import datetime as _dt
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=_dt.timezone.utc)
+        secs = (_dt.datetime.now(_dt.timezone.utc) - dt).total_seconds()
+    except Exception:
+        return ""
+    if secs < 0:
+        return ""
+    if secs < 3600:
+        return f"{max(1, int(secs // 60))}m ago"
+    if secs < 86400:
+        return f"{int(secs // 3600)}h ago"
+    return f"{int(secs // 86400)}d ago"
+
+
+def _fetch_yt_videos(query: str, limit: int = 3):
+    """YouTube search page se asal video cards (title, channel,
+    duration, published time) — bina API key. Fail ho to khaali list,
+    feed articles se chalti rahegi."""
+    import urllib.parse as _up
+    import json as _j
+    headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+               "AppleWebKit/537.36 Chrome/120 Safari/537.36",
+               "Accept-Language": "en-US,en;q=0.9,hi;q=0.8"}
+    out, seen = [], set()
+    try:
+        url = "https://www.youtube.com/results?" + \
+            _up.urlencode({"search_query": query})
+        page = _urlreq.urlopen(
+            _urlreq.Request(url, headers=headers),
+            timeout=5).read().decode("utf-8", "ignore")
+    except Exception:
+        return out
+    for m in re.finditer(r'"videoRenderer":\{"videoId":"([\w-]{11})"', page):
+        vid = m.group(1)
+        if vid in seen:
+            continue
+        seg = page[m.start():m.start() + 4000]
+        tm = re.search(r'"title":\{"runs":\[\{"text":'
+                       r'("(?:[^"\\]|\\.)*")', seg)
+        if not tm:
+            continue
+        try:
+            title = _j.loads(tm.group(1)).strip()
+        except Exception:
+            continue
+        if len(title) < 8:
+            continue
+        cm = re.search(r'"longBylineText":\{"runs":\[\{"text":'
+                       r'("(?:[^"\\]|\\.)*")', seg)
+        try:
+            channel = _j.loads(cm.group(1)).strip() if cm else "YouTube"
+        except Exception:
+            channel = "YouTube"
+        pm = re.search(r'"publishedTimeText":\{"simpleText":'
+                       r'("(?:[^"\\]|\\.)*")', seg)
+        lm = re.search(r'"lengthText":\{.{0,220}?"simpleText":'
+                       r'("(?:[^"\\]|\\.)*")', seg)
+        # Purani video feed me nahi (trailer chhod kar): 1 mahine se
+        # purani news video Chrome Discover jaisi fresh nahi lagti.
+        ptxt = _j.loads(pm.group(1)) if pm else ""
+        old_m = re.search(r"(\d+)\s*(mo|y) ago", ptxt)
+        if old_m and "trailer" not in query and \
+                (old_m.group(2) == "y" or int(old_m.group(1)) >= 1):
+            continue
+        seen.add(vid)
+        out.append({
+            "title": title,
+            "url": "https://www.youtube.com/watch?v=" + vid,
+            "source": channel,
+            "image": "https://i.ytimg.com/vi/" + vid + "/hq720.jpg",
+            "kind": "video",
+            "duration": (_j.loads(lm.group(1)) if lm else ""),
+            "time": ptxt,
+        })
+        if len(out) >= limit:
+            break
+    return out
+
+
+# Discover video mix (Chrome jaisa): har category ke YouTube topics.
+# All me India sabse bada, phir Bollywood/cricket, Hollywood/web
+# series, Saudi/world, tech.
+_NEWS_VIDEO_QUERIES = {
+    "all": ["india news today hindi", "bollywood news today",
+            "cricket news today", "hollywood movie trailer",
+            "web series trailer hindi", "saudi arabia news today",
+            "world news today", "technology news hindi"],
+    "india": ["india news today hindi", "bollywood news today",
+              "cricket news today"],
+    "world": ["world news today", "saudi arabia news today",
+              "hollywood movie trailer"],
+    "cricket": ["cricket news today", "cricket highlights"],
+    "technology": ["technology news hindi", "smartphone review hindi"],
+    "business": ["business news india today", "gold rate today india"],
+    "entertainment": ["bollywood news today",
+                      "hollywood movie trailer",
+                      "web series trailer hindi",
+                      "netflix series trailer"],
+}
 
 # Category feeds: app chips (All/India/World/Cricket/Technology/
 # Business/Entertainment) + user ke naam (For You/Tech/Sports) dono.
@@ -8044,26 +8162,54 @@ def get_discover_news(request: Request = None, category: str = ""):
             "public, max-age=0, s-maxage=900, "
             "stale-while-revalidate=1800")
     feeds = _NEWS_FEEDS[cat]
-    with _ThreadPoolExecutor(max_workers=len(feeds)) as pool:
-        buckets = list(pool.map(_fetch_single_feed, feeds))
+    vqueries = _NEWS_VIDEO_QUERIES.get(cat, [])
+    with _ThreadPoolExecutor(
+            max_workers=len(feeds) + len(vqueries)) as pool:
+        feed_futs = [pool.submit(_fetch_single_feed, f) for f in feeds]
+        vid_futs = [pool.submit(_fetch_yt_videos, q,
+                                3 if cat == "all" else 4)
+                    for q in vqueries]
+        buckets = [f.result() for f in feed_futs]
+        vid_buckets = [f.result() for f in vid_futs]
 
     # All me India sabse bada hissa: pehle 2 bucket (NDTV/Indian
     # Express) har round me 2-2, baaki 1-1.
-    merged, seen_urls = [], set()
+    articles, seen_urls, seen_titles = [], set(), set()
     for i in range(8):
         for bi, b in enumerate(buckets):
             take = 2 if (cat == "all" and bi < 2) else 1
             for j in range(i * take, i * take + take):
-                if j < len(b) and len(merged) < 18 \
-                        and b[j]["url"] not in seen_urls:
+                if j < len(b) and len(articles) < 20 \
+                        and b[j]["url"] not in seen_urls \
+                        and b[j]["title"].lower()[:60] not in seen_titles:
                     seen_urls.add(b[j]["url"])
-                    merged.append(b[j])
+                    seen_titles.add(b[j]["title"].lower()[:60])
+                    articles.append(b[j])
+    # Videos round-robin har topic se (Bollywood, Hollywood, web
+    # series, news video sab aayein), phir har 3rd card video —
+    # Chrome Discover jaisa mix.
+    videos = []
+    for i in range(4):
+        for b in vid_buckets:
+            if i < len(b) and b[i]["url"] not in seen_urls \
+                    and b[i]["title"].lower()[:60] not in seen_titles:
+                seen_urls.add(b[i]["url"])
+                seen_titles.add(b[i]["title"].lower()[:60])
+                videos.append(b[i])
+    merged, ai, vi = [], 0, 0
+    while (ai < len(articles) or vi < len(videos)) and len(merged) < 30:
+        # 2 article, 1 video ka rhythm; ek khatm ho to dusra chale
+        for _ in range(2):
+            if ai < len(articles) and len(merged) < 30:
+                merged.append(articles[ai]); ai += 1
+        if vi < len(videos) and len(merged) < 30:
+            merged.append(videos[vi]); vi += 1
 
     # og:image fallback: sirf top-10 me un items ke liye jinki RSS photo
     # khaali hai, sab parallel (1.5s timeout) taaki /news slow na ho
-    missing = [item for item in merged[:10] if not item["image"]]
+    missing = [item for item in merged if not item["image"]][:14]
     if missing:
-        with _ThreadPoolExecutor(max_workers=6) as pool:
+        with _ThreadPoolExecutor(max_workers=8) as pool:
             og_images = list(pool.map(lambda item: _fetch_og_image(item["url"]), missing))
         for item, og in zip(missing, og_images):
             if og:
