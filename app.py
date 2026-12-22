@@ -32,9 +32,11 @@ from rank_bm25 import BM25Okapi
 # light hashed vectors + RRF fusion wahi kaam halke me karta hai.
 try:
     from rapidfuzz import process as _rf_process
+    from rapidfuzz import fuzz as _rf_fuzz
     from rapidfuzz.distance import DamerauLevenshtein as _rf_dl
 except Exception:
     _rf_process = None
+    _rf_fuzz = None
     _rf_dl = None
 
 INDEX_FILE = os.path.join(os.path.dirname(__file__), "index.jsonl")
@@ -4973,6 +4975,29 @@ _POPULAR_SEARCHES = [
     "calculator", "age calculator", "emi calculator",
     "translate hindi to english", "english to hindi meaning",
 ]
+# Autocomplete popular queries (user code 2026-12-22): popularity
+# score jitna zyada, sujhav utna upar. Prefix > substring > fuzzy.
+# Pehle 10 user ke bheje hue hain; baaki usi category ke jode hue
+# (pubg naam khaali aata tha, fancy text category nayi hai).
+_POPULAR_QUERIES = [
+    ("instagram bio stylish fonts", 98),
+    ("instagram profile name generator", 92),
+    ("stylish text copy paste", 95),
+    ("fancy font generator online", 88),
+    ("pubg stylish name maker", 90),
+    ("free fire nickname with symbols", 89),
+    ("cursive writing generator", 82),
+    ("aesthetic text for whatsapp", 85),
+    ("glitch text generator", 76),
+    ("calligraphy font copy paste", 79),
+    ("fancy text generator", 97),
+    ("stylish name generator", 93),
+    ("pubg naam stylish", 96),
+    ("free fire naam stylish", 91),
+    ("instagram stylish name", 87),
+    ("fancy writing copy paste", 86),
+]
+_POPULAR_QUERY_SCORE = {q: s for q, s in _POPULAR_QUERIES}
 # ---- Cache policy: fresh (news/score/weather) vs evergreen ----
 # Fresh query lambi cache nahi hoti (purani khabar/score na dikhe);
 # evergreen/popular query lambi CDN + memory cache se turant aati hai.
@@ -5068,6 +5093,11 @@ def _build_suggest_index():
 
     for i, p in enumerate(_POPULAR_SEARCHES):
         add(p, 1000 - i)
+    # User autocomplete popular queries: popularity ke hisab se
+    # weight (800+score), taaki "ins" par instagram pehle rahe
+    # lekin "pubg" par pubg stylish name maker upar aaye.
+    for _q, _score in _POPULAR_QUERIES:
+        add(_q, 800 + _score)
     for phrase in _TRENDING:
         add(phrase, 900)
     seen_hosts = set()
@@ -5112,7 +5142,7 @@ _ROMAN_SUGGEST_WORDS = {
     "mausam", "naukri", "wala", "wali", "karo", "kare", "karna",
     "batao", "aaj", "sone", "sona", "kaisa", "kitna", "kitne",
     "ghar", "baithe", "sarkari", "bijli", "gaana", "khana",
-    "azaan", "namaz", "riyal", "tarikh", "baje", "dekho",
+    "azaan", "namaz", "riyal", "tarikh", "baje", "dekho", "naam",
     "dekhna", "khelna", "padhai", "pariksha", "shayari",
 }
 _ENTITY_SUFFIXES = {
@@ -5196,6 +5226,20 @@ def suggest_queries(q: str, limit: int = 8) -> list:
     # 2) Poori query se shuru hone wale popular/site sujhav
     for text, w in _prefix_matches(qn):
         offer(text, w)
+    # 2b) Substring match (user autocomplete code): shabd beech me
+    #     ho to bhi sujhav - "bio" -> instagram bio stylish fonts,
+    #     "naam" -> pubg naam stylish. Sirf poora shabd ya shabd
+    #     ki shuruaat, taaki "app" par whatsapp na ghus aaye.
+    #     Score prefix (800+) se neeche, fuzzy se upar.
+    if len(qn) >= 3:
+        for _q, _score in _POPULAR_QUERIES:
+            if _q.startswith(qn):
+                continue  # prefix stage me pehle se hai
+            _words = _q.split()
+            if f" {qn} " in f" {_q} " or (
+                    " " not in qn
+                    and any(w.startswith(qn) for w in _words[1:])):
+                offer(_q, 700 + _score)
     last = tokens[-1]
     head = " ".join(tokens[:-1])
     # 3) Aakhri shabd poora karo, sirf mashhoor phrase se:
@@ -5296,6 +5340,34 @@ def suggest_queries(q: str, limit: int = 8) -> list:
                 if len(fw) > len(last) + 4 and not fw.startswith(last):
                     continue
                 offer((head + " " + text.lower()).strip(), w - 100)
+    # 4a) Fuzzy / typo tolerance (user autocomplete code): spelling
+    #     galat ho to milta-julta popular sujhav - "stylsh" ->
+    #     stylish..., "instagrm" -> instagram... RapidFuzz WRatio,
+    #     score_cutoff 70. Sirf jab asal sujhav kam hon (<4), taaki
+    #     sahi query (hin/cricket/hotel booking) par bakwaas na aaye.
+    #     Score substring (700+) se neeche rakha hai.
+    _fuzzy_added = False
+    if len(found) < 4 and len(qn) >= 3 and _rf_process is not None \
+            and _rf_fuzz is not None:
+        # Pool sirf popular queries (user code jaisa): poori popular
+        # list par "cricket" -> "ticket booking" jaisa galat fuzzy
+        # match aa raha tha, wo band.
+        _pool = [q for q, _s in _POPULAR_QUERIES
+                 if q not in found]
+        try:
+            for _text, _score, _idx in _rf_process.extract(
+                    qn, _pool, scorer=_rf_fuzz.WRatio,
+                    limit=8, score_cutoff=70):
+                _before = len(found)
+                # Saajha shabd wala match upar: "pubg naam" par
+                # pubg stylish name, free fire naam se pehle
+                _shared = len(set(tokens) & set(_text.split()))
+                offer(_text, 550 + _score + _shared * 20
+                      + _POPULAR_QUERY_SCORE.get(_text, 0) / 10)
+                if len(found) > _before:
+                    _fuzzy_added = True
+        except Exception:
+            pass
     # 4b) Trending searches: prefix match ho to upar dikhao
     for i, t in enumerate(get_trending(20)):
         tl = t.lower()
@@ -5315,7 +5387,9 @@ def suggest_queries(q: str, limit: int = 8) -> list:
     #    zabardasti ke sujhav na banein. Roman Hindi query par
     #    offer() ka language rule inhe khud rok deta hai.
     if found and len(found) < 6 and " " not in qn and len(qn) >= 3 \
-            and qn not in _KNOWN_SITE_SUGGEST:
+            and qn not in _KNOWN_SITE_SUGGEST \
+            and not (_fuzzy_added and qn not in _SUGGEST_TAILS) \
+            and not (roman_query and qn not in _SUGGEST_TAILS):
         tails = _SUGGEST_TAILS.get(qn) or (
             "news", "video", "online", "download", "app", "website")
         for i, tail in enumerate(tails):
@@ -5346,6 +5420,23 @@ def suggest(request: Request, q: str = Query("", max_length=100),
     return _etag_json(
         request, {"query": q,
                   "suggestions": suggest_queries(q, limit)}, cc)
+
+
+@app.get("/autocomplete")
+def autocomplete(request: Request,
+                 q: str = Query("", max_length=100),
+                 limit: int = 8):
+    """Website search bar ke liye (user code): /autocomplete?q=ins
+    -> {"query": "ins", "suggestions": [...]}. /suggest wali hi
+    logic hai. Khaali q par error nahi, khaali list (app na toote).
+    CORS upar allow_origins=["*"] se website se bhi chalega."""
+    limit = max(1, min(limit, 20))
+    _maybe_prewarm_bg()
+    cc = ("public, max-age=60, s-maxage=300, "
+          "stale-while-revalidate=600")
+    sugg = suggest_queries(q, limit) if q.strip() else []
+    return _etag_json(
+        request, {"query": q, "suggestions": sugg}, cc)
 
 
 @app.post("/click")
