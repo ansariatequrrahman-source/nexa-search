@@ -1457,8 +1457,10 @@ def health():
         redis_ok = False
         if url_base and token:
             try:
-                data = _redis_pipeline([["PING"]], timeout=5,
-                                       force=True)
+                data = _redis_pipeline(
+                    [["PING"]], timeout=5,
+                    force=_time.time()
+                    >= _redis_state["down_until"])
                 redis_ok = bool(
                     isinstance(data, list) and data
                     and data[0].get("result") == "PONG")
@@ -6316,12 +6318,8 @@ def _prewarm_run():
         # hon utni jaldi agli search me judenge.
         _start_live_refresh()
         _time.sleep(0.5)  # pehli asli request ko raasta do
-        # Redis pool ka TLS connection pehle se bana lo, taaki
-        # pehli asli search ko handshake ka wait na ho (Step A pool)
-        try:
-            _redis_pipeline([["PING"]], timeout=2)
-        except Exception:
-            pass
+        # Prewarm PING hataya: free quota khata tha, pehli asli
+        # Redis call khud connection bana legi.
         queries, seen = [], set()
         try:
             cand = list(get_trending(10)) + list(_POPULAR_SEARCHES[:24])
