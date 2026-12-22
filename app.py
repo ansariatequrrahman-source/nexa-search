@@ -647,7 +647,10 @@ def _load_index_once() -> None:
 import time as _time
 import urllib.request as _urlreq
 
-_live_cache = {"at": 0.0, "pages": []}
+_live_cache = {"at": 0.0, "pages": [], "ttl": 900.0, "source": "none"}
+_redis_state = {"last_error": "", "down_until": 0.0,
+                "health_at": 0.0, "health_ok": False}
+_backup_live_cache = {"pages": None}
 
 def _redis_env():
     url = os.environ.get("UPSTASH_REDIS_REST_URL", "").strip()
@@ -675,8 +678,14 @@ from urllib.parse import urlparse
 _redis_pool: list = []
 _redis_pool_lock = _threading.Lock()
 
-def _redis_pipeline(commands: list, timeout: float = 2.0):
-    """Persistent TLS connection ke saath Upstash REST pipeline call (no handshake delay)."""
+def _redis_pipeline(commands: list, timeout: float = 2.0,
+                    force: bool = False):
+    """Persistent TLS connection ke saath Upstash REST pipeline call (no handshake delay).
+    Circuit breaker: quota/auth fail par kuch der Redis ko haath nahi
+    lagate (free quota aur na ghate, search backup/static se chale).
+    Asal HTTP error health me dikhta hai, secret kabhi nahi."""
+    if not force and _time.time() < _redis_state["down_until"]:
+        return None
     url_base, token = _redis_env()
     if not url_base or not token or not commands:
         return None
@@ -710,38 +719,108 @@ def _redis_pipeline(commands: list, timeout: float = 2.0):
             raw = res.read()
             if res.status != 200:
                 conn.close()
+                msg = raw.decode("utf-8", "replace")[:160]
+                msg = re.sub(r"[A-Za-z0-9_\-]{32,}", "<hidden>", msg)
+                _redis_state["last_error"] = (
+                    f"HTTP {res.status}: {msg}").strip()
+                hard = res.status in (401, 403, 429) or any(
+                    w in msg.lower() for w in
+                    ("limit", "quota", "unauthorized", "max daily"))
+                _redis_state["down_until"] = (
+                    _time.time() + (900 if hard else 120))
                 return None
             with _redis_pool_lock:
                 if len(_redis_pool) < 4:
                     _redis_pool.append(conn)
                 else:
                     conn.close()
-            return json.loads(raw.decode("utf-8"))
-        except Exception:
+            data = json.loads(raw.decode("utf-8"))
+            errs = [str(d.get("error"))[:140] for d in data
+                    if isinstance(d, dict) and d.get("error")] \
+                if isinstance(data, list) else []
+            if errs:
+                _redis_state["last_error"] = errs[0]
+                if any(w in errs[0].lower() for w in
+                       ("limit", "quota", "unauthorized",
+                        "max daily")):
+                    _redis_state["down_until"] = _time.time() + 900
+            else:
+                _redis_state["last_error"] = ""
+                _redis_state["down_until"] = 0.0
+            return data
+        except Exception as e:
+            _redis_state["last_error"] = (
+                type(e).__name__ + ": " + str(e)[:120])
             try:
                 conn.close()
             except Exception:
                 pass
+    _redis_state["down_until"] = _time.time() + 120
     return None
+
+
+def _load_backup_live_pages() -> list:
+    """Redis down ho to GitHub backup snapshot se live pages.
+    User ke page khoye hue na dikhein; Redis wapas aate hi asli
+    data iski jagah le lega."""
+    if _backup_live_cache["pages"] is not None:
+        return _backup_live_cache["pages"]
+    pages = []
+    path = os.path.join(os.path.dirname(__file__),
+                        "backup", "live-pages.jsonl")
+    try:
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    v = json.loads(line)
+                except Exception:
+                    continue
+                if v.get("url") and v.get("title"):
+                    pages.append({
+                        "title": str(v["title"])[:200],
+                        "url": str(v["url"]),
+                        "snippet": str(v.get("snippet", ""))[:500]})
+    except Exception:
+        pages = []
+    _backup_live_cache["pages"] = pages
+    return pages
 
 
 # ---- Trending searches (Upstash sorted set, user piece 2026-12-18) ----
 # Sirf query text ka count bachta hai; user/IP kuch save nahi hota.
 _trending_cache = {"at": 0.0, "items": []}
 
+_trending_pending: dict = {}
+_trending_flush_at = {"at": 0.0}
+
 def track_trending(q: str):
-    url_base, token = _redis_env()
+    # Har search par 2 Redis command free quota kha rahe the:
+    # ab memory me gin kar minute me ek baar batch bhejo.
     qn = re.sub(r"\s+", " ", (q or "").strip().lower())
-    if not url_base or not token or len(qn) < 3 or len(qn) > 50:
+    if len(qn) < 3 or len(qn) > 50:
         return
     # Personal lagne wali query trending me nahi: email / lamba number
     if "@" in qn or re.search(r"\d{6,}", qn) or qn.startswith("http"):
         return
+    if len(_trending_pending) < 200 or qn in _trending_pending:
+        _trending_pending[qn] = _trending_pending.get(qn, 0) + 1
+    now = _time.time()
+    if now - _trending_flush_at["at"] < 60:
+        return
+    _trending_flush_at["at"] = now
+    batch = list(_trending_pending.items())[:50]
+    _trending_pending.clear()
+    if not batch:
+        return
     try:
-        _redis_pipeline([
-            ["ZINCRBY", "nexa_trending", 1, qn],
-            ["ZREMRANGEBYRANK", "nexa_trending", 0, -101],
-        ], timeout=2)
+        _redis_pipeline(
+            [["ZINCRBY", "nexa_trending", n, item]
+             for item, n in batch]
+            + [["ZREMRANGEBYRANK", "nexa_trending", 0, -101]],
+            timeout=2)
     except Exception:
         pass
 
@@ -756,7 +835,7 @@ def _track_trending_bg(q: str):
 
 def get_trending(limit: int = 10) -> list:
     now = _time.time()
-    if _trending_cache["items"] and now - _trending_cache["at"] < 60:
+    if _trending_cache["items"] and now - _trending_cache["at"] < 300:
         return _trending_cache["items"][:limit]
     url_base, token = _redis_env()
     items = []
@@ -796,7 +875,7 @@ def get_clicked_boosts(q: str) -> dict:
     # Khaali boost 5 minute yaad rakho (har nayi query par Upstash
     # round-trip search ko slow karta tha); asli boost 60s, aur
     # /click aate hi usi instance par cache saaf ho jata hai.
-    if hit and _time.time() - hit[0] < (60 if hit[1] else 300):
+    if hit and _time.time() - hit[0] < (300 if hit[1] else 900):
         return hit[1]
     boosts = {}
     url_base, token = _redis_env()
@@ -1083,7 +1162,22 @@ def save_live_pages(items):
               json.dumps(v)] for v in valid], timeout=5)
         if not isinstance(resp, list):
             return valid
-        _live_cache["at"] = 0.0
+        # Cache yahin mila do: agli search par 23k page ki HVALS
+        # dobara laana quota/bandwidth dono khata tha.
+        if _live_cache["pages"] and \
+                _live_cache.get("source") == "redis":
+            by_url = {v.get("url"): v
+                      for v in _live_cache["pages"]}
+            for v in valid:
+                by_url[v["url"]] = v
+            _live_cache["pages"] = list(by_url.values())
+            _live_cache["at"] = _time.time()
+            _live_cache["ttl"] = 900.0
+            _live_cache["source"] = "redis"
+            try:
+                _build_live_processed(_live_cache["pages"])
+            except Exception:
+                pass
         # Naye page ka record: HSET result 1 = pehli baar add hua.
         # Sirf wahi nexa_recent me jayega, purana dobara nahi.
         fresh = [v for v, item in zip(valid, resp)
@@ -1172,7 +1266,7 @@ def _start_live_refresh():
 
 def get_live_pages(blocking: bool = True):
     now = _time.time()
-    if now - _live_cache["at"] < 60:
+    if now - _live_cache["at"] < _live_cache.get("ttl", 900.0):
         return _live_cache["pages"]
     if _live_cache["pages"]:
         # Purana data turant do, peeche se fresh lao (search ruke nahi)
@@ -1189,7 +1283,8 @@ def get_live_pages(blocking: bool = True):
     # Single-flight: health/count jaise caller sahi ginati ke liye
     # ruk sakte hain; HVALS fetch sirf ek baar ho.
     with _live_fetch_lock:
-        if _time.time() - _live_cache["at"] < 60:
+        if _time.time() - _live_cache["at"] < \
+                _live_cache.get("ttl", 900.0):
             return _live_cache["pages"]
         pages = _fetch_live_pages()
         _build_live_processed(pages)
@@ -1207,18 +1302,23 @@ def _fetch_live_pages():
             raws = []
             if isinstance(data, list) and data:
                 raws = data[0].get("result") or []
-            if not raws and _live_cache["pages"]:
-                # Pool/connection fail par purana data mat kho
-                pages = _live_cache["pages"]
-                _live_cache["at"] = now
-                return pages
             for raw in raws:
                 try:
                     pages.append(json.loads(raw))
                 except Exception:
                     pass
         except Exception:
-            pages = _live_cache["pages"]
+            pages = []
+    if pages:
+        _live_cache["source"] = "redis"
+        _live_cache["ttl"] = 900.0
+    else:
+        # Redis down/quota: backup snapshot se page wapas lao,
+        # count/search me page khoye hue na dikhein. 5 minute
+        # baad Redis phir try hoga (circuit breaker ke saath).
+        pages = _live_cache["pages"] or _load_backup_live_pages()
+        _live_cache["source"] = "backup" if pages else "none"
+        _live_cache["ttl"] = 300.0
     _live_cache["at"] = now
     _live_cache["pages"] = pages
     return pages
@@ -1351,23 +1451,31 @@ def countries():
 @app.get("/health")
 def health():
     url_base, token = _redis_env()
-    redis_ok = False
-    redis_error = ""
-    if url_base and token:
-        try:
-            data = _redis_pipeline([["PING"]], timeout=5)
-            redis_ok = bool(
-                isinstance(data, list) and data
-                and data[0].get("result") == "PONG")
-            if not redis_ok:
-                redis_error = "pipeline ping failed"
-        except Exception as e:
-            redis_error = type(e).__name__ + ": " + str(e)[:120]
+    # Ping minute me ek baar (quota bache); asal error dikhao.
+    if _time.time() - _redis_state["health_at"] >= 60:
+        _redis_state["health_at"] = _time.time()
+        redis_ok = False
+        if url_base and token:
+            try:
+                data = _redis_pipeline([["PING"]], timeout=5,
+                                       force=True)
+                redis_ok = bool(
+                    isinstance(data, list) and data
+                    and data[0].get("result") == "PONG")
+            except Exception as e:
+                _redis_state["last_error"] = (
+                    type(e).__name__ + ": " + str(e)[:120])
+        _redis_state["health_ok"] = redis_ok
+    live = get_live_pages()
     return {"ok": True, "indexed_pages": len(docs) + live_count(),
             "static_pages": len(docs),
-            "live_pages": len(get_live_pages()),
+            "live_pages": len(live),
+            "live_source": _live_cache.get("source", "none"),
             "redis_env": bool(url_base and token),
-            "redis_ok": redis_ok, "redis_error": redis_error}
+            "redis_ok": _redis_state["health_ok"],
+            "redis_error": ("" if _redis_state["health_ok"]
+                            else _redis_state["last_error"]
+                            or "pipeline ping failed")}
 
 
 # ---- Hinglish (Roman Hindi) intent expansion ----
