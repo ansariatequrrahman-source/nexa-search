@@ -24,6 +24,19 @@ from fastapi import FastAPI, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from rank_bm25 import BM25Okapi
 
+# RapidFuzz (user code 2026-12-22): halki C library (~3MB wheel),
+# typo correction ke liye. Na mile to purana edit-distance chalta
+# hai, server kabhi iski wajah se band nahi hoga.
+# sentence-transformers/torch (~800MB+) Vercel free par NAHI lagaya:
+# requirements-full.txt me sirf local ke liye hai, production me
+# light hashed vectors + RRF fusion wahi kaam halke me karta hai.
+try:
+    from rapidfuzz import process as _rf_process
+    from rapidfuzz.distance import DamerauLevenshtein as _rf_dl
+except Exception:
+    _rf_process = None
+    _rf_dl = None
+
 INDEX_FILE = os.path.join(os.path.dirname(__file__), "index.jsonl")
 EMBED_MODEL = os.environ.get("NEXA_EMBED_MODEL", "all-MiniLM-L6-v2")
 
@@ -394,9 +407,14 @@ def _char_vec(text: str):
     return vec / norm if norm else vec
 
 
-def _light_vector_boost(final, query: str) -> None:
-    """BM25 top candidates ko char n-gram cosine se halka boost.
-    Sirf tab jab asli semantic model band ho (fallback)."""
+def _light_vector_boost(final, query: str, bm25_scores=None) -> None:
+    """RRF fusion (user hybrid code 2026-12-22): BM25 ranking aur
+    light char n-gram vector ranking ko Reciprocal Rank Fusion
+    (1/(60+rank)) se jodo. Asli SentenceTransformer Vercel free
+    par nahi chalta, isliye vector halka wala hai; RRF score-scale
+    par nirbhar nahi karta, isliye dono ranking saaf judti hain.
+    Boost purane 0.10*cos jitna hi rakha hai taaki ranking
+    achanak na badle. Sirf top-120 candidates par."""
     if embedder is not None or not query.strip():
         return
     pos = np.nonzero(final > 0)[0]
@@ -409,6 +427,7 @@ def _light_vector_boost(final, query: str) -> None:
         return
     if len(_doc_vec_cache) > 4000:
         _doc_vec_cache.clear()
+    cos_map = {}
     for i in pos:
         i = int(i)
         vec = _doc_vec_cache.get(i)
@@ -416,9 +435,19 @@ def _light_vector_boost(final, query: str) -> None:
             d = docs[i]
             vec = _char_vec((d["title"] + " ") * 2 + d["text"][:300])
             _doc_vec_cache[i] = vec
-        cos = float(vec @ qvec)
-        if cos > 0:
-            final[i] += 0.10 * cos
+        cos_map[i] = float(vec @ qvec)
+    _base = bm25_scores if bm25_scores is not None else final
+    _rank_bm = {int(i): r for r, i in enumerate(
+        sorted(pos, key=lambda i: -_base[int(i)]))}
+    _rank_vec = {i: r for r, i in enumerate(
+        sorted(cos_map, key=lambda i: -cos_map[i]))}
+    _max_rrf = 2.0 / 60.0
+    for i, cos in cos_map.items():
+        if cos <= 0:
+            continue
+        rrf = (1.0 / (60 + _rank_bm[i])
+               + 1.0 / (60 + _rank_vec[i]))
+        final[i] += 0.10 * (rrf / _max_rrf) * min(cos * 2.0, 1.0)
 
 
 _doc_card_cache: dict = {}
@@ -2021,6 +2050,12 @@ _RECOMMEND = [
       "fancy font", "stylish name", "ig fonts", "igfonts",
       "naam stylish", "naam stylish karna hai", "stylish naam",
       "fancy naam", "cool text generator", "stylish text",
+      "fancy writing", "stylish writing", "fancy writing copy paste",
+      "insta bio", "instagram bio", "bio font", "bio ke liye font",
+      "pubg naam", "pubg name", "bgmi naam", "bgmi name",
+      "free fire naam", "free fire name", "gaming naam",
+      "gaming name", "naam banane", "naam banana", "name generator",
+      "stylish name generator", "pubg stylish name",
       "फैंसी टेक्स्ट", "स्टाइलिश नाम", "फॉन्ट जनरेटर",
       "इंस्टाग्राम फॉन्ट", "خط مزخرف", "خطوط انستقرام",
       "مولد خطوط", "اسم مزخرف"],
@@ -4299,12 +4334,34 @@ def _correct_token(t: str) -> str:
     return _out
 
 
+# Aam search shabd jo site-naam vocabulary me nahi hote lekin
+# typo correction ka nishana bante hain (stylsh->stylish,
+# fncy->fancy, rechrge->recharge). RapidFuzz inhi + site vocab
+# par chalta hai, poore 1 lakh shabd scan nahi karta (slow hota).
+_TYPO_VOCAB = {
+    "stylish", "fancy", "writing", "generator", "recharge",
+    "banking", "iphone", "download", "booking", "hotel",
+    "movies", "shopping", "restaurant", "weather", "cricket",
+    "instagram", "youtube", "whatsapp", "facebook", "flipkart",
+    "amazon", "google", "netflix", "spotify", "telegram",
+    "hospital", "medicine", "ticket", "flight", "train",
+    "school", "college", "exam", "result", "naukri", "sarkari",
+    "wallpaper", "ringtone", "status", "photo", "video",
+    "music", "song", "movie", "game", "news", "font", "fonts",
+    "name", "naam", "bio", "copy", "paste", "text", "cool",
+    "pubg", "bgmi", "gaming", "player", "free", "fire",
+    "mobile", "phone", "price", "offer", "plan", "online",
+    "editor", "editing", "maker", "converter", "calculator",
+}
+
+
 def _correct_token_uncached(t: str) -> str:
     if t in _SPELL_FIX:
         return _SPELL_FIX[t]
-    if len(t) < 5 or t in _COMMON_WORDS or not t.isalpha() \
+    if len(t) < 4 or t in _COMMON_WORDS or not t.isalpha() \
+            or not t.isascii() \
             or t in _HINGLISH_FILLER or t in _HINGLISH_MAP \
-            or t in _QUESTION_WORDS:
+            or t in _QUESTION_WORDS or t in _TYPO_VOCAB:
         return t
     vocab = _site_vocab()
     if t in vocab:
@@ -4319,10 +4376,32 @@ def _correct_token_uncached(t: str) -> str:
             len(_sorted_vocab[_pos]) > len(t):
         return t
     cap = 1 if len(t) < 7 else 2
+    _cands = [v for v in _site_vocab_cache["by_first"].get(t[0], ())
+              if abs(len(v) - len(t)) <= cap]
+    _cands += [v for v in _TYPO_VOCAB
+               if v[0] == t[0] and abs(len(v) - len(t)) <= cap
+               and v not in vocab]
+    if _rf_process is not None:
+        # RapidFuzz Damerau: ulta-pulta akshar (amzaon->amazon)
+        # bhi 1 galti ginta hai, purana edit-distance 2 ginta tha.
+        _hits = _rf_process.extract(
+            t, _cands, scorer=_rf_dl.distance,
+            score_cutoff=cap, limit=5)
+        if not _hits:
+            return t
+        _best_d = _hits[0][1]
+        _tied = [h[0] for h in _hits if h[1] == _best_d]
+        if len(_tied) == 1:
+            return _tied[0]
+        # Barabari par aam search shabd jeete (generater->generator,
+        # fontt->font); phir bhi barabar ho to chhodo, galat
+        # correction se behtar hai asal shabd rahe.
+        _curated = [v for v in _tied if v in _TYPO_VOCAB]
+        if len(_curated) == 1:
+            return _curated[0]
+        return t
     best, best_d, ties = None, cap + 1, 0
-    for v in _site_vocab_cache["by_first"].get(t[0], ()):
-        if abs(len(v) - len(t)) > cap:
-            continue
+    for v in _cands:
         d = _edit_dist(t, v, cap)
         if d < best_d:
             best, best_d, ties = v, d, 1
@@ -6863,7 +6942,7 @@ def _search_uncached(q: str, limit: int = 20, country: str = ""):
                 final[i] += 0.8
     # Light semantic fallback boost (asli model band ho tabhi)
     try:
-        _light_vector_boost(final, search_q)
+        _light_vector_boost(final, search_q, bm25_scores)
     except Exception:
         pass
     # Dedupe (www / trailing-slash wale duplicate) ke baad bhi
