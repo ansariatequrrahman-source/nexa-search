@@ -7967,7 +7967,8 @@ def _news_image_fix(u: str) -> str:
             return re.sub(r"resize=[^&]+", "resize=720%2C405", u)
         if "i.ytimg.com" in low:
             return u.replace("/hq720.jpg", "/hqdefault.jpg")
-        if "p.imgci.com" in low or "assets.maestronewsroom.com" in low:
+        if ("p.imgci.com" in low or "assets.maestronewsroom.com" in low
+                or "hindustantimes.com/ht-img" in low):
             # Inke paas resize param nahi, original 400KB+ hai;
             # weserv se 720px, app fail par original try karta hai.
             import urllib.parse as _up2
@@ -8094,7 +8095,7 @@ def _fetch_yt_videos(query: str, limit: int = 3):
             "title": title,
             "url": "https://www.youtube.com/watch?v=" + vid,
             "source": channel,
-            "image": "https://i.ytimg.com/vi/" + vid + "/hq720.jpg",
+            "image": "https://i.ytimg.com/vi/" + vid + "/hqdefault.jpg",
             "kind": "video",
             "duration": (_j.loads(lm.group(1)) if lm else ""),
             "time": ptxt,
@@ -8170,7 +8171,7 @@ _NEWS_FEEDS = {
          "https://indianexpress.com/section/business/feed/"),
         ("BBC Business", "https://feeds.bbci.co.uk/news/business/rss.xml"),
         ("Times of India",
-         "https://timesofindia.indiatimes.com/rssfeeds/3908999.cms"),
+         "https://timesofindia.indiatimes.com/rssfeeds/1898055.cms"),
     ],
     "entertainment": [
         ("Indian Express",
