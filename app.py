@@ -6255,7 +6255,7 @@ def _tab_search(q: str, tab: str, limit: int, country: str,
                     + _up.quote_plus(base + " near me")),
             "snippet": ("Tap karke Google Maps me paas ke " + base
                         + " places, distance aur directions dekho."),
-            "score": 999.0, "own": True}
+            "score": 999.0, "own": False}
         merged = [maps_card] + [r for r in merged
                                 if "google.com/maps" not in
                                 str(r.get("url", ""))]
@@ -7443,7 +7443,8 @@ def _normalize_place_query(q: str):
     """Hinglish near-me query -> (search term, overpass filter, category).
     App purana ho tab bhi server samajh le: 'paas ki dukaan',
     'medical paas', 'nazdeek restaurant', brand naam barkarar."""
-    words = re.findall(r"[a-z0-9]+", (q or "").lower())
+    words = re.findall(r"[a-z0-9\u0900-\u097F\u0600-\u06FF]+",
+                       (q or "").lower())
     cat_word = next((w for w in words if w in _PLACE_CATEGORIES), "")
     term, filt = _PLACE_CATEGORIES.get(cat_word, ("", ""))
     brand = [w for w in words
@@ -8266,5 +8267,5 @@ def get_discover_news(request: Request = None, category: str = ""):
         _news_cache[cat] = (_time.time(), merged)
     return _etag_json(
         request, {"news": merged, "category": cat},
-        "public, max-age=0, s-maxage=900, "
-        "stale-while-revalidate=1800")
+        ("public, max-age=0, s-maxage=900, "
+         "stale-while-revalidate=1800") if merged else "no-store")
