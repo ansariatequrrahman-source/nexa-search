@@ -1023,7 +1023,9 @@ _trending_cache = {"at": 0.0, "items": [], "scores": {}}
 _trending_pending: dict = {}
 _trending_local: dict = {}   # is instance par seekha hua count
 _trending_flush_at = {"at": 0.0}
-_LEARNED_MIN_SHOW = 2        # ek baar ki query dusro ko na dikhe
+_LEARNED_MIN_SHOW = 3        # user MIN_POPULARITY=3 anti-spam:
+# seekhi query kam se kam 3 baar ho tabhi dusro ko dikhe;
+# seed/popular sujhav isse alag hain, unpar asar nahi
 _LEARNED_POOL_MAX = 500      # Redis me sirf top-500 query bachein
 _SENSITIVE_QUERY_WORDS = {
     "password", "passwd", "otp", "pin", "cvv", "aadhaar", "aadhar",
@@ -5281,7 +5283,9 @@ _SUGGEST_TAILS = {
 
 
 def suggest_queries(q: str, limit: int = 8) -> list:
-    qn = re.sub(r"\s+", " ", (q or "").strip().lower())[:80]
+    # User code autocomplete max_length=50: 422 error ki jagah
+    # chup-chaap 50 akshar tak kaato, lambi query par app na toote
+    qn = re.sub(r"\s+", " ", (q or "").strip().lower())[:50]
     if not qn:
         merged = []
         for t in get_trending(10) + _POPULAR_SEARCHES:
@@ -5472,8 +5476,9 @@ def suggest_queries(q: str, limit: int = 8) -> list:
             pass
     # 4b) Auto-learned query stats (user SQLite code): seekhi hui
     #     query popularity ke hisab se. Prefix sabse upar, phir
-    #     substring, phir fuzzy (cutoff 75). Ek baar seekhi query
-    #     dusro ko nahi dikhti (kam se kam 2 baar), junk pool cap
+    #     substring, phir fuzzy (cutoff 75). Seekhi query dusro
+    #     ko tabhi dikhti hai jab kam se kam 3 baar ho
+    #     (MIN_POPULARITY anti-spam), junk pool cap
     #     aur score cap se mashhoor sujhav ko nahi dabata.
     import math as _math
     _learned = [(t, sc) for t, sc in get_learned_queries(200)
