@@ -825,6 +825,49 @@ def _build_bm25_fast() -> None:
     _vocab_sorted = sorted(_postings.keys())
 
 
+# Band (404/410/526 confirm) page - live/Redis se bhi na dikhein, dobara add na hon.
+_DEAD_URLS = {
+    'https://altern.ai/ai/gpt-4o-mini',
+    'https://app.baseten.co/apps/VqK2vYP/operator_views/pqvba2q',
+    'https://archie.8base.com/',
+    'https://audio-keyframe-generator.glitch.me/',
+    'https://blog.premai.io/evaluation-of-llms-part-2/',
+    'https://dittto.ai',
+    'https://en.wikipedia.org/wiki/Ras_Al_Khair',
+    'https://jxnl.github.io/instructor/',
+    'https://laion-aesthetic.datasette.io/laion-aesthetic-6pls/images',
+    'https://learn.microsoft.com/en-us/ai/playbook/technology-guidance/generative-ai/working-with-llms/eval-metrics',
+    'https://listomatic.app',
+    'https://perch.app/',
+    'https://pollinations.ai/create/stablediffusion',
+    'https://promptpal.net',
+    'https://psopk.com/en/',
+    'https://rentry.org/sdmodels',
+    'https://sbi.co.in/web/customer-care/branch-locator',
+    'https://trywilco.com/sierra',
+    'https://txt.cohere.ai/generative-ai-part-1/',
+    'https://valle-demo.github.io/',
+    'https://vallex-demo.github.io/',
+    'https://www.aldrees.com/en/',
+    'https://www.chatbotui.com/',
+    'https://www.clickable.so/',
+    'https://www.ea.com/seed/news/cog2021-adversarial-rl-content-generation',
+    'https://www.gocodeo.com/',
+    'https://www.icicibank.com/branch-atm-locator',
+    'https://www.kooapp.com/',
+    'https://www.onlineservices.nsdl.com/paam/',
+    'https://www.onlineservices.nsdl.com/paam/?nexa-guide=2',
+    'https://www.onlineservices.nsdl.com/paam/endUserRegisterContact.html',
+    'https://www.pubgmobile.com/en/home.shtml',
+    'https://www.realme.com/in/app-market',
+    'https://www.rysa.ai',
+    'https://www.tamimimarkets.com/en/',
+    'https://www.veritone.com/solutions/voice/',
+    'https://www.vivo.com/in/support/appstore',
+    'https://www.westernunion.com/sa/en/locations.html',
+    'https://www.wired.co.uk/article/artificial-intelligence-language',
+}
+
 def _load_index_once() -> None:
     global docs, bm25, embedder, doc_embeddings
     docs = []
@@ -1659,7 +1702,7 @@ def _build_live_processed(pages):
     items = []
     for v in pages:
         url = v.get("url", "")
-        if not url:
+        if not url or url in _DEAD_URLS:
             continue
         title = v.get("title", "")
         snippet = v.get("snippet", "")
@@ -8255,7 +8298,7 @@ async def ingest(payload: dict):
         title = str(it.get("title", "")).strip()[:200]
         snippet = str(it.get("snippet", "")).strip()[:500]
         if not url.startswith("http") or not title \
-                or url in seen or url in static_seen:
+                or url in seen or url in static_seen or url in _DEAD_URLS:
             continue
         text = snippet or title
         doc_idx = len(docs)
