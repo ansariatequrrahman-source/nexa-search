@@ -871,6 +871,196 @@ def _domain_diversity(results: list, q: str, max_per_host: int = 2,
     return head + deferred
 
 
+# ---- Official-site ranking (2026-12-22): do sach wali kamzori ----
+# 1) "jio recharge plan" par Paytm pehle aata tha, official Jio
+#    neeche. Operator ka naam + recharge/plan ho to usi operator
+#    ki official site sabse upar, doosre operator aur generic
+#    payment app neeche (delete nahi). Do operator compare ho
+#    rahe hon ya payment app ka naam khud likha ho to haath nahi
+#    lagate — user ka iraada wahi hai.
+# 2) Sirf "cricket" (ya cricket score/live/news jaisi generic
+#    query) par junk upar aata tha: nakli Cricbuzz domain
+#    (cricbuzz.video, en-cricbuzz.com), BBC podcast episode,
+#    Wikipedia ki team/stadium page. Asal cricket site (IPL,
+#    Cricbuzz, ESPNcricinfo, CricTracker) upar pin, junk demote.
+#    Khaas team/khiladi wali query ("india cricket team") par
+#    ye nahi lagta. Own-index-first aur baaki ranking barkarar:
+#    ye sirf own results ke andar ki tarteeb hai, click boost ke
+#    baad aur curated recommend se pehle lagta hai.
+_OPERATOR_OFFICIAL = {
+    "jio": (("jio.com",), "Jio Recharge",
+            "https://www.jio.com/selfcare/recharge/mobility/",
+            "Jio official - recharge aur prepaid plans."),
+    "airtel": (("airtel.in", "airtel.com"), "Airtel Recharge",
+               "https://www.airtel.in/",
+               "Airtel official - recharge aur prepaid plans."),
+    "vi": (("myvi.in",), "Vi Recharge", "https://www.myvi.in/",
+           "Vi official - recharge aur prepaid plans."),
+    "vodafone": (("myvi.in",), "Vi Recharge", "https://www.myvi.in/",
+                 "Vi official - recharge aur prepaid plans."),
+    "bsnl": (("bsnl.co.in",), "BSNL Recharge",
+             "https://www.bsnl.co.in/",
+             "BSNL official - recharge aur prepaid plans."),
+    "stc": (("stc.com.sa",), "STC", "https://www.stc.com.sa/",
+            "STC official - recharge aur plans Saudi Arabia."),
+    "mobily": (("mobily.com.sa",), "Mobily",
+               "https://www.mobily.com.sa/",
+               "Mobily official - recharge aur plans Saudi Arabia."),
+    "zain": (("zain.com",), "Zain", "https://www.zain.com/",
+             "Zain official - recharge aur plans."),
+    "jazz": (("jazz.com.pk",), "Jazz", "https://www.jazz.com.pk/",
+             "Jazz official - recharge aur plans Pakistan."),
+    "zong": (("zong.com.pk",), "Zong", "https://www.zong.com.pk/",
+             "Zong official - recharge aur plans Pakistan."),
+    "telenor": (("telenor.com.pk", "telenor.com"), "Telenor",
+                "https://www.telenor.com.pk/",
+                "Telenor official - recharge aur plans."),
+    "ufone": (("ufone.com",), "Ufone", "https://www.ufone.com/",
+              "Ufone official - recharge aur plans Pakistan."),
+    "etisalat": (("etisalat.ae", "etisalat.com"), "Etisalat",
+                 "https://www.etisalat.ae/",
+                 "Etisalat official - recharge aur plans."),
+}
+_RECHARGE_WORDS = {"recharge", "plan", "plans", "pack", "packs",
+                   "prepaid", "postpaid", "validity", "sim", "bill"}
+_PAYMENT_HOSTS = ("paytm.com", "phonepe.com", "freecharge.in",
+                  "mobikwik.com")
+_PAYMENT_WORDS = {"paytm", "phonepe", "freecharge", "mobikwik"}
+_CRICKET_GENERIC = {"cricket", "score", "scores", "live", "match",
+                    "news", "today", "aaj", "ipl", "ka", "ki", "ke",
+                    "khabar", "update", "updates"}
+_CRICKET_TRUSTED = [
+    ("iplt20.com", "IPL Cricket", "https://www.iplt20.com/",
+     "IPL Indian Premier League cricket - live score, schedule, "
+     "points table, teams CSK MI RCB KKR."),
+    ("cricbuzz.com", "Cricbuzz", "https://www.cricbuzz.com/",
+     "Cricbuzz - cricket live score aur commentary."),
+    ("espncricinfo.com", "ESPNcricinfo",
+     "https://www.espncricinfo.com/",
+     "ESPNcricinfo - cricket score khabar aur record."),
+    ("crictracker.com", "CricTracker", "https://www.crictracker.com/",
+     "CricTracker - cricket khabar aur score."),
+]
+_CRICKET_BOOST = {"icc-cricket.com": 0.35, "bcci.tv": 0.35,
+                  "sportskeeda.com": 0.30, "crex.com": 0.30,
+                  "pcb.com.pk": 0.25, "psl-t20.com": 0.25,
+                  "cricinfo.com": 0.15}
+_CRICKET_FAKE = (("cricbuzz", "cricbuzz.com"),
+                 ("espncricinfo", "espncricinfo.com"),
+                 ("crictracker", "crictracker.com"),
+                 ("iplt20", "iplt20.com"))
+
+
+def _host_is(host: str, domains) -> bool:
+    return any(host == d or host.endswith("." + d) for d in domains)
+
+
+def _apply_official_topic_ranking(results: list, brain: dict) -> list:
+    """Operator-recharge par official site pehle; generic cricket
+    par asal cricket site pehle, junk neeche. Baaki query par
+    list bilkul waisi ki waisi."""
+    tokens = set(brain.get("corrected_tokens") or [])
+    if not tokens or not results:
+        return results
+
+    # --- 1) Operator + recharge/plan: official site sabse upar ---
+    named = [t for t in tokens if t in _OPERATOR_OFFICIAL]
+    # vi + vodafone ek hi operator hai, compare nahi
+    named_ops = {("vi" if t == "vodafone" else t) for t in named}
+    if len(named_ops) == 1 and tokens & _RECHARGE_WORDS \
+            and not tokens & _PAYMENT_WORDS:
+        op = named[0]
+        domains, title, url, snippet = _OPERATOR_OFFICIAL[op]
+        other_domains = [d for name, (ds, _t, _u, _s)
+                         in _OPERATOR_OFFICIAL.items()
+                         if name not in named and name != op
+                         for d in ds]
+        best, best_rank = None, -99
+        for r in results:
+            host, path = _host_path(r.get("url", ""))
+            if _host_is(host, domains):
+                rank = float(r.get("score", 0))
+                if "recharge" in path or "plan" in path:
+                    rank += 2
+                if "recharge" in r.get("title", "").lower() \
+                        or "plan" in r.get("title", "").lower():
+                    rank += 1
+                if "nexa-guide" in r.get("url", ""):
+                    rank -= 0.5
+                if rank > best_rank:
+                    best, best_rank = r, rank
+            elif _host_is(host, other_domains):
+                r["score"] = round(float(r.get("score", 0)) - 0.6, 4)
+            elif _host_is(host, _PAYMENT_HOSTS):
+                r["score"] = round(float(r.get("score", 0)) - 0.2, 4)
+        rest = [r for r in results if r is not best]
+        rest.sort(key=lambda r: (-float(r.get("score", 0)), r["url"]))
+        if best is None:
+            best = {"title": title, "url": url, "snippet": snippet,
+                    "own": True}
+        top = max([float(r.get("score", 0)) for r in rest]
+                  + [float(best.get("score", 0))])
+        best["score"] = round(top + 0.05, 4)
+        return [best] + rest
+
+    # --- 2) Generic cricket: asal site upar, junk neeche ---
+    if "cricket" in tokens and tokens <= _CRICKET_GENERIC:
+        trusted_domains = [d for d, _t, _u, _s in _CRICKET_TRUSTED]
+        for r in results:
+            host, path = _host_path(r.get("url", ""))
+            score = float(r.get("score", 0))
+            if _host_is(host, trusted_domains):
+                pass  # pin neeche hota hai
+            elif any(b in host and not _host_is(host, (d,))
+                     for b, d in _CRICKET_FAKE):
+                score -= 1.2  # nakli lookalike domain
+            elif host in ("duckduckgo.com", "www.bing.com",
+                          "bing.com"):
+                score -= 1.0  # search-engine redirect page
+            elif "/sounds/" in path:
+                score -= 0.7  # podcast episode, score page nahi
+            elif "wikipedia.org" in host and (
+                    "(" in r.get("title", "")
+                    or r.get("title", "").lower().endswith(
+                        "cricket team")
+                    or "stadium" in r.get("title", "").lower()):
+                score -= 0.7  # team/stadium/person page
+            elif "wikipedia.org" in host:
+                score -= 0.15
+            elif _host_is(host, tuple(_CRICKET_BOOST)):
+                for d, b in _CRICKET_BOOST.items():
+                    if _host_is(host, (d,)):
+                        score += b
+                        break
+            elif not str(r.get("snippet", "")).strip():
+                score -= 0.3  # khaali snippet wali anjaan site
+            r["score"] = round(score, 4)
+        pinned, used = [], set()
+        for domain, title, url, snippet in _CRICKET_TRUSTED:
+            cand = [r for r in results
+                    if id(r) not in used
+                    and _host_is(_host_path(r.get("url", ""))[0],
+                                 (domain,))]
+            if cand:
+                entry = max(cand, key=lambda r: float(
+                    r.get("score", 0)))
+            else:
+                entry = {"title": title, "url": url,
+                         "snippet": snippet, "own": True,
+                         "score": 0}
+            used.add(id(entry))
+            pinned.append(entry)
+        rest = [r for r in results if id(r) not in used]
+        rest.sort(key=lambda r: (-float(r.get("score", 0)), r["url"]))
+        top = max([float(r.get("score", 0)) for r in rest]
+                  + [float(r.get("score", 0)) for r in pinned])
+        for i, entry in enumerate(pinned):
+            entry["score"] = round(top + 0.04 - i * 0.01, 4)
+        return pinned + rest
+
+    return results
+
+
 def save_live_pages(items):
     url_base, token = _redis_env()
     valid = []
@@ -6365,6 +6555,7 @@ def _search_uncached(q: str, limit: int = 20, country: str = ""):
                 seen0.add(key)
                 deduped0.append(r)
         _boosted0 = _apply_click_boosts(deduped0, q, _boosts_ready())
+        deduped0 = _apply_official_topic_ranking(deduped0, brain)
         results0 = _apply_recommend(_domain_diversity(deduped0, q), brain, limit)
         return {"query": q, "count": len(results0), "results": results0,
                 "corrected_query": brain["corrected_query"],
@@ -6656,6 +6847,7 @@ def _search_uncached(q: str, limit: int = 20, country: str = ""):
                 r["score"] = round(r["score"] - 0.8, 4)
         deduped.sort(key=lambda r: (-r["score"], r["url"]))
     _boosted = _apply_click_boosts(deduped, q, _boosts_ready())
+    deduped = _apply_official_topic_ranking(deduped, brain)
     results = _apply_recommend(_domain_diversity(deduped, q), brain, limit)
     # Near-me: sabse upar Google Maps result — touch karte hi Maps
     # khule (app https maps link ko Maps/web me kholta hai, geo bhi
