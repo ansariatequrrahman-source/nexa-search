@@ -7942,6 +7942,43 @@ def _fetch_og_image(article_url: str) -> str:
     return ""
 
 
+
+# Kuch image CDN (NDTV) browser ke bahar har client ko 403 dete hain,
+# isliye unki photo card par kabhi nahi aati thi. Aise host wali
+# photo ko missing maano taaki og fallback / drop kaam kare.
+_NEWS_IMG_BLOCKED_HOSTS = ("c.ndtvimg.com", "ndtvimg.com")
+
+
+def _news_image_fix(u: str) -> str:
+    """Discover photo halki + pakki: badi original photo (IE 1.2MB
+    tak) phone par slow/jank karti thi. Source ke apne resize
+    param se ~720px version lo; blocked host khaali return."""
+    if not u:
+        return ""
+    low = u.lower()
+    if any(h in low for h in _NEWS_IMG_BLOCKED_HOSTS):
+        return ""
+    try:
+        if "images.indianexpress.com" in low and "?" not in u:
+            return u + "?w=720"
+        if "ichef.bbci.co.uk" in low:
+            return u.replace("/240/", "/640/")
+        if "aljazeera.com" in low and "resize=" in low:
+            return re.sub(r"resize=[^&]+", "resize=720%2C405", u)
+        if "i.ytimg.com" in low:
+            return u.replace("/hq720.jpg", "/hqdefault.jpg")
+        if "p.imgci.com" in low or "assets.maestronewsroom.com" in low:
+            # Inke paas resize param nahi, original 400KB+ hai;
+            # weserv se 720px, app fail par original try karta hai.
+            import urllib.parse as _up2
+            return ("https://images.weserv.nl/?url=" +
+                    _up2.quote(u.replace("http://", "https://"), safe="") +
+                    "&w=720")
+    except Exception:
+        pass
+    return u
+
+
 def _fetch_single_feed(feed_info):
     source_name, urls = feed_info
     if isinstance(urls, str):
@@ -7955,7 +7992,7 @@ def _fetch_single_feed(feed_info):
             for item in root.findall(".//item")[:12]:
                 title = (item.findtext("title") or "").strip()
                 link = (item.findtext("link") or "").strip()
-                img = _extract_rss_image(item)
+                img = _news_image_fix(_extract_rss_image(item))
                 if title and link.startswith("http"):
                     out.append({
                         "title": title,
@@ -8093,14 +8130,16 @@ _NEWS_VIDEO_QUERIES = {
 # Saare URL asli RSS hain, live verify kiye hue.
 _NEWS_FEEDS = {
     "all": [
-        ("NDTV", "https://feeds.feedburner.com/ndtvnews-top-stories"),
+        ("Hindustan Times",
+         "https://www.hindustantimes.com/feeds/rss/india-news/rssfeed.xml"),
         ("Indian Express", "https://indianexpress.com/feed/"),
         ("BBC News", "https://feeds.bbci.co.uk/news/world/rss.xml"),
         ("Arab News", ["https://www.arabnews.com/rss.xml",
                        "https://www.arabnews.pk/rss.xml"]),
     ],
     "india": [
-        ("NDTV", "https://feeds.feedburner.com/ndtvnews-india-news"),
+        ("Hindustan Times",
+         "https://www.hindustantimes.com/feeds/rss/india-news/rssfeed.xml"),
         ("Times of India",
          "https://timesofindia.indiatimes.com/rssfeedstopstories.cms"),
         ("BBC India",
@@ -8172,14 +8211,14 @@ def get_discover_news(request: Request = None, category: str = ""):
         buckets = [f.result() for f in feed_futs]
         vid_buckets = [f.result() for f in vid_futs]
 
-    # All me India sabse bada hissa: pehle 2 bucket (NDTV/Indian
+    # All me India sabse bada hissa: pehle 2 bucket (HT/Indian
     # Express) har round me 2-2, baaki 1-1.
     articles, seen_urls, seen_titles = [], set(), set()
-    for i in range(8):
+    for i in range(12):
         for bi, b in enumerate(buckets):
             take = 2 if (cat == "all" and bi < 2) else 1
             for j in range(i * take, i * take + take):
-                if j < len(b) and len(articles) < 20 \
+                if j < len(b) and len(articles) < 26 \
                         and b[j]["url"] not in seen_urls \
                         and b[j]["title"].lower()[:60] not in seen_titles:
                     seen_urls.add(b[j]["url"])
@@ -8196,6 +8235,22 @@ def get_discover_news(request: Request = None, category: str = ""):
                 seen_urls.add(b[i]["url"])
                 seen_titles.add(b[i]["title"].lower()[:60])
                 videos.append(b[i])
+    # og:image fallback merge se pehle: jin article ki RSS photo
+    # khaali/blocked hai unke liye parallel; phir bhi photo na mile
+    # to article hata do (pool bada hai, feed phir bhi bhari
+    # rahegi) — Chrome Discover me har card par photo hoti hai,
+    # text-only card user ko bug lagta hai.
+    missing = [item for item in articles if not item["image"]][:20]
+    if missing:
+        with _ThreadPoolExecutor(max_workers=8) as pool:
+            og_images = list(pool.map(
+                lambda item: _news_image_fix(_fetch_og_image(item["url"])),
+                missing))
+        for item, og in zip(missing, og_images):
+            if og:
+                item["image"] = og
+    articles = [item for item in articles if item["image"]]
+
     merged, ai, vi = [], 0, 0
     while (ai < len(articles) or vi < len(videos)) and len(merged) < 30:
         # 2 article, 1 video ka rhythm; ek khatm ho to dusra chale
@@ -8205,15 +8260,6 @@ def get_discover_news(request: Request = None, category: str = ""):
         if vi < len(videos) and len(merged) < 30:
             merged.append(videos[vi]); vi += 1
 
-    # og:image fallback: sirf top-10 me un items ke liye jinki RSS photo
-    # khaali hai, sab parallel (1.5s timeout) taaki /news slow na ho
-    missing = [item for item in merged if not item["image"]][:14]
-    if missing:
-        with _ThreadPoolExecutor(max_workers=8) as pool:
-            og_images = list(pool.map(lambda item: _fetch_og_image(item["url"]), missing))
-        for item, og in zip(missing, og_images):
-            if og:
-                item["image"] = og
 
     if merged:
         _news_cache[cat] = (_time.time(), merged)
