@@ -8142,10 +8142,32 @@ def _fetch_og_image(article_url: str) -> str:
 _NEWS_IMG_BLOCKED_HOSTS = ("c.ndtvimg.com", "ndtvimg.com")
 
 
+# Discover photo apne server se: kuch image host phone par photo
+# nahi dete the (Indian Express card par sirf placeholder "I"
+# dikha, photo kabhi load nahi hui — user screenshot 2026-12-22),
+# kuch WebP dete hain jo har phone par pakka decode nahi hota.
+# Isliye article photo /news-img proxy se JPEG bankar aati hai;
+# proxy sirf neeche wale news image host allow karta hai (SSRF
+# guard), size cap + asal image magic check ke saath.
+_NEWS_IMG_HOSTS = (
+    "images.indianexpress.com", "hindustantimes.com",
+    "ichef.bbci.co.uk", "assets.maestronewsroom.com",
+    "aljazeera.com", "th-i.thgim.com", "livemint.com",
+    "media.crictracker.com", "bollywoodhungama.com",
+    "static.toiimg.com", "gadgets360cdn.com", "p.imgci.com",
+    "arabnews.com", "arabnews.pk", "bbci.co.uk",
+)
+
+
+def _news_img_host_ok(host: str) -> bool:
+    host = (host or "").lower()
+    return any(host == h or host.endswith("." + h)
+               for h in _NEWS_IMG_HOSTS)
+
+
 def _news_image_fix(u: str) -> str:
-    """Discover photo halki + pakki: badi original photo (IE 1.2MB
-    tak) phone par slow/jank karti thi. Source ke apne resize
-    param se ~720px version lo; blocked host khaali return."""
+    """Discover photo pakki: resize param se ~720px, phir apne
+    /news-img proxy se. Blocked host khaali return."""
     if not u:
         return ""
     low = u.lower()
@@ -8153,24 +8175,62 @@ def _news_image_fix(u: str) -> str:
         return ""
     try:
         if "images.indianexpress.com" in low and "?" not in u:
-            return u + "?w=720"
-        if "ichef.bbci.co.uk" in low:
-            return u.replace("/240/", "/640/")
-        if "aljazeera.com" in low and "resize=" in low:
-            return re.sub(r"resize=[^&]+", "resize=720%2C405", u)
-        if "i.ytimg.com" in low:
+            u = u + "?w=720"
+        elif "ichef.bbci.co.uk" in low:
+            u = u.replace("/240/", "/640/")
+        elif "aljazeera.com" in low and "resize=" in low:
+            u = re.sub(r"resize=[^&]+", "resize=720%2C405", u)
+        elif "i.ytimg.com" in low:
             return u.replace("/hq720.jpg", "/hqdefault.jpg")
-        if ("p.imgci.com" in low or "assets.maestronewsroom.com" in low
-                or "hindustantimes.com/ht-img" in low):
-            # Inke paas resize param nahi, original 400KB+ hai;
-            # weserv se 720px, app fail par original try karta hai.
+        host = urlparse(u).hostname or ""
+        if _news_img_host_ok(host):
             import urllib.parse as _up2
-            return ("https://images.weserv.nl/?url=" +
-                    _up2.quote(u.replace("http://", "https://"), safe="") +
-                    "&w=720")
+            return ("https://nexa-search-zeta.vercel.app/news-img?u=" +
+                    _up2.quote(u.replace("http://", "https://"), safe=""))
     except Exception:
         pass
     return u
+
+
+@app.get("/news-img")
+def news_image_proxy(u: str = ""):
+    from fastapi.responses import Response as _Resp
+    try:
+        parsed = urlparse(u)
+        if parsed.scheme != "https" or not _news_img_host_ok(
+                parsed.hostname or ""):
+            return _Resp(status_code=400)
+        req = _urlreq.Request(u, headers={
+            "User-Agent": "Mozilla/5.0 (Linux; Android 14) "
+            "AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36",
+            # WebP nahi maango: JPEG/PNG har phone par decode hota hai
+            "Accept": "image/jpeg,image/png,image/*;q=0.8",
+        })
+        with _urlreq.urlopen(req, timeout=10) as resp:
+            if resp.status != 200 or not _news_img_host_ok(
+                    urlparse(resp.geturl()).hostname or ""):
+                return _Resp(status_code=502)
+            ctype = (resp.headers.get("Content-Type") or "").lower()
+            data = resp.read(3 * 1024 * 1024 + 1)
+        if len(data) > 3 * 1024 * 1024 or len(data) < 100:
+            return _Resp(status_code=502)
+        if data[:3] == b"\xff\xd8\xff":
+            media = "image/jpeg"
+        elif data[:8] == b"\x89PNG\r\n\x1a\n":
+            media = "image/png"
+        elif data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+            media = "image/webp"
+        elif data[:6] in (b"GIF87a", b"GIF89a"):
+            media = "image/gif"
+        elif "image" not in ctype:
+            return _Resp(status_code=502)
+        else:
+            media = ctype.split(";")[0]
+        return _Resp(content=data, media_type=media, headers={
+            "Cache-Control": "public, max-age=86400, "
+            "s-maxage=86400, immutable"})
+    except Exception:
+        return _Resp(status_code=502)
 
 
 def _fetch_single_feed(feed_info):
@@ -8319,6 +8379,9 @@ _NEWS_VIDEO_QUERIES = {
                       "netflix series trailer"],
 }
 
+# Blocked source bahar (2026-12-22 user phone + live test):
+# Indian Express photo/card phone par block, Times of India /
+# Gadgets 360 / ESPNcricinfo article 403. Sirf khulne wale source.
 # Category feeds: app chips (All/India/World/Cricket/Technology/
 # Business/Entertainment) + user ke naam (For You/Tech/Sports) dono.
 # Saare URL asli RSS hain, live verify kiye hue.
@@ -8326,7 +8389,7 @@ _NEWS_FEEDS = {
     "all": [
         ("Hindustan Times",
          "https://www.hindustantimes.com/feeds/rss/india-news/rssfeed.xml"),
-        ("Indian Express", "https://indianexpress.com/feed/"),
+        ("The Hindu", "https://www.thehindu.com/feeder/default.rss"),
         ("BBC News", "https://feeds.bbci.co.uk/news/world/rss.xml"),
         ("Arab News", ["https://www.arabnews.com/rss.xml",
                        "https://www.arabnews.pk/rss.xml"]),
@@ -8334,8 +8397,7 @@ _NEWS_FEEDS = {
     "india": [
         ("Hindustan Times",
          "https://www.hindustantimes.com/feeds/rss/india-news/rssfeed.xml"),
-        ("Times of India",
-         "https://timesofindia.indiatimes.com/rssfeedstopstories.cms"),
+        ("The Hindu", "https://www.thehindu.com/feeder/default.rss"),
         ("BBC India",
          "https://feeds.bbci.co.uk/news/world/asia/india/rss.xml"),
     ],
@@ -8346,33 +8408,32 @@ _NEWS_FEEDS = {
                        "https://www.arabnews.pk/rss.xml"]),
     ],
     "technology": [
-        ("Gadgets 360", "https://feeds.feedburner.com/gadgets360-latest"),
+        ("Hindustan Times",
+         "https://www.hindustantimes.com/feeds/rss/technology/rssfeed.xml"),
         ("BBC Technology",
          "https://feeds.bbci.co.uk/news/technology/rss.xml"),
-        ("Indian Express",
-         "https://indianexpress.com/section/technology/feed/"),
+        ("The Hindu",
+         "https://www.thehindu.com/sci-tech/technology/feeder/default.rss"),
     ],
     "cricket": [
-        ("ESPNcricinfo",
-         "https://www.espncricinfo.com/rss/content/story/feeds/6.xml"),
+        ("CricTracker", "https://www.crictracker.com/feed/"),
         ("BBC Cricket", "https://feeds.bbci.co.uk/sport/cricket/rss.xml"),
-        ("Indian Express",
-         "https://indianexpress.com/section/sports/cricket/feed/"),
+        ("Hindustan Times",
+         "https://www.hindustantimes.com/feeds/rss/cricket/rssfeed.xml"),
     ],
     "business": [
-        ("Indian Express",
-         "https://indianexpress.com/section/business/feed/"),
+        ("Livemint", "https://www.livemint.com/rss/news"),
         ("BBC Business", "https://feeds.bbci.co.uk/news/business/rss.xml"),
-        ("Times of India",
-         "https://timesofindia.indiatimes.com/rssfeeds/1898055.cms"),
+        ("Hindustan Times",
+         "https://www.hindustantimes.com/feeds/rss/business/rssfeed.xml"),
     ],
     "entertainment": [
-        ("Indian Express",
-         "https://indianexpress.com/section/entertainment/feed/"),
+        ("Bollywood Hungama",
+         "https://www.bollywoodhungama.com/rss/news.xml"),
         ("BBC Entertainment",
          "https://feeds.bbci.co.uk/news/entertainment_and_arts/rss.xml"),
-        ("Times of India",
-         "https://timesofindia.indiatimes.com/rssfeeds/1081479906.cms"),
+        ("Hindustan Times",
+         "https://www.hindustantimes.com/feeds/rss/entertainment/rssfeed.xml"),
     ],
 }
 _NEWS_CAT_ALIAS = {"for you": "all", "foryou": "all", "": "all",
