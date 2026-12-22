@@ -1009,70 +1009,170 @@ def _load_backup_live_pages() -> list:
     return pages
 
 
-# ---- Trending searches (Upstash sorted set, user piece 2026-12-18) ----
-# Sirf query text ka count bachta hai; user/IP kuch save nahi hota.
-_trending_cache = {"at": 0.0, "items": []}
-
+# ---- Trending + auto-learning query stats (user SQLite code) ----
+# SQLite file Vercel par nahi bachegi (filesystem ephemeral hai),
+# isliye wahi query_stats wala idea Redis sorted set
+# "nexa_trending" me hai: query -> popularity count. Sirf query
+# text ka count bachta hai; user/IP/device kuch save nahi hota.
+# Redis quota khatm ho to count memory queue me rehta hai aur
+# quota wapas aane par batch flush hota hai (har search par Redis
+# command nahi, free quota bache). Seed popular queries
+# _POPULAR_QUERIES me pehle se hain (instagram bio 98, stylish
+# text 95, pubg stylish 90, free fire 89...).
+_trending_cache = {"at": 0.0, "items": [], "scores": {}}
 _trending_pending: dict = {}
+_trending_local: dict = {}   # is instance par seekha hua count
 _trending_flush_at = {"at": 0.0}
+_LEARNED_MIN_SHOW = 2        # ek baar ki query dusro ko na dikhe
+_LEARNED_POOL_MAX = 500      # Redis me sirf top-500 query bachein
+_SENSITIVE_QUERY_WORDS = {
+    "password", "passwd", "otp", "pin", "cvv", "aadhaar", "aadhar",
+    "pan card number", "account number", "bank account", "ifsc",
+    "credit card", "debit card", "secret", "token", "api key",
+    "mera number", "my number", "phone number", "mobile number",
+    "email id", "ghar ka address", "home address",
+}
 
-def track_trending(q: str):
-    # Har search par 2 Redis command free quota kha rahe the:
-    # ab memory me gin kar minute me ek baar batch bhejo.
+def _learnable_query(q: str) -> str:
+    """Seekhne layak query saaf karke do, warna khaali string.
+    User code wala filter (3-60 akshar) + privacy/gibberish guard."""
     qn = re.sub(r"\s+", " ", (q or "").strip().lower())
-    if len(qn) < 3 or len(qn) > 50:
-        return
-    # Personal lagne wali query trending me nahi: email / lamba number
-    if "@" in qn or re.search(r"\d{6,}", qn) or qn.startswith("http"):
-        return
-    if len(_trending_pending) < 200 or qn in _trending_pending:
-        _trending_pending[qn] = _trending_pending.get(qn, 0) + 1
+    if len(qn) < 3 or len(qn) > 60 or len(qn.split()) > 8:
+        return ""
+    if ("@" in qn or qn.startswith(("http://", "https://", "www."))
+            or re.search(r"\d{6,}", qn)
+            or re.search(r"(?:\d[ -]?){9,}\d", qn)
+            or any(w in qn for w in _SENSITIVE_QUERY_WORDS)):
+        return ""
+    letters = sum(c.isalpha() for c in qn)
+    if letters < 3 or letters / max(len(qn), 1) < 0.55:
+        return ""
+    # Gibberish: ek hi akshar baar-baar, ya bina vowel lambi string
+    if re.search(r"(.)\1{4,}", qn):
+        return ""
+    compact = re.sub(r"[^a-z]", "", qn)
+    if len(compact) >= 8 and not re.search(r"[aeiou]", compact):
+        return ""
+    if len(compact) >= 6 and any(
+            compact in row for row in (
+                "qwertyuiop", "asdfghjkl", "zxcvbnm",
+                "poiuytrewq", "lkjhgfdsa", "mnbvcxz")):
+        return ""
+    if any(len(w) > 24 for w in qn.split()):
+        return ""
+    return qn
+
+def _flush_learned(force=False):
+    """Pending counts ek batch me Redis bhejo. Fail ho to queue
+    wapas rakho (purana bug: fail par bhi clear ho jata tha)."""
     now = _time.time()
-    if now - _trending_flush_at["at"] < 60:
+    if not force and now - _trending_flush_at["at"] < 60:
         return
-    _trending_flush_at["at"] = now
+    if _time.time() < _redis_state["down_until"]:
+        return  # circuit breaker: quota par haath nahi
     batch = list(_trending_pending.items())[:50]
-    _trending_pending.clear()
     if not batch:
         return
+    _trending_flush_at["at"] = now
     try:
-        _redis_pipeline(
+        resp = _redis_pipeline(
             [["ZINCRBY", "nexa_trending", n, item]
              for item, n in batch]
-            + [["ZREMRANGEBYRANK", "nexa_trending", 0, -101]],
+            + [["ZREMRANGEBYRANK", "nexa_trending", 0,
+                -(_LEARNED_POOL_MAX + 1)]],
             timeout=2)
     except Exception:
+        resp = None
+    if isinstance(resp, list) and resp and not any(
+            isinstance(d, dict) and d.get("error") for d in resp):
+        for item, n in batch:
+            left = _trending_pending.get(item, 0) - n
+            if left > 0:
+                _trending_pending[item] = left
+            else:
+                _trending_pending.pop(item, None)
+        _trending_cache["at"] = 0.0  # agli baar taza scores
+
+def learn_query(q: str):
+    """User code learn_query: har search par popularity +1."""
+    qn = _learnable_query(q)
+    if not qn:
+        return
+    if len(_trending_local) < 1000 or qn in _trending_local:
+        _trending_local[qn] = _trending_local.get(qn, 0) + 1
+    if len(_trending_pending) < 200 or qn in _trending_pending:
+        _trending_pending[qn] = _trending_pending.get(qn, 0) + 1
+    # Seekhi query ke prefix wale suggest cache saaf, taaki
+    # sujhav turant dikhe (30 min cache me na atke)
+    try:
+        for k in [k for k in _SUGGEST_CACHE
+                  if qn.startswith(k) or k.startswith(qn[:3])]:
+            _SUGGEST_CACHE.pop(k, None)
+    except Exception:
         pass
+    _flush_learned()
+
+# Purana naam (route/prewarm) waisa hi chale
+def track_trending(q: str):
+    learn_query(q)
 
 def _track_trending_bg(q: str):
     # Search slow na ho: background thread me count karo
     try:
         import threading as _th
-        _th.Thread(target=track_trending, args=(q,),
+        _th.Thread(target=learn_query, args=(q,),
                    daemon=True).start()
     except Exception:
         pass
 
-def get_trending(limit: int = 10) -> list:
+def get_learned_queries(limit: int = 200) -> list:
+    """[(query, popularity)] - Redis scores + is instance ka
+    seekha count mila kar. Redis down ho to sirf local/seed kaam
+    karega; permanent tabhi jab flush Redis tak pahunche."""
     now = _time.time()
-    if _trending_cache["items"] and now - _trending_cache["at"] < 300:
-        return _trending_cache["items"][:limit]
-    url_base, token = _redis_env()
-    items = []
-    if url_base and token:
-        try:
-            data = _redis_pipeline(
-                [["ZREVRANGE", "nexa_trending", 0, 19]], timeout=2)
-            flat = []
-            if isinstance(data, list) and data:
-                flat = data[0].get("result") or []
-            items = [str(x) for x in flat if str(x).strip()]
-        except Exception:
-            items = []
+    scores = {}
+    if now - _trending_cache["at"] < 300 and _trending_cache["scores"]:
+        scores = dict(_trending_cache["scores"])
+    else:
+        url_base, token = _redis_env()
+        if url_base and token:
+            try:
+                data = _redis_pipeline(
+                    [["ZREVRANGE", "nexa_trending", 0,
+                      _LEARNED_POOL_MAX - 1, "WITHSCORES"]],
+                    timeout=2)
+                flat = []
+                if isinstance(data, list) and data:
+                    flat = data[0].get("result") or []
+                for i in range(0, len(flat) - 1, 2):
+                    try:
+                        scores[str(flat[i])] = float(flat[i + 1])
+                    except Exception:
+                        pass
+            except Exception:
+                scores = {}
+        if scores:
+            _trending_cache["at"] = now
+            _trending_cache["scores"] = dict(scores)
+            _trending_cache["items"] = [
+                q for q, _ in sorted(scores.items(),
+                                     key=lambda x: -x[1])[:20]]
+    for qn, n in _trending_local.items():
+        # Local count Redis score ke upar tabhi jodo jab wo abhi
+        # flush nahi hua (pending me hai), warna dohra ginna hoga
+        scores[qn] = scores.get(qn, 0) + min(
+            n, _trending_pending.get(qn, 0) or
+            (n if not _trending_cache["scores"] else 0))
+    ranked = sorted(
+        ((q, s) for q, s in scores.items() if _learnable_query(q)),
+        key=lambda x: -x[1])
+    return ranked[:limit]
+
+def get_trending(limit: int = 10) -> list:
+    items = [q for q, s in get_learned_queries(20)
+             if s >= _LEARNED_MIN_SHOW]
     if not items:
         items = list(_POPULAR_SEARCHES[:20])
-    _trending_cache["at"] = now
-    _trending_cache["items"] = items
     return items[:limit]
 
 # ---- Click learning (user Part 2) ----
@@ -1695,6 +1795,8 @@ def health():
             "live_source": _live_cache.get("source", "none"),
             "semantic_model": (_semantic_state["tok"] is not None
                                or os.path.exists(_SEMANTIC_FILE)),
+            "query_learning": True,
+            "learned_pending": len(_trending_pending),
             "redis_env": bool(url_base and token),
             "redis_ok": _redis_state["health_ok"],
             "redis_error": ("" if _redis_state["health_ok"]
@@ -5368,11 +5470,32 @@ def suggest_queries(q: str, limit: int = 8) -> list:
                     _fuzzy_added = True
         except Exception:
             pass
-    # 4b) Trending searches: prefix match ho to upar dikhao
-    for i, t in enumerate(get_trending(20)):
+    # 4b) Auto-learned query stats (user SQLite code): seekhi hui
+    #     query popularity ke hisab se. Prefix sabse upar, phir
+    #     substring, phir fuzzy (cutoff 75). Ek baar seekhi query
+    #     dusro ko nahi dikhti (kam se kam 2 baar), junk pool cap
+    #     aur score cap se mashhoor sujhav ko nahi dabata.
+    import math as _math
+    _learned = [(t, sc) for t, sc in get_learned_queries(200)
+                if sc >= _LEARNED_MIN_SHOW]
+    for t, sc in _learned:
         tl = t.lower()
-        if tl.startswith(qn) and tl != qn:
-            offer(t, 960 - i * 5)
+        _pop = min(35.0, _math.log1p(sc) * 8)
+        if tl.startswith(qn):
+            offer(t, 925 + _pop)
+        elif len(qn) >= 3 and (" " + qn) in (" " + tl):
+            offer(t, 705 + _pop)
+    if len(found) < 6 and len(qn) >= 3 and _rf_process is not None \
+            and _rf_fuzz is not None:
+        _lpool = [t for t, _sc in _learned if t.lower() not in found]
+        if _lpool:
+            try:
+                for _text, _score, _idx in _rf_process.extract(
+                        qn, _lpool, scorer=_rf_fuzz.WRatio,
+                        limit=5, score_cutoff=75):
+                    offer(_text, 540 + _score)
+            except Exception:
+                pass
     # 5) Mashhoor site naam par aam iraade wale sujhav
     top = sorted(found.values(), key=lambda x: -x[1])
     if top and " " not in qn and len(qn) >= 3:
@@ -7001,8 +7124,19 @@ def _tab_search(q: str, tab: str, limit: int, country: str,
 @app.get("/search")
 def search_route(request: Request, q: str = Query(..., min_length=1),
                  limit: int = 20, country: str = "", lang: str = "",
-                 tab: str = ""):
-    _track_trending_bg(q[:500])
+                 tab: str = "", incognito: str = "",
+                 private: str = ""):
+    # Incognito signal mile to seekho mat (query text bhi nahi).
+    # App abhi ye signal bhejta nahi hai; param/header aate hi
+    # server use maanta hai, bina naye APK ke aage ka raasta tayyar.
+    _priv = str(incognito or private).strip().lower() in (
+        "1", "true", "yes") or any(
+        str(request.headers.get(h, "")).strip().lower()
+        in ("1", "true", "yes")
+        for h in ("x-nexa-incognito", "x-nexa-private",
+                  "x-private-mode"))
+    if not _priv:
+        _track_trending_bg(q[:500])
     _maybe_prewarm_bg()
     _tab = tab.strip().lower()
     if _tab in ("news", "shopping", "maps"):
