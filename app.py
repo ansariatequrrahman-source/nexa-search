@@ -1528,6 +1528,8 @@ _COMMON_WORDS = {
     "editing", "vpn", "status", "wallpaper", "ringtone",
     "clock", "time", "date", "day", "year", "world", "people",
     "delivery", "arabia", "areas", "area", "cities", "city", "list",
+    "plan", "plans", "offer", "offers", "phone", "mobile", "smartphone",
+    "laptop", "sim", "data", "unlimited", "validity", "pack", "packs",
     "places", "district", "districts", "food", "restaurant",
 }
 # (intent, trigger shabd/phrase, expansion terms, boost keywords, boost hosts)
@@ -4593,10 +4595,37 @@ def suggest_queries(q: str, limit: int = 8) -> list:
         offer("best " + qn, 430)
         offer(qn + " download", 420)
         offer(qn + " free", 410)
+    # 3c) Iraade wale sujhav (v12.98): "jio recharge plan" par
+    #     playground/play.ht jaisi bakwaas ki jagah plan/price/offer,
+    #     "5g phone" par phonepe ki jagah price/best/review.
+    if not roman_query and len(tokens) >= 2:
+        if "recharge" in tokens:
+            offer(qn + "s" if last == "plan" else qn + " plans", 890)
+            offer(qn + " price" if last in ("plan", "plans")
+                  else qn + " plan price", 880)
+            offer("best " + qn if last in ("plan", "plans")
+                  else "best " + qn + " plan", 870)
+            offer(head + " offers" if last in ("plan", "plans")
+                  else qn + " offers", 860)
+            offer(qn + " online", 850)
+        elif last in ("plan", "plans"):
+            offer(qn + " price", 880); offer("best " + qn, 870)
+            offer(qn + " offers", 860)
+        elif last in ("phone", "mobile", "smartphone", "laptop"):
+            offer(qn + " price", 880); offer("best " + qn, 870)
+            offer(qn + " price in india", 860)
+            offer(qn + " review", 850); offer(qn + " buy online", 840)
+        elif last == "booking":
+            offer(qn + " online", 870); offer("best " + qn, 860)
+            offer(qn + " offers", 850)
     # 4) Spelling galat ho to sahi shabd ke sujhav: yutu -> youtube
     #    ("app" jaisa poora shabd _COMMON_WORDS me hai, isliye
     #    usse "apple" jaisa galat vistaar nahi hota)
-    if len(found) < 4 and len(last) >= 3 and last not in _COMMON_WORDS:
+    # Poori query ka asal sujhav mil gaya ho to spelling vistaar
+    # band (plan -> playground jaisa jod dobara na ho, v12.98)
+    if len(found) < 4 and len(last) >= 3 and last not in _COMMON_WORDS \
+            and qn not in found \
+            and not any(k.startswith(qn) for k in found):
         fixed = _SPELL_FIX.get(last, "")
         if not fixed:
             for k, v in _SPELL_FIX.items():
@@ -4620,6 +4649,10 @@ def suggest_queries(q: str, limit: int = 8) -> list:
             if not c:
                 continue
             for text, w in _prefix_matches(c):
+                # play -> playground ai jaisa lamba ajnabee vistaar nahi
+                fw = text.lower().split()[0] if text.split() else ""
+                if len(fw) > len(last) + 4 and not fw.startswith(last):
+                    continue
                 offer((head + " " + text.lower()).strip(), w - 100)
     # 4b) Trending searches: prefix match ho to upar dikhao
     for i, t in enumerate(get_trending(20)):
@@ -4665,12 +4698,9 @@ def suggest(request: Request, q: str = Query("", max_length=100),
             limit: int = 8):
     limit = max(1, min(limit, 20))
     _maybe_prewarm_bg()
-    if not q.strip() or _is_fresh_query(q):
-        cc = ("public, max-age=60, s-maxage=300, "
-              "stale-while-revalidate=600")
-    else:
-        cc = ("public, max-age=600, s-maxage=3600, "
-              "stale-while-revalidate=86400")
+    # v12.98: sujhav fix ghante bhar CDN cache me na atke
+    cc = ("public, max-age=60, s-maxage=300, "
+          "stale-while-revalidate=600")
     return _etag_json(
         request, {"query": q,
                   "suggestions": suggest_queries(q, limit)}, cc)
@@ -7628,7 +7658,7 @@ def images(q: str = Query(..., min_length=1)):
     return _media_cached("images", q, lambda: _images_uncached(q))
 
 
-def _images_uncached(q: str):
+def _images_fetch(q: str):
     # v12.96: ek source slow/fail ho to Images tab Loading par
     # atka rehta tha. Openverse + Wikimedia parallel, dono ka
     # timeout chhota, jo pehle aaye wahi merge.
@@ -7703,8 +7733,51 @@ def _images_uncached(q: str):
                 if k not in seen:
                     seen.add(k)
                     out.append(src[i])
-    return {"query": q, "count": len(out[:24]), "images": out[:24]}
+    return out[:24]
 
+def _images_uncached(q: str):
+    # v12.98: "jio recharge plan" par 0 photo aayi thi. Kam photo
+    # hon to query chhoti karke (jio recharge -> jio) aur photo
+    # jodo; bekaar shabd par kuch nahi banta, galat photo nahi.
+    out = _images_fetch(q)
+    if len(out) >= 12:
+        return {"query": q, "count": len(out[:24]), "images": out[:24]}
+    toks = [t for t in re.split(r"[^\w]+", q.lower()) if len(t) >= 2]
+    stop = {"plan", "plans", "price", "buy", "online", "best",
+            "latest", "offer", "offers", "in", "india", "the", "for"}
+    core = [t for t in toks if t not in stop]
+    variants = []
+    for v in (" ".join(core), " ".join(toks[:2]),
+              toks[0] if toks else "", " ".join(core[:2]),
+              core[0] if core else ""):
+        v = v.strip()
+        if v and v != q.strip().lower() and v not in variants \
+                and len(v) >= 3:
+            variants.append(v)
+    if variants:
+        import threading as _th
+        buckets = {}
+        def _run(v):
+            try:
+                buckets[v] = _images_fetch(v)
+            except Exception:
+                buckets[v] = []
+        threads = [_th.Thread(target=_run, args=(v,), daemon=True)
+                   for v in variants[:4]]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=5)
+        seen = {x["image"].split("?")[0].lower() for x in out}
+        for v in variants[:4]:
+            for x in buckets.get(v) or []:
+                k = x["image"].split("?")[0].lower()
+                if k not in seen:
+                    seen.add(k)
+                    out.append(x)
+                if len(out) >= 24:
+                    break
+    return {"query": q, "count": len(out[:24]), "images": out[:24]}
 
 
 @app.get("/videos")
