@@ -1,7 +1,7 @@
 {
   "functions": {
     "app.py": {
-      "includeFiles": "{index.jsonl,index_cache.pkl.gz}",
+      "includeFiles": "{index.jsonl,index_cache.pkl.gz,backup/live-pages.jsonl}",
       "maxDuration": 30
     }
   },
