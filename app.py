@@ -1993,6 +1993,28 @@ _INTENTS = [
 # sabse/accha/wala/free/app jaisa marker chahiye. Sirf asal, legal,
 # mashhoor sites — piracy, betting, fake earning app kabhi nahi.
 _RECOMMEND = [
+    ("apk_download", "APK download",
+     ["apk download", "download apk", "apk download karna hai",
+      "apk download karna", "apk chahiye", "android app download",
+      "app download karna hai", "app download karna",
+      "apk file download", "apk download website",
+      "apk download site", "best apk download",
+      "old version apk download", "purana version apk",
+      "mod apk", "modded apk", "cracked apk", "mod apk download",
+      "एपीके डाउनलोड", "ऐप डाउनलोड", "एपीके डाउनलोड करना है",
+      "تحميل apk", "تنزيل apk", "تحميل تطبيق", "تنزيل تطبيق"],
+     ["apk", "app download", "application download"],
+     "apk download android app apkmirror apkpure uptodown aptoide f-droid",
+     [("Google Play Store", "https://play.google.com/", "Google Play Store - official Android app download, sabse safe raasta. Mod/cracked APK yahan nahi milta, original app milta hai."),
+      ("APKMirror", "https://www.apkmirror.com/", "APKMirror - safe APK download, Android apps aur purane version."),
+      ("APKPure", "https://apkpure.com/", "APKPure - APK download, Android apps aur games free."),
+      ("Uptodown", "https://www.uptodown.com/", "Uptodown - Android apps APK download free aur safe."),
+      ("Aptoide", "https://en.aptoide.com/", "Aptoide - Android app store, apps aur games APK download."),
+      ("APKCombo", "https://apkcombo.com/", "APKCombo - APK aur XAPK download, Android apps games."),
+      ("F-Droid", "https://f-droid.org/", "F-Droid - free open source Android apps download."),
+      ("Aurora Store", "https://auroraoss.com/", "Aurora Store - Play Store ka open source client, bina Google account app download."),
+      ("APKFab", "https://apkfab.com/", "APKFab - APK download, Android apps aur games."),
+      ("IzzyOnDroid", "https://apt.izzysoft.de/", "IzzyOnDroid - F-Droid repository, open source Android apps APK.")]),
     ("ai_video", "AI video generator",
      ["ai video generator", "video ai generator", "ai video maker",
       "video banane wala", "ai se video", "video banana hai",
@@ -3790,6 +3812,17 @@ def _detect_recommend(corrected_q: str, corrected_tokens: list):
         if cat == "music" and "video" in tokset \
                 and "app" not in tokset:
             continue
+        if cat == "apk_download":
+            _apk_generic = {
+                "apk", "download", "app", "apps", "android", "file",
+                "karna", "hai", "chahiye", "free", "best", "website",
+                "site", "old", "version", "purana", "mod", "modded",
+                "cracked", "application", "karo", "kar", "do",
+                "एपीके", "ऐप", "डाउनलोड", "करना", "है",
+                "تحميل", "تنزيل", "تطبيق",
+            }
+            if tokset - _apk_generic:
+                continue
         for triggers, is_strong in ((strong, True), (weak, False)):
             for tr in triggers:
                 hit = (" " + tr + " " in ql) if " " in tr \
