@@ -450,6 +450,194 @@ def _light_vector_boost(final, query: str, bm25_scores=None) -> None:
         final[i] += 0.10 * (rrf / _max_rrf) * min(cos * 2.0, 1.0)
 
 
+# ---- Halka semantic model: Model2Vec potion-base-8M (MIT) ----
+# User approval 2026-12-22 ("Han laga do"). Poora
+# SentenceTransformer/torch ~800MB free Vercel par nahi chalta;
+# ye static embedding model PCA128 + int8 me sirf ~3.7MB hai
+# (build_semantic_model.py), runtime par sirf numpy chahiye.
+# Query/doc ka matlab = WordPiece shabdon ke vector ka average.
+# File na mile / load fail ho to purana light char-vector boost
+# chalta hai, search kabhi iski wajah se band nahi hogi.
+_SEMANTIC_FILE = os.path.join(os.path.dirname(__file__),
+                              "semantic_model.npz")
+_semantic_state: dict = {"tried": False, "loading": False,
+                         "tok": None, "norms": None,
+                         "vocab": None, "vid": None}
+_semantic_doc_cache: dict = {}
+_semantic_word_cache: dict = {}
+
+
+def _load_semantic(block: bool = True) -> bool:
+    """Model peeche thread me load hota hai taaki cold start ki
+    pehli search slow na ho; tayyar na ho to light fallback
+    chalta hai, agli search se semantic lag jata hai."""
+    if _semantic_state["tok"] is not None:
+        return True
+    if _semantic_state["tried"]:
+        return False
+    if not block:
+        if not _semantic_state["loading"]:
+            _semantic_state["loading"] = True
+            try:
+                import threading as _sth
+                _sth.Thread(target=_load_semantic, daemon=True).start()
+            except Exception:
+                _semantic_state["loading"] = False
+        return False
+    _semantic_state["tried"] = True
+    try:
+        if os.environ.get("NEXA_SEMANTIC_MODEL", "1") == "0":
+            return False
+        with np.load(_SEMANTIC_FILE) as z:
+            quant = z["quant"]
+            scale = z["scale"].astype(np.float32)
+            vocab = str(z["vocab"]).split("\n")
+        tok = quant.astype(np.float32) * scale[:, None]
+        _semantic_state["tok"] = tok
+        _semantic_state["norms"] = np.linalg.norm(tok, axis=1)
+        _semantic_state["vocab"] = vocab
+        _semantic_state["vid"] = {t: i for i, t in enumerate(vocab)}
+        print(f"Semantic model ready: {tok.shape}")
+        return True
+    except Exception as e:
+        print(f"Semantic model off ({e}); light vector chalega")
+        return False
+
+
+def _wp_ids(word: str) -> list:
+    hit = _semantic_word_cache.get(word)
+    if hit is not None:
+        return hit
+    vid = _semantic_state["vid"]
+    ids: list = []
+    if len(word) <= 24:
+        start, pieces = 0, []
+        while start < len(word):
+            end, cur = len(word), None
+            while start < end:
+                sub = (word[start:end] if start == 0
+                       else "##" + word[start:end])
+                if sub in vid:
+                    cur = vid[sub]
+                    break
+                end -= 1
+            if cur is None:
+                pieces = None
+                break
+            pieces.append(cur)
+            start = end
+        ids = pieces or []
+    if len(_semantic_word_cache) > 60000:
+        _semantic_word_cache.clear()
+    _semantic_word_cache[word] = ids
+    return ids
+
+
+def _semantic_encode(text: str, query: bool = False):
+    # Query me aam shabd (app/my/how) matlab ko bhatka dete hain:
+    # "send money app" par app-store upar aa jata tha.
+    _skip = {"app", "apps", "online", "free", "best", "website",
+             "site", "my", "how", "why", "what", "when", "where",
+             "does", "do", "can", "the", "a", "an", "to", "for",
+             "me", "i", "is", "are", "wala", "wali", "hai", "hain",
+             "ke", "ka", "ki", "liye", "mujhe", "karna", "karo"}
+    ids: list = []
+    for word in re.findall(r"[a-z0-9]+", text.lower()):
+        if query and word in _skip:
+            continue
+        ids.extend(_wp_ids(word))
+        if len(ids) >= 96:
+            break
+    if not ids:
+        return None
+    vec = _semantic_state["tok"][ids].mean(0)
+    norm = float(np.linalg.norm(vec))
+    return vec / norm if norm else None
+
+
+def _semantic_boost(final, query: str, bm25_scores=None) -> bool:
+    """Asli matlab-ranking: (1) query se milte-julte shabd
+    (synonym) wale doc candidate me lao, (2) top candidates ko
+    BM25 + semantic RRF fusion se halka boost do. Ek shabd wali
+    ya zyada-tar non-English query par nahi chalega — wahan
+    category/BM25 pehle se sahi hai, model English ka hai."""
+    if embedder is not None:
+        return False
+    words = re.findall(r"[a-z0-9]+", query.lower())
+    if len(words) < 2:
+        return False
+    letters = [c for c in query if c.isalpha()]
+    if letters and sum(c.isascii() for c in letters) / len(letters) < 0.7:
+        return False
+    if not _load_semantic(block=False):
+        return False
+    qvec = _semantic_encode(query, query=True)
+    if qvec is None:
+        return False
+    tok = _semantic_state["tok"]
+    # (1) Synonym expansion: query ke matlab ke paas wale shabd
+    try:
+        sims = (tok @ qvec) / np.maximum(_semantic_state["norms"], 1e-9)
+        qset = set(words)
+        added = 0
+        _generic = {"app", "apps", "get", "online", "free", "best",
+                    "download", "website", "site", "india", "new",
+                    "top", "good", "use", "using", "make", "made"}
+        for vi in np.argsort(sims)[::-1][:60]:
+            if added >= 6 or sims[vi] < 0.55:
+                break
+            term = _semantic_state["vocab"][int(vi)]
+            if (term in qset or term in _generic or len(term) < 3
+                    or not term.isalpha() or term not in _postings):
+                continue
+            p = _postings[term]
+            if type(p[0]) is list:
+                p = (np.array(p[0], dtype=np.int32),
+                     np.array(p[1], dtype=np.float32))
+                _postings[term] = p
+            fac_max = float(np.max(p[1])) or 1.0
+            np.add.at(final, p[0],
+                      0.06 * float(sims[vi]) * (p[1] / fac_max))
+            added += 1
+    except Exception:
+        pass
+    # (2) Top candidates par RRF rerank boost
+    pos = np.nonzero(final > 0)[0]
+    if len(pos) == 0:
+        return True
+    if len(pos) > 200:
+        pos = pos[np.argpartition(final[pos], -200)[-200:]]
+    if len(_semantic_doc_cache) > 6000:
+        _semantic_doc_cache.clear()
+    cos_map = {}
+    for i in pos:
+        i = int(i)
+        vec = _semantic_doc_cache.get(i)
+        if vec is None:
+            d = docs[i]
+            vec = _semantic_encode((d["title"] + " ") * 2
+                                   + d["text"][:300])
+            _semantic_doc_cache[i] = vec
+        if vec is not None:
+            cos_map[i] = float(vec @ qvec)
+    if not cos_map:
+        return True
+    _base = bm25_scores if bm25_scores is not None else final
+    _rank_bm = {int(i): r for r, i in enumerate(
+        sorted(cos_map, key=lambda i: -_base[int(i)]))}
+    _rank_vec = {i: r for r, i in enumerate(
+        sorted(cos_map, key=lambda i: -cos_map[i]))}
+    _max_rrf = 2.0 / 60.0
+    for i, cos in cos_map.items():
+        strength = min(max((cos - 0.42) / 0.33, 0.0), 1.0)
+        if strength <= 0:
+            continue
+        rrf = (1.0 / (60 + _rank_bm[i])
+               + 1.0 / (60 + _rank_vec[i]))
+        final[i] += 0.50 * (rrf / _max_rrf) * strength
+    return True
+
+
 _doc_card_cache: dict = {}
 
 
@@ -498,6 +686,7 @@ def load_index() -> None:
     # Live pages + popular query peeche se garam karo, taaki pehli
     # asli search ko Upstash se 22k page laane ka intezaar na ho.
     try:
+        _load_semantic(block=False)
         _maybe_prewarm_bg()
     except Exception:
         pass
@@ -1502,6 +1691,8 @@ def health():
             "static_pages": len(docs),
             "live_pages": len(live),
             "live_source": _live_cache.get("source", "none"),
+            "semantic_model": (_semantic_state["tok"] is not None
+                               or os.path.exists(_SEMANTIC_FILE)),
             "redis_env": bool(url_base and token),
             "redis_ok": _redis_state["health_ok"],
             "redis_error": ("" if _redis_state["health_ok"]
@@ -2419,7 +2610,8 @@ _RECOMMEND = [
       ("HBL Mobile", "https://www.hbl.com/", "HBL Mobile - Habib Bank Pakistan mobile banking app.")]),
     ("payment", "payment app",
      ["payment app", "upi app", "paisa bhejne wala app",
-      "money transfer app"],
+      "money transfer app", "send money", "send money app",
+      "money bhejne wala app"],
      ["upi", "payment", "money transfer"],
      "upi payment app phonepe google pay paytm money transfer",
      [("PhonePe", "https://www.phonepe.com/", "PhonePe - UPI payment aur recharge app."),
@@ -4352,6 +4544,16 @@ _TYPO_VOCAB = {
     "pubg", "bgmi", "gaming", "player", "free", "fire",
     "mobile", "phone", "price", "offer", "plan", "online",
     "editor", "editing", "maker", "converter", "calculator",
+    # Aam English shabd: inhe typo mat samjho ("send" -> "seed"
+    # ho jata tha, payment category hi gayab ho jati thi)
+    "send", "money", "friend", "friends", "learn", "english",
+    "speak", "speaking", "battery", "drain", "fast", "slow",
+    "job", "jobs", "find", "book", "room", "cheap", "flight",
+    "flights", "make", "take", "give", "help", "home", "work",
+    "play", "watch", "read", "write", "open", "close", "start",
+    "stop", "love", "live", "life", "good", "best", "new",
+    "old", "big", "small", "day", "night", "time", "year",
+    "people", "world", "india", "city", "food", "water",
 }
 
 
@@ -4489,6 +4691,13 @@ def smart_understand_query(q: str):
             "shop", "store", "market", "masjid", "mosque", "hotel",
             "petrol", "mustashfa", "matam", "dawa", "khana"}:
         intent = "local"
+    elif set(words) & {"kya", "kaise", "kyun", "kyu", "what", "how",
+                       "why", "who", "battery", "drain", "khatm",
+                       "problem", "fix", "repair", "band", "slow",
+                       "hang", "garam", "heat"}:
+        # Sawal/problem wali query shopping nahi hai:
+        # "phone battery jaldi khatm" par Flipkart upar aata tha.
+        intent = "ai_answer"
     elif any(k in ql for k in ["price", "buy", "sasta", "review",
                                "specs", "mobile", "phone"]):
         intent = "shopping"
@@ -6742,7 +6951,8 @@ def _search_uncached(q: str, limit: int = 20, country: str = ""):
             "kahan", "kyun", "mein", "ka", "ki", "ke", "ko", "se",
             "aur", "bhi", "nahi", "mera", "meri", "tum", "aap",
             "the", "a", "an", "of", "to", "in", "on", "for",
-            "and", "is", "are"}
+            "and", "is", "are", "my", "does", "do", "why", "how",
+            "what", "when", "where", "who", "can", "i", "me"}
     strong = [t for t in tokens if t not in stop]
     if strong:
         tokens = strong
@@ -6940,11 +7150,16 @@ def _search_uncached(q: str, limit: int = 20, country: str = ""):
                 final[i] += 0.7
             elif _phrase in _doc_phrase_hay[i]:
                 final[i] += 0.8
-    # Light semantic fallback boost (asli model band ho tabhi)
+    # Halka semantic model (Model2Vec) boost; na chale to purana
+    # light char-vector boost fallback hai.
     try:
-        _light_vector_boost(final, search_q, bm25_scores)
+        if not _semantic_boost(final, search_q, bm25_scores):
+            _light_vector_boost(final, search_q, bm25_scores)
     except Exception:
-        pass
+        try:
+            _light_vector_boost(final, search_q, bm25_scores)
+        except Exception:
+            pass
     # Dedupe (www / trailing-slash wale duplicate) ke baad bhi
     # limit bharne ke liye kuch extra candidates lo
     # diversity ke liye pool bada: ek host ke 2 ke baad doosre host milein
