@@ -855,6 +855,10 @@ _DEAD_URLS = {
     'https://www.gocodeo.com/',
     'https://www.icicibank.com/branch-atm-locator',
     'https://www.kooapp.com/',
+    'https://nsdl.co.in',
+    'https://nsdl.co.in/',
+    'https://www.nsdl.co.in',
+    'https://www.nsdl.co.in/',
     'https://www.onlineservices.nsdl.com/paam/',
     'https://www.onlineservices.nsdl.com/paam/?nexa-guide=2',
     'https://www.onlineservices.nsdl.com/paam/endUserRegisterContact.html',
@@ -1405,6 +1409,31 @@ def _apply_official_topic_ranking(results: list, brain: dict) -> list:
     list bilkul waisi ki waisi."""
     tokens = set(brain.get("corrected_tokens") or [])
     if not tokens or not results:
+        return results
+
+    # --- 0) India ID query: Pakistan CNIC/NADRA beech me na aaye,
+    # PAN par band nsdl.co.in ki jagah chalta Protean page upar ---
+    _india_id = {"pan", "pancard", "nsdl", "protean", "aadhaar",
+                 "aadhar", "uidai", "voter", "ration", "epic"}
+    if tokens & _india_id and not tokens & {"pakistan", "cnic",
+                                             "nadra", "pakistani"}:
+        results = [r for r in results
+                   if not _host_is(_host_path(r.get("url", ""))[0],
+                                   ("nadra.gov.pk", "nsdl.co.in"))]
+        if tokens & {"pan", "pancard", "nsdl", "protean"}:
+            _pan_url = ("https://onlineservices.proteantech.in/paam/"
+                        "endUserRegisterContact.html")
+            results = [r for r in results
+                       if _norm_url_key(r.get("url", ""))
+                       != _norm_url_key(_pan_url)]
+            _top = max([float(r.get("score", 0)) for r in results]
+                       + [1.0])
+            results.insert(0, {
+                "title": "PAN Card Apply Online - Protean (NSDL)",
+                "url": _pan_url,
+                "snippet": ("PAN card apply, correction aur status - "
+                            "Protean (purana NSDL) official page."),
+                "score": round(_top + 0.05, 4), "own": True})
         return results
 
     # --- 1) Operator + recharge/plan: official site sabse upar ---
