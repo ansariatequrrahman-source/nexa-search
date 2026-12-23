@@ -8697,7 +8697,7 @@ async def ai_image(payload: dict):
         }).encode()
         req = urllib.request.Request(
             "https://generativelanguage.googleapis.com/v1beta/models/"
-            "gemini-2.5-flash:generateContent", data=body,
+            os.environ.get("GEMINI_MODEL","gemini-3.5-flash-lite") + ":generateContent", data=body,
             headers={"x-goog-api-key": gemini_key,
                      "Content-Type": "application/json",
                      "User-Agent": "NexaSearch/1.0"})
@@ -8738,7 +8738,10 @@ async def ai_image(payload: dict):
                     if ans:
                         return {"answer": ans}
                 except Exception as e:
-                    last_err += str(e)[:140] + " | "
+                    detail = ""
+                    try: detail = e.read().decode()[:180]
+                    except Exception: pass
+                    last_err += (str(e)[:100] + " " + detail) + " | "
         except Exception:
             last_err += "timeout"
     return JSONResponse({"error": "Photo jawab nahi aaya: " + last_err},
