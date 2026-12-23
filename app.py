@@ -7724,6 +7724,72 @@ def _detect_ai_lang(q: str, lang: str) -> str:
     return "en"
 
 
+_STUDENT_RE = re.compile(
+    r"(\bclass\s*(?:\d{1,2}|one|two|three|four|five|six|seven|eight|"
+    r"nine|ten|eleven|twelve)\b|\b(?:chapter|lesson|homework|exam|"
+    r"exams|test paper|question paper|syllabus|textbook|book question|"
+    r"school|college|student|students|teacher|study|studies|education|"
+    r"definition|define|formula|theorem|law of|first law|second law|"
+    r"third law|photosynthesis|quadratic|algebra|geometry|trigonometry|"
+    r"physics|chemistry|biology|mathematics|maths|math|history|"
+    r"geography|civics|grammar|essay|paragraph|summary of|explain|"
+    r"difference between|advantages and disadvantages|"
+    r"important points|notes)\b|"
+    r"\b(?:padhai|kitab|kitaab|pariksha|pariksha|prashn|prashna|sawal|"
+    r"paribhasha|vyakhya|samjhao|samjha do|batao.{0,20}(?:class|chapter)|"
+    r"class\s*\d+\s*(?:ka|ki|ke)|chapter\s*\d+)\b|"
+    r"(?:कक्षा|अध्याय|परीक्षा|गृहकार्य|किताब|पुस्तक|परिभाषा|व्याख्या|"
+    r"समझाओ|शिक्षा|गणित|विज्ञान|इतिहास|भूगोल|सूत्र|प्रश्न)|"
+    r"(?:طالب|طلاب|مدرسة|كتاب|فصل|امتحان|واجب|تعليم|تعريف|اشرح|"
+    r"رياضيات|علوم|تاريخ|جغرافيا|قانون|معادلة))", re.I)
+
+_EDU_TRUSTED = ("wikipedia.org", "ncert.nic.in", "diksha.gov.in",
+                "education.gov.in", "khanacademy.org", "byjus.com",
+                "vedantu.com", "toppr.com", "geeksforgeeks.org",
+                "britannica.com", "gov.in", ".edu", "cbse.gov.in",
+                "nios.ac.in", "swayam.gov.in")
+_EDU_STOP = {"what", "is", "the", "a", "an", "of", "in", "on", "for",
+             "class", "chapter", "explain", "define", "definition",
+             "kya", "hai", "ka", "ki", "ke", "batao", "samjhao",
+             "first", "second", "third", "law", "formula", "maths",
+             "math", "history", "education"}
+
+
+def _is_student_query(q: str) -> bool:
+    return bool(_STUDENT_RE.search(q or ""))
+
+
+def _education_sources(q: str, results: list) -> list:
+    """Student sawal par sirf topic se milte sources; galat source
+    (Newton par bank/football) jawab ke neeche nahi dikhega."""
+    words = [w for w in re.findall(r"[a-z]{3,}", q.lower())
+             if w not in _EDU_STOP]
+    scored = []
+    for r in results:
+        hay = (r.get("title", "") + " " + r.get("snippet", "") + " "
+               + r.get("url", "")).lower()
+        hits = sum(1 for w in words if w in hay)
+        trusted = any(d in r.get("url", "") for d in _EDU_TRUSTED)
+        # Education jaise aam topic par trusted education source chalega,
+        # warna topic shabd milna zaroori hai.
+        if hits == 0 and not (trusted and not words):
+            continue
+        scored.append((hits + (2 if trusted else 0), r))
+    scored.sort(key=lambda x: -x[0])
+    return [r for _, r in scored[:3]]
+
+
+_STUDENT_FORMAT = (
+    "This is a student/book question. Answer like a good teacher in "
+    "SIMPLE language matching the question's language and class level "
+    "if mentioned. Use short headings in that same language: "
+    "1) Definition/meaning in 1-2 lines, 2) Explanation in numbered "
+    "points or steps, 3) One easy Example, 4) Exam important points "
+    "(2-3 bullets). Include the Formula/equation only if relevant. "
+    "Keep it clear for copying into a notebook, about 150-250 words. "
+    "Do not mention sources. ")
+
+
 def _safe_calc(expr: str):
     """Sirf number aur + - * / ( ) % ^ wala hisaab, surakshit tareeqe se."""
     import ast
@@ -7903,8 +7969,9 @@ def ai_answer(q: str = Query(..., min_length=1), lang: str = "auto"):
         return {"query": q, "answer": instant, "sources": [],
                 "instant": True}
 
+    student = _is_student_query(q)
     # 2) Cache: wahi sawal dobara = turant jawab
-    cache_key = _ai_cache_key(q, lang)
+    cache_key = _ai_cache_key(q, lang) + ("|edu2" if student else "")
     hit = AI_CACHE.get(cache_key)
     if hit and _time.time() - hit[0] < _AI_CACHE_TTL:
         return JSONResponse(
@@ -7917,7 +7984,9 @@ def ai_answer(q: str = Query(..., min_length=1), lang: str = "auto"):
     if not key and not gemini_key:
         return JSONResponse(
             {"error": "AI key abhi nahi lagi"}, status_code=503)
-    top = search(q=q, limit=3)["results"]
+    top = search(q=q, limit=10 if student else 3)["results"]
+    if student:
+        top = _education_sources(q, top)
     # Agar local index me 2 se kam results milein to live web se context lao
     # (DuckDuckGo Instant Answer; sahi API URL, user ke piece ka URL adhoora tha)
     if len(top) < 2:
@@ -7947,8 +8016,10 @@ def ai_answer(q: str = Query(..., min_length=1), lang: str = "auto"):
                      "Arabic" if lang == "ar" else
                      "the same language as the sources")
     prompt = (
-        "You are NEXA SEARCH's AI assistant. Answer directly in "
-        "2-4 short lines. Reply in the SAME language and style as "
+        "You are NEXA SEARCH's AI assistant. "
+        + (_STUDENT_FORMAT if student else
+           "Answer directly in 2-4 short lines. ")
+        + "Reply in the SAME language and style as "
         "the question: English -> English only, no Hindi mix; "
         "Roman Hindi (Hindi in English letters, e.g. 'kaise ho') -> "
         "Roman Hindi only; Devanagari -> Devanagari; Arabic -> "
@@ -7965,7 +8036,7 @@ def ai_answer(q: str = Query(..., min_length=1), lang: str = "auto"):
                                     "llama-3.3-70b-versatile"),
             "messages": [{"role": "user", "content": prompt}],
             "temperature": 0.3,
-            "max_tokens": 300,
+            "max_tokens": 700 if student else 300,
         }).encode()
         req = urllib.request.Request(
             "https://api.groq.com/openai/v1/chat/completions", data=body,
@@ -7986,7 +8057,8 @@ def ai_answer(q: str = Query(..., min_length=1), lang: str = "auto"):
         body = json.dumps({
             "contents": [{"parts": [{"text": prompt}]}],
             "generationConfig": {"temperature": 0.3,
-                                 "maxOutputTokens": 240},
+                                 "maxOutputTokens":
+                                 700 if student else 240},
         }).encode()
         for model in dict.fromkeys(models):
             try:
@@ -8180,7 +8252,9 @@ async def ai_image(payload: dict):
         return JSONResponse({"error": "Photo nahi aayi ya bahut badi hai"},
                             status_code=400)
     prompt = (question + " Jawab usi language me do jis me sawal hai. "
-              "Roman Hindi sawal -> Roman Hindi jawab. English -> English.")
+              "Roman Hindi sawal -> Roman Hindi jawab. English -> English. "
+              "If the image is a textbook/book page or homework question, "
+              + _STUDENT_FORMAT)
     body = json.dumps({
         "contents": [{"parts": [
             {"text": prompt},
@@ -8229,7 +8303,8 @@ async def ai_text(payload: dict):
     question = str(question)[:500]
     prompt = ("File content:\n---\n" + text + "\n---\nSawal: " + question +
               "\nJawab usi language me do jis me sawal hai. "
-              "Roman Hindi sawal -> Roman Hindi jawab. English -> English.")
+              "Roman Hindi sawal -> Roman Hindi jawab. English -> English. "
+              + (_STUDENT_FORMAT if _is_student_query(question) else ""))
     body = json.dumps({
         "contents": [{"parts": [{"text": prompt}]}],
         "generationConfig": {"temperature": 0.4, "maxOutputTokens": 700},
