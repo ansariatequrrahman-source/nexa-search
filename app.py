@@ -8218,9 +8218,12 @@ _UNDERSTAND = (
     "purple N-arrow logo, modern premium tech look - do not confuse "
     "with other companies named Nexa. FORMAT: short bold headings, "
     "numbered/bullet points, plain and clean, no tables unless asked. "
-    "End goal/general answers with one plain line: 'Aage pooch sakte "
-    "ho: <2 short follow-up questions>' in the answer language "
-    "(skip for maths/translation/code). ")
+    "At the very end of EVERY answer add one line exactly: "
+    "'[NEXT] <follow-up 1> | <follow-up 2> | <follow-up 3>' - "
+    "3 short natural follow-up questions the user can tap next, "
+    "in the SAME language/script as the answer, specific to "
+    "this topic (not generic), each under 8 words, no numbering. "
+    "This [NEXT] line is for buttons only. ")
 
 def _ai_intent(q: str) -> str:
     ql = q.lower()
