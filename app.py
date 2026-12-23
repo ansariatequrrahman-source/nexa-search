@@ -8571,9 +8571,21 @@ async def ai_stream(payload: dict):
             prev = re.findall(r"User: (.+)", conv_ctx)
             if prev:
                 search_q = (prev[-1][:80] + " " + q)[:160]
+        # v13.36 speed: aam/general, writing, code aur
+        # translate sawal par index search skip - pehla
+        # shabd jaldi aata hai. Student aur taaza khabar/
+        # price/score wale sawal par sources zaroor rahenge.
+        fresh_q = bool(re.search(
+            r"\b(today|latest|news|price|score|weather|"
+            r"aaj|taaza|khabar|daam|bhav|mausam|"
+            r"202[5-9]|203\d)\b", q, flags=re.I))
+        skip_search = (not student and not fresh_q and
+                       intent in ("general", "writing",
+                                  "code", "translate"))
         try:
-            top = search(q=search_q,
-                         limit=10 if student else 3)["results"]
+            top = ([] if skip_search else
+                   search(q=search_q,
+                          limit=10 if student else 3)["results"])
         except Exception:
             top = []
         if student:
@@ -8714,13 +8726,10 @@ async def ai_stream(payload: dict):
                 yield sse({"delta": instant})
             elif cached:
                 full = cached.get("answer", "")
-                # Cache jawab bhi tukdo me, typing jaisa lage
-                words = full.split(" ")
-                for i in range(0, len(words), 6):
-                    yield sse({"delta":
-                               " ".join(words[i:i + 6])
-                               + (" " if i + 6 < len(words)
-                                  else "")})
+                # v13.36: cache jawab ek hi delta me -
+                # nakli typing ka intezaar nahi.
+                if full:
+                    yield sse({"delta": full})
             else:
                 engines = []
                 if key:
