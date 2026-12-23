@@ -8321,6 +8321,102 @@ def _fallback_answer(q: str, top: list, lang: str) -> str:
             }.get(L, "I could not find a confirmed answer yet. "
                      "Please ask again in different words.")
 
+
+# ---- Live web context: factual/news sawal par taaza jankari ----
+# Own index akela current khabar/movie/price nahi de sakta, aur
+# DuckDuckGo Instant Answer aksar khaali rehta hai. Isliye factual
+# sawal par _fetch_web_results (DDG+Bing+Wikipedia parallel) aur
+# khabar wale sawal par _bing_news_search bhi prompt me jata hai.
+# Writing/code/translate/advice par live web nahi (speed bachegi).
+_AI_NEWS_RE = re.compile(
+    r"\b(news|khabar|samachar|headline|headlines|breaking|"
+    r"taaza khabar|aaj ki khabar|badi khabar)\b|"
+    r"(समाचार|खबर|आज की खबर|ताज़ा खबर)|"
+    r"(أخبار|خبر|أخبار اليوم)", re.I)
+_AI_FACTUAL_RE = re.compile(
+    r"\b(who is|who was|where is|where was|when is|when was|"
+    r"when did|what is the (?:capital|population|price|date|"
+    r"release)|current (?:president|prime minister|pm|ceo|"
+    r"captain|price|rate)|latest|newest|release date|"
+    r"price|rate|score|weather|mausam|kaun hai|kon hai|"
+    r"kaun hain|kahan hai|kaha hai|kab hai|"
+    r"kab hua|kab aayegi|kab aayega|kisne banaya|kisne likha|"
+    r"release kab|price kya|daam kya|bhav kya|"
+    r"202[5-9]|203\d)\b|"
+    r"(कौन है|कहाँ है|कब है|कब हुआ|कीमत|ताज़ा|नई फिल्म|नई मूवी)|"
+    r"(من هو|من هي|أين|متى|سعر|أحدث|جديد)", re.I)
+
+def _ai_live_kind(q: str, intent: str) -> str:
+    """'' = live web nahi; 'news'/'fresh'/'factual' = live lao."""
+    if intent in ("writing", "code", "translate"):
+        return ""
+    if _AI_NEWS_RE.search(q or ""):
+        return "news"
+    if _is_fresh_query(q):
+        return "fresh"
+    if re.search(r"\b(202[5-9]|203\d)\b", q or "") and \
+            re.search(r"\b(movie|movies|film|films|release|"
+                      r"nayi|naya|new|latest)\b", q, re.I):
+        return "fresh"
+    if intent == "general" and _AI_FACTUAL_RE.search(q or ""):
+        return "factual"
+    return ""
+
+def _ai_live_sources(q: str, search_q: str, own: list,
+                     kind: str) -> list:
+    """Own results + live web/news merge (dedupe, blocklist).
+    News/fresh par live pehle (taaza), factual par own pehle
+    phir live. Dono fetch parallel, fail ho to own hi rahega."""
+    if not kind:
+        return own
+    from concurrent.futures import ThreadPoolExecutor
+    tokens = _web_tokens(search_q)
+    news_q = search_q
+    if kind == "news" and re.search(r"\b(khabar|samachar)\b",
+                                    q, re.I) and not re.search(
+            r"\b(india|bharat|saudi|pakistan|world|duniya)\b",
+            q, re.I):
+        news_q = search_q + " India"
+    jobs = {}
+    with ThreadPoolExecutor(max_workers=2) as ex:
+        jobs["web"] = ex.submit(_fetch_web_results,
+                                search_q, tokens)
+        if kind == "news":
+            jobs["news"] = ex.submit(_bing_news_search, news_q)
+        got = {}
+        for name, fut in jobs.items():
+            try:
+                got[name] = fut.result(timeout=6) or []
+            except Exception:
+                got[name] = []
+    live = []
+    # Khabar me asli news articles pehle, phir web results
+    for r in (got.get("news") or []) + (got.get("web") or []):
+        title = str(r.get("title", "")).strip()
+        url = str(r.get("url", "")).strip()
+        if len(title) < 3 or not url.startswith("http"):
+            continue
+        if _web_blocked(title, url):
+            continue
+        live.append({"title": title[:200], "url": url,
+                     "snippet": str(r.get("snippet", ""))[:300],
+                     "own": False})
+    ordered = (live + list(own)) if kind in ("news", "fresh") \
+        else (list(own) + live)
+    merged, seen = [], set()
+    for r in ordered:
+        url = str(r.get("url", "")).strip()
+        if not url.startswith("http"):
+            continue
+        k = _norm_url_key(url)
+        if k in seen:
+            continue
+        seen.add(k)
+        merged.append(r)
+        if len(merged) >= 6:
+            break
+    return merged or own
+
 @app.get("/ai")
 def ai_answer(q: str = Query(..., min_length=1), lang: str = "auto",
               context: str = ""):
@@ -8347,11 +8443,13 @@ def ai_answer(q: str = Query(..., min_length=1), lang: str = "auto",
     student = intent == "student"
     # 2) Cache: wahi sawal dobara = turant jawab. Follow-up ka
     # cache context ke saath, taaki dusre topic ka jawab na mile.
-    cache_key = (_ai_cache_key(q, lang) + "|gen6|" + intent
+    cache_key = (_ai_cache_key(q, lang) + "|gen7|" + intent
                  + ("|" + str(abs(hash(conv_ctx)) % 999999)
                     if conv_ctx else ""))
     hit = AI_CACHE.get(cache_key)
-    if hit and _time.time() - hit[0] < _AI_CACHE_TTL:
+    _ttl = 600 if _ai_live_kind(q, intent) in ("news", "fresh") \
+        else _AI_CACHE_TTL
+    if hit and _time.time() - hit[0] < _ttl:
         return JSONResponse(
             {**hit[1], "cached": True},
             headers={"Cache-Control": "public, max-age=300, "
@@ -8383,29 +8481,17 @@ def ai_answer(q: str = Query(..., min_length=1), lang: str = "auto",
             seen = {r["url"] for r in top}
             top += [r for r in extra if r["url"] not in seen]
             top = top[:3]
-    # Agar local index me 2 se kam results milein to live web se context lao
-    # (DuckDuckGo Instant Answer; sahi API URL, user ke piece ka URL adhoora tha)
-    if len(top) < 2:
+    # Factual/news sawal par live web context hamesha (sirf
+    # len(top)<2 par nahi): khabar par Bing News + web, factual
+    # par web results own index ke saath merge.
+    live_kind = _ai_live_kind(q, intent)
+    if live_kind:
         try:
-            import urllib.parse
-            ddg_url = ("https://api.duckduckgo.com/?format=json"
-                       "&no_html=1&skip_disambig=1&q="
-                       + urllib.parse.quote(q))
-            req_w = urllib.request.Request(
-                ddg_url, headers={"User-Agent": "NexaSearch/1.0"})
-            with urllib.request.urlopen(req_w, timeout=4) as res_w:
-                wdata = json.loads(res_w.read().decode())
-            if wdata.get("AbstractText"):
-                top.append({
-                    "title": wdata.get("Heading", q),
-                    "url": wdata.get("AbstractURL",
-                                     "https://duckduckgo.com"),
-                    "snippet": wdata["AbstractText"][:250],
-                })
+            top = _ai_live_sources(q, search_q, top, live_kind)
         except Exception:
             pass
     context = "\n".join(
-        f"[{i + 1}] {r['title']}: {r['snippet'][:100]}"
+        f"[{i + 1}] {r['title']}: {r['snippet'][:220]}"
         for i, r in enumerate(top))
     fallback_lang = ("English" if lang == "en" else
                      "Hindi (Devanagari)" if lang == "hi" else
@@ -8428,6 +8514,10 @@ def ai_answer(q: str = Query(..., min_length=1), lang: str = "auto",
         + "For current/news/price/score questions use the "
         "sources; if sources do not confirm it, say so plainly "
         "instead of inventing. "
+        + ("LIVE WEB SOURCES are included below: prefer the "
+           "newest live source for current facts, mention the "
+           "date if the source shows it, and if live sources "
+           "conflict say so plainly. " if live_kind else "")
         + (("LANGUAGE OVERRIDE: user asked for a specific "
             "language - reply in " + _lang_override(q) +
             " for the WHOLE answer, even if the question is in "
@@ -8512,7 +8602,7 @@ def ai_answer(q: str = Query(..., min_length=1), lang: str = "auto",
                             for r in top[:3]],
                 "fallback": True}
     shown = ([] if intent in ("writing", "code", "translate")
-             else top if student
+             else top if (student or live_kind)
              else _education_sources(search_q, top))
     result = {"query": q, "answer": answer,
               "sources": [{"title": r["title"], "url": r["url"]}
@@ -8546,12 +8636,14 @@ async def ai_stream(payload: dict):
     instant = _instant_answer(q, lang)
     intent = _ai_intent(q)
     student = intent == "student"
-    cache_key = (_ai_cache_key(q, lang) + "|gen6|" + intent
+    cache_key = (_ai_cache_key(q, lang) + "|gen7|" + intent
                  + ("|" + str(abs(hash(conv_ctx)) % 999999)
                     if conv_ctx else ""))
     hit = AI_CACHE.get(cache_key)
     cached = None
-    if hit and _time.time() - hit[0] < _AI_CACHE_TTL:
+    _ttl = 600 if _ai_live_kind(q, intent) in ("news", "fresh") \
+        else _AI_CACHE_TTL
+    if hit and _time.time() - hit[0] < _ttl:
         cached = hit[1]
 
     key = os.environ.get("GROQ_API_KEY", "").strip()
@@ -8575,11 +8667,8 @@ async def ai_stream(payload: dict):
         # translate sawal par index search skip - pehla
         # shabd jaldi aata hai. Student aur taaza khabar/
         # price/score wale sawal par sources zaroor rahenge.
-        fresh_q = bool(re.search(
-            r"\b(today|latest|news|price|score|weather|"
-            r"aaj|taaza|khabar|daam|bhav|mausam|"
-            r"202[5-9]|203\d)\b", q, flags=re.I))
-        skip_search = (not student and not fresh_q and
+        live_kind = _ai_live_kind(q, intent)
+        skip_search = (not student and not live_kind and
                        intent in ("general", "writing",
                                   "code", "translate"))
         try:
@@ -8590,8 +8679,16 @@ async def ai_stream(payload: dict):
             top = []
         if student:
             top = _education_sources(q, top)[:3]
+        elif live_kind:
+            # Factual/news: live web (+khabar par Bing News)
+            # own results ke saath prompt me jayega.
+            try:
+                top = _ai_live_sources(q, search_q, top,
+                                       live_kind)
+            except Exception:
+                pass
         context = "\n".join(
-            f"[{i + 1}] {r['title']}: {r['snippet'][:100]}"
+            f"[{i + 1}] {r['title']}: {r['snippet'][:220]}"
             for i, r in enumerate(top))
         fallback_lang = ("English" if lang == "en" else
                          "Hindi (Devanagari)" if lang == "hi" else
@@ -8614,6 +8711,10 @@ async def ai_stream(payload: dict):
             + "For current/news/price/score questions use the "
             "sources; if sources do not confirm it, say so plainly "
             "instead of inventing. "
+            + ("LIVE WEB SOURCES are included below: prefer the "
+               "newest live source for current facts, mention the "
+               "date if the source shows it, and if live sources "
+               "conflict say so plainly. " if live_kind else "")
             + (("LANGUAGE OVERRIDE: user asked for a specific "
                 "language - reply in " + _lang_override(q) +
                 " for the WHOLE answer, even if the question is in "
@@ -8629,7 +8730,7 @@ async def ai_stream(payload: dict):
             "facts, say so if unsure.\n\nQuestion: " + q
             + "\n\nSources:\n" + context)
         shown = ([] if intent in ("writing", "code", "translate")
-                 else top if student
+                 else top if (student or live_kind)
                  else _education_sources(search_q, top))
         shown_sources = [{"title": r["title"], "url": r["url"]}
                          for r in shown[:3]]
