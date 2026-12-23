@@ -8217,8 +8217,12 @@ _UNDERSTAND = (
     "fill it. For NEXA logo/brand: NEXA BROWSER/SEARCH by Zindagi, "
     "purple N-arrow logo, modern premium tech look - do not confuse "
     "with other companies named Nexa. FORMAT: start structured "
-    "answers with '# ' main headline, '## ' sub-headings, '- ' "
-    "bullet points, **bold** for key words; plain clean, no tables "
+    "answers ChatGPT-style: '# ' big main headline, short "
+    "numbered sub-headings on their own line like '1. Face' / "
+    "'2. Fashion' (number, dot, 1-4 words, no full stop at end), "
+    "under each sub-heading '- ' bullet points (app shows them "
+    "as hollow circle indented bullets), **bold** for key words, "
+    "`code` for code/commands; plain clean, no tables "
     "unless asked. LANGUAGE: answer in the question's language/"
     "script; explicit instruction (Hindi me likho, Urdu me, "
     "English me, Hindi wali English) overrides - never force "
@@ -8342,7 +8346,7 @@ def ai_answer(q: str = Query(..., min_length=1), lang: str = "auto",
     student = intent == "student"
     # 2) Cache: wahi sawal dobara = turant jawab. Follow-up ka
     # cache context ke saath, taaki dusre topic ka jawab na mile.
-    cache_key = (_ai_cache_key(q, lang) + "|gen5|" + intent
+    cache_key = (_ai_cache_key(q, lang) + "|gen6|" + intent
                  + ("|" + str(abs(hash(conv_ctx)) % 999999)
                     if conv_ctx else ""))
     hit = AI_CACHE.get(cache_key)
