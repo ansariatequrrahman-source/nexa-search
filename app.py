@@ -7716,6 +7716,8 @@ _HINGLISH_WORDS = {
     "kaun", "kon", "kisne", "naam", "aaj", "kal", "abhi", "baje",
     "tarikh", "din", "samay", "waqt", "theek", "accha", "sahi",
     "ka", "ki", "ke", "aur", "bhi", "nahi", "hota", "hoti",
+    "kamana", "kamao", "lena", "sikhna", "seekhna", "sikna",
+    "banani", "chaye", "chahye", "kaisa", "kaisi", "mujko", "mere",
 }
 
 
@@ -8134,17 +8136,94 @@ def _split_conversation(q: str):
             return fq[:500], ctx.strip()[-1800:]
     return q[:500], ""
 
+
+# ---- Samajh (Google AI/ChatGPT/Gemini jaisi): vague Hinglish,
+# spelling galti, adhoora sawal, user ka asal goal ----
+_SPELL_FIX = {
+    "englsh": "english", "englis": "english", "sikna": "sikhna",
+    "seekna": "sikhna", "chaye": "chahiye", "chahye": "chahiye",
+    "mujko": "mujhe", "kese": "kaise", "kaisa": "kaisa",
+    "pesa": "paisa", "pise": "paise", "kamna": "kamana",
+    "rezume": "resume", "resum": "resume", "mobail": "mobile",
+    "fom": "form", "sarkri": "sarkari", "nokri": "naukri",
+    "padayi": "padhai", "likhna": "likhna", "batao": "batao",
+    "vedio": "video", "photoo": "photo", "traveling": "travelling",
+}
+_GOAL_RULES = [
+    ("paisa_kaam", r"paisa|paise|kamana|kamao|earning|earn|naukri|job|rozgar|business|online kaam|freelanc"),
+    ("shopping", r"phone lena|mobile lena|khareed|kharid|buy|budget|shopping|sasta|best phone|best mobile|laptop lena"),
+    ("language_learn", r"english sikh|english seekh|english bolna|spoken english|arabic sikh|hindi sikh|language sikh"),
+    ("resume", r"resume|cv banana|curriculum"),
+    ("travel", r"travel|ghumna|trip|visa|flight|hotel|yatra|safar|ticket"),
+    ("logo_brand", r"logo|brand|nexa kaisa|nexa kya|nexa ai kaisa"),
+    ("padhai", r"padhai|exam|class|school|college|student|homework|chapter"),
+    ("coding", r"code|coding|python|java|javascript|kotlin|app banana|website banana"),
+    ("writing", r"essay|letter|application|story|nibandh|likho|likhna"),
+    ("translation", r"translate|tarjuma|anuvad|matlab kya|meaning"),
+    ("photo_file", r"photo|image|pdf|file|document"),
+]
+def _ai_goal(q: str) -> str:
+    ql = " ".join(_SPELL_FIX.get(w, w) for w in q.lower().split())
+    for name, pat in _GOAL_RULES:
+        if re.search(pat, ql):
+            return name
+    return ""
+
+def _lang_override(q: str) -> str:
+    """User bole 'Hindi me likho' to jawab usi language me,
+    sawal kisi bhi language me ho. Roman Hindi alag pehchano."""
+    ql = q.lower()
+    if re.search(r"(roman hindi|hinglish|hindi english|hindi wali english)"
+                 r"\s*(me|mein|mai)?\s*(likho|batao|jawab|bolo|do)?", ql):
+        return "Roman Hindi (Hindi in English letters only)"
+    if re.search(r"(hindi|हिंदी|हिन्दी)\s*(me|mein|mai|में)?\s*"
+                 r"(likho|batao|jawab|bolo|do|likh|bata)", ql) or \
+       re.search(r"(likho|batao|jawab do)\s+hindi", ql) or \
+       "हिंदी में" in q or "हिन्दी में" in q:
+        return "Hindi in Devanagari script only"
+    if re.search(r"(english|angrezi)\s*(me|mein|mai)?\s*"
+                 r"(likho|batao|jawab|bolo|do|likh|bata)", ql) or \
+       re.search(r"(answer|reply|write)\s+in\s+english", ql):
+        return "English only"
+    if re.search(r"(arabic|arabi|العربية)\s*(me|mein|mai)?\s*"
+                 r"(likho|batao|jawab|bolo|do)?", ql) and \
+       re.search(r"likho|batao|jawab|bolo|me\b|mein", ql):
+        return "Arabic only"
+    if re.search(r"(urdu)\s*(me|mein|mai)?\s*"
+                 r"(likho|batao|jawab|bolo|do)", ql):
+        return "Urdu script only"
+    return ""
+
+_UNDERSTAND = (
+    "UNDERSTAND THE USER like Google AI/ChatGPT/Gemini: the question "
+    "may be vague, incomplete, Hinglish, or have spelling mistakes "
+    "(englsh=sikhna type). Infer the real goal and answer that goal "
+    "directly - do NOT refuse, do NOT ask clarifying questions first. "
+    "Give a practical answer: main answer first, then clear steps / "
+    "options the user can act on TODAY, and end with ONE useful next "
+    "step or one short question only if a missing detail truly "
+    "changes the answer (e.g. exact budget, city, class). Never "
+    "invent prices, scores or current facts; give ranges/criteria "
+    "and say check current price. For earning: honest legal ways, "
+    "no get-rich-quick, first small step. For shopping with low "
+    "budget: what to prioritise, what to avoid, how to choose, ask "
+    "budget at end. For language learning: daily plan. For resume: "
+    "ready format + ask name/education/experience at end so you can "
+    "fill it. For NEXA logo/brand: NEXA BROWSER/SEARCH by Zindagi, "
+    "purple N-arrow logo, modern premium tech look - do not confuse "
+    "with other companies named Nexa. ")
+
 def _ai_intent(q: str) -> str:
     ql = q.lower()
     if re.search(r"\b(code|coding|program|python|java|javascript|"
                  r"kotlin|html|css|sql|function|loop|script|bug|"
                  r"error fix)\b", ql):
         return "code"
-    if re.search(r"(essay|letter|application|story|poem|paragraph|"
+    if re.search(r"(essay|letter|application|story|poem|paragraph|resume|cv|"
                  r"speech|nibandh|patra|kahani|kavita)\b.{0,30}"
                  r"(likho|likh|write|banao|par|on|about)|"
                  r"\b(write|likho|banao)\b.{0,30}"
-                 r"(essay|letter|application|story|poem|paragraph|"
+                 r"(essay|letter|application|story|poem|paragraph|resume|cv|"
                  r"speech|nibandh|patra|kahani|kavita)", ql):
         return "writing"
     if re.search(r"\b(translate|translation|tarjuma|anuvad|"
@@ -8160,6 +8239,12 @@ def _ai_intent(q: str) -> str:
             re.search(r"\b(kaise (?:karein|karen|karna|banaye|"
                       r"banayein|hoga)|how to)\b", ql):
         return "howto"
+    if re.search(r"resume|\bcv\b", ql):
+        return "writing"
+    if _ai_goal(q) in ("paisa_kaam", "shopping",
+                       "language_learn", "travel",
+                       "logo_brand"):
+        return "goal"
     if _is_student_query(q):
         return "student"
     return "general"
@@ -8178,12 +8263,17 @@ _AI_FORMATS = {
                 "which is better for whom. "),
     "howto": ("Answer with clear numbered steps, what is needed "
               "first, and one useful tip or warning. "),
+    "goal": ("Answer the user\u0027s real goal with a practical "
+             "plan: main answer first, 3-5 clear steps/options, "
+             "honest limits, and one next step today. "
+             "About 120-220 words. "),
     "general": ("Answer directly and helpfully like Google AI: "
                 "main answer first in 1-2 lines, then useful "
                 "detail in short points if needed. About "
                 "80-180 words. "),
 }
 _AI_TOKENS = {"code": 900, "writing": 900, "student": 700,
+              "goal": 700,
               "compare": 650, "howto": 650, "translate": 400,
               "general": 500}
 
@@ -8235,7 +8325,7 @@ def ai_answer(q: str = Query(..., min_length=1), lang: str = "auto",
     student = intent == "student"
     # 2) Cache: wahi sawal dobara = turant jawab. Follow-up ka
     # cache context ke saath, taaki dusre topic ka jawab na mile.
-    cache_key = (_ai_cache_key(q, lang) + "|gen2|" + intent
+    cache_key = (_ai_cache_key(q, lang) + "|gen3|" + intent
                  + ("|" + str(abs(hash(conv_ctx)) % 999999)
                     if conv_ctx else ""))
     hit = AI_CACHE.get(cache_key)
@@ -8297,6 +8387,7 @@ def ai_answer(q: str = Query(..., min_length=1), lang: str = "auto",
         "answer every kind of question - general knowledge, "
         "education, how-to, comparison, translation, writing, "
         "coding basics, daily life. "
+        + _UNDERSTAND
         + (_STUDENT_FORMAT if student else _AI_FORMATS[intent])
         + ("This is a FOLLOW-UP. Conversation so far:\n"
            + conv_ctx + "\nResolve words like uski/woh/it from "
@@ -8308,6 +8399,11 @@ def ai_answer(q: str = Query(..., min_length=1), lang: str = "auto",
         + "For current/news/price/score questions use the "
         "sources; if sources do not confirm it, say so plainly "
         "instead of inventing. "
+        + (("LANGUAGE OVERRIDE: user asked for a specific "
+            "language - reply in " + _lang_override(q) +
+            " for the WHOLE answer, even if the question is in "
+            "another language. Do not mix. ")
+           if _lang_override(q) else "")
         + "Reply in the SAME language and style as "
         "the question: English -> English only, no Hindi mix; "
         "Roman Hindi (Hindi in English letters, e.g. 'kaise ho') -> "
@@ -8548,6 +8644,9 @@ async def ai_image(payload: dict):
                             status_code=400)
     prompt = (question + " Jawab usi language me do jis me sawal hai. "
               "Roman Hindi sawal -> Roman Hindi jawab. English -> English. "
+              "If user says Hindi me likho -> Devanagari Hindi; "
+              "English me -> English; Arabic me -> Arabic; "
+              "Roman Hindi me -> Roman Hindi. "
               "If the image is a textbook/book page or homework question, "
               + _STUDENT_FORMAT)
     body = json.dumps({
@@ -8599,6 +8698,9 @@ async def ai_text(payload: dict):
     prompt = ("File content:\n---\n" + text + "\n---\nSawal: " + question +
               "\nJawab usi language me do jis me sawal hai. "
               "Roman Hindi sawal -> Roman Hindi jawab. English -> English. "
+              "If user says Hindi me likho -> Devanagari Hindi; "
+              "English me -> English; Arabic me -> Arabic; "
+              "Roman Hindi me -> Roman Hindi. "
               + (_STUDENT_FORMAT if _is_student_query(question) else ""))
     body = json.dumps({
         "contents": [{"parts": [{"text": prompt}]}],
