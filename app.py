@@ -5236,7 +5236,9 @@ def _etag_json(request, payload, cache_control):
     body = json.dumps(payload, ensure_ascii=False,
                       separators=(",", ":")).encode("utf-8")
     etag = '"' + hashlib.sha1(body).hexdigest()[:20] + '"'
-    headers = {"Cache-Control": cache_control, "ETag": etag}
+    headers = {"Cache-Control": cache_control, "ETag": etag,
+               "Vercel-CDN-Cache-Control": cache_control,
+               "Vary": "Accept-Encoding"}
     inm = ""
     try:
         inm = request.headers.get("if-none-match", "") if request else ""
@@ -5244,6 +5246,16 @@ def _etag_json(request, payload, cache_control):
         inm = ""
     if inm and etag in [t.strip() for t in inm.split(",")]:
         return Response(status_code=304, headers=headers)
+    # Bade JSON (search/news) gzip: phone par kam data, jaldi khule.
+    # Sirf is helper se (AI stream isse nahi guzarta, buffering nahi).
+    try:
+        _ae = request.headers.get("accept-encoding", "") if request else ""
+    except Exception:
+        _ae = ""
+    if len(body) > 800 and "gzip" in _ae.lower():
+        import gzip as _gz
+        headers["Content-Encoding"] = "gzip"
+        body = _gz.compress(body, compresslevel=6)
     return Response(content=body, media_type="application/json",
                     headers=headers)
 
@@ -5743,7 +5755,7 @@ def _strip_html(s: str) -> str:
     return _WS_RE.sub(" ", _html.unescape(s)).strip()
 
 
-def _web_fetch(url: str, timeout: float = 3.0) -> str:
+def _web_fetch(url: str, timeout: float = 2.0) -> str:
     import urllib.request
     req = urllib.request.Request(url, headers={
         "User-Agent": ("Mozilla/5.0 (Linux; Android 14) "
@@ -5907,8 +5919,12 @@ def _fetch_web_results(q: str, tokens: list) -> list:
                             ("wiki", _web_from_wikipedia))]
     for t in threads:
         t.start()
+    # Kul deadline 1.9s: pehle har thread ko alag 3.5s milta tha,
+    # sab slow hon to search 10s+ atak sakti thi. Jo source is
+    # samay me aa gaya wahi use hoga, baaki peeche chhod do.
+    _deadline = _time.time() + 1.9
     for t in threads:
-        t.join(timeout=3.5)
+        t.join(timeout=max(0.0, _deadline - _time.time()))
     need = min(2, len(tokens)) if tokens else 0
     out, seen = [], set()
     for name in ("ddg", "lite", "bing", "wiki"):
@@ -7106,7 +7122,7 @@ def _bing_news_search(base: str) -> list:
             "https://www.bing.com/news/search?format=rss&mkt=en-IN&q="
             + _up.quote_plus(base + " news"),
             headers={"User-Agent": "Mozilla/5.0"})
-        with _ur.urlopen(_req, timeout=4) as _res:
+        with _ur.urlopen(_req, timeout=2.2) as _res:
             xml = _res.read(900_000).decode("utf-8", "replace")
         for m in re.finditer(
                 r"<item>\s*<title>(.*?)</title>\s*<link>(.*?)</link>"
@@ -9942,7 +9958,7 @@ def _videos_uncached(q: str):
                 urllib.parse.urlencode({"search_query": query})
             page = urllib.request.urlopen(
                 urllib.request.Request(url, headers=headers),
-                timeout=5).read().decode("utf-8", "ignore")
+                timeout=3).read().decode("utf-8", "ignore")
             pat = r'"videoRenderer":\{"videoId":"([\w-]{11})".*?"title":\{"runs":\[\{"text":("(?:[^"\\]|\\.)*")\}'
             for m in re.finditer(pat, page):
                 vid = m.group(1)
@@ -10212,7 +10228,7 @@ def _fetch_single_feed(feed_info):
         out = []
         try:
             req = _urlreq.Request(url, headers={"User-Agent": "Mozilla/5.0 (compatible; NexaSearch/1.0)"})
-            xml_bytes = _urlreq.urlopen(req, timeout=8).read()
+            xml_bytes = _urlreq.urlopen(req, timeout=4).read()
             root = _ET.fromstring(xml_bytes)
             for item in root.findall(".//item")[:12]:
                 title = (item.findtext("title") or "").strip()
@@ -10279,7 +10295,7 @@ def _fetch_yt_videos(query: str, limit: int = 3):
             _up.urlencode({"search_query": query})
         page = _urlreq.urlopen(
             _urlreq.Request(url, headers=headers),
-            timeout=5).read().decode("utf-8", "ignore")
+            timeout=3).read().decode("utf-8", "ignore")
     except Exception:
         return out
     for m in re.finditer(r'"videoRenderer":\{"videoId":"([\w-]{11})"', page):
