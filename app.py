@@ -7766,12 +7766,17 @@ def _education_sources(q: str, results: list) -> list:
              if w not in _EDU_STOP]
     scored = []
     for r in results:
-        hay = (r.get("title", "") + " " + r.get("snippet", "") + " "
-               + r.get("url", "")).lower()
+        title_url = (r.get("title", "") + " " + r.get("url", "")).lower()
+        if "(name)" in title_url or "disambiguation" in title_url:
+            continue
+        hay = (title_url + " " + r.get("snippet", "")).lower()
         hits = sum(1 for w in words if w in hay)
+        title_hits = sum(1 for w in words if w in title_url)
         trusted = any(d in r.get("url", "") for d in _EDU_TRUSTED)
         # Education jaise aam topic par trusted education source chalega,
-        # warna topic shabd milna zaroori hai.
+        # warna topic title/url me ya snippet me 2 jagah milna zaroori hai.
+        if words and title_hits == 0 and hits < 2:
+            continue
         if hits == 0 and not (trusted and not words):
             continue
         scored.append((hits + (2 if trusted else 0), r))
@@ -7971,7 +7976,7 @@ def ai_answer(q: str = Query(..., min_length=1), lang: str = "auto"):
 
     student = _is_student_query(q)
     # 2) Cache: wahi sawal dobara = turant jawab
-    cache_key = _ai_cache_key(q, lang) + ("|edu2" if student else "")
+    cache_key = _ai_cache_key(q, lang) + ("|edu3" if student else "")
     hit = AI_CACHE.get(cache_key)
     if hit and _time.time() - hit[0] < _AI_CACHE_TTL:
         return JSONResponse(
@@ -7987,6 +7992,12 @@ def ai_answer(q: str = Query(..., min_length=1), lang: str = "auto"):
     top = search(q=q, limit=10 if student else 3)["results"]
     if student:
         top = _education_sources(q, top)
+        if len(top) < 2:
+            extra = _education_sources(
+                q, search(q=q + " wikipedia NCERT", limit=10)["results"])
+            seen = {r["url"] for r in top}
+            top += [r for r in extra if r["url"] not in seen]
+            top = top[:3]
     # Agar local index me 2 se kam results milein to live web se context lao
     # (DuckDuckGo Instant Answer; sahi API URL, user ke piece ka URL adhoora tha)
     if len(top) < 2:
