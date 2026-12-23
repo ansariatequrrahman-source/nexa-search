@@ -8657,18 +8657,18 @@ def movie(q: str = Query(..., min_length=1)):
 
 @app.post("/ai-image")
 async def ai_image(payload: dict):
-    """Photo + sawal: Gemini vision se jawab."""
+    """Photo + sawal: Groq vision + Gemini vision race, jo pehle."""
     import urllib.request
     from fastapi.responses import JSONResponse
     gemini_key = os.environ.get("GEMINI_API_KEY", "").strip()
-    if not gemini_key:
+    groq_key = os.environ.get("GROQ_API_KEY", "").strip()
+    if not gemini_key and not groq_key:
         return JSONResponse({"error": "AI key nahi lagi"}, status_code=503)
     image_b64 = payload.get("image", "")
     mime = payload.get("mime", "image/jpeg")
     question = payload.get("q", "") or "Is photo me kya hai? Detail me batao."
     if not isinstance(image_b64, str) or not isinstance(question, str):
-        return JSONResponse({"error": "Photo sahi nahi aayi"},
-                            status_code=400)
+        return JSONResponse({"error": "Photo sahi nahi aayi"}, status_code=400)
     if mime not in ("image/jpeg", "image/png", "image/webp",
                     "image/gif", "application/pdf"):
         mime = "image/jpeg"
@@ -8686,37 +8686,63 @@ async def ai_image(payload: dict):
               "Roman Hindi me -> Roman Hindi. "
               "If the image is a textbook/book page or homework question, "
               + _STUDENT_FORMAT)
-    body = json.dumps({
-        "contents": [{"parts": [
-            {"text": prompt},
-            {"inline_data": {"mime_type": mime, "data": image_b64}}]}],
-        "generationConfig": {"temperature": 0.4, "maxOutputTokens": 500},
-    }).encode()
-    # v13.21: proven model pehle, kam sequential try —
-    # pehle 6 model x 15s Vercel timeout par photo jawab
-    # atak jata tha.
-    models = ["gemini-2.5-flash", "gemini-2.0-flash",
-              os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite")]
-    last_err = ""
-    for model in dict.fromkeys(models):
+    def call_gemini():
+        body = json.dumps({
+            "contents": [{"parts": [
+                {"text": prompt},
+                {"inline_data": {"mime_type": mime,
+                                 "data": image_b64}}]}],
+            "generationConfig": {"temperature": 0.4,
+                                 "maxOutputTokens": 500},
+        }).encode()
         req = urllib.request.Request(
             "https://generativelanguage.googleapis.com/v1beta/models/"
-            + model + ":generateContent", data=body,
+            "gemini-2.5-flash:generateContent", data=body,
             headers={"x-goog-api-key": gemini_key,
                      "Content-Type": "application/json",
                      "User-Agent": "NexaSearch/1.0"})
+        with urllib.request.urlopen(req, timeout=9) as res:
+            data = json.loads(res.read().decode())
+        parts = data["candidates"][0]["content"]["parts"]
+        return "".join(x.get("text", "") for x in parts).strip()
+    def call_groq():
+        if mime == "application/pdf":
+            raise RuntimeError("pdf gemini only")
+        body = json.dumps({
+            "model": "meta-llama/llama-4-scout-17b-16e-instruct",
+            "messages": [{"role": "user", "content": [
+                {"type": "text", "text": prompt},
+                {"type": "image_url", "image_url": {
+                    "url": "data:" + mime + ";base64," + image_b64}}]}],
+            "temperature": 0.4, "max_tokens": 500}).encode()
+        req = urllib.request.Request(
+            "https://api.groq.com/openai/v1/chat/completions",
+            data=body,
+            headers={"Authorization": "Bearer " + groq_key,
+                     "Content-Type": "application/json",
+                     "User-Agent": "NexaSearch/1.0"})
+        with urllib.request.urlopen(req, timeout=9) as res:
+            data = json.loads(res.read().decode())
+        return data["choices"][0]["message"]["content"].strip()
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+    jobs = []
+    if groq_key: jobs.append(call_groq)
+    if gemini_key: jobs.append(call_gemini)
+    last_err = ""
+    with ThreadPoolExecutor(max_workers=len(jobs)) as ex:
+        futs = [ex.submit(j) for j in jobs]
         try:
-            with urllib.request.urlopen(req, timeout=9) as res:
-                data = json.loads(res.read().decode())
-            parts = data["candidates"][0]["content"]["parts"]
-            answer = "".join(x.get("text", "") for x in parts).strip()
-            if answer:
-                return {"answer": answer}
-        except Exception as e:
-            last_err = str(e)[:160]
+            for f in as_completed(futs, timeout=11):
+                try:
+                    ans = f.result()
+                    if ans:
+                        return {"answer": ans}
+                except Exception as e:
+                    last_err += str(e)[:140] + " | "
+        except Exception:
+            last_err += "timeout"
     return JSONResponse({"error": "Photo jawab nahi aaya: " + last_err},
                         status_code=502)
-
 
 
 @app.post("/ai-text")
