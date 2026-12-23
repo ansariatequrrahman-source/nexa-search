@@ -8303,6 +8303,8 @@ def ai_answer(q: str = Query(..., min_length=1), lang: str = "auto",
            "the conversation. Answer ONLY the follow-up "
            "question below; do NOT repeat the previous answer.\n"
            if conv_ctx else "")
+        + "Today's date is " + _time.strftime("%d %B %Y")
+        + "; calculate ages/current facts from it. "
         + "For current/news/price/score questions use the "
         "sources; if sources do not confirm it, say so plainly "
         "instead of inventing. "
@@ -8331,7 +8333,7 @@ def ai_answer(q: str = Query(..., min_length=1), lang: str = "auto",
                      "Content-Type": "application/json",
                      "User-Agent": "NexaSearch/1.0"})
         try:
-            with urllib.request.urlopen(req, timeout=7) as res:
+            with urllib.request.urlopen(req, timeout=6) as res:
                 data = json.loads(res.read().decode())
             answer = data["choices"][0]["message"]["content"].strip()
         except Exception as e:
@@ -8347,9 +8349,9 @@ def ai_answer(q: str = Query(..., min_length=1), lang: str = "auto",
                                  "maxOutputTokens":
                                  _AI_TOKENS[intent]},
         }).encode()
-        for model in list(dict.fromkeys(models))[:3]:
+        for model in list(dict.fromkeys(models))[:2]:
             try:
-                data = _gemini_post(model, body, gemini_key, timeout=6)
+                data = _gemini_post(model, body, gemini_key, timeout=5)
                 parts = data["candidates"][0]["content"]["parts"]
                 answer = "".join(p.get("text", "") for p in parts).strip()
                 # Adhoora/kata hua jawab qabool mat karo
@@ -8366,7 +8368,9 @@ def ai_answer(q: str = Query(..., min_length=1), lang: str = "auto",
                 "sources": [{"title": r["title"], "url": r["url"]}
                             for r in top[:3]],
                 "fallback": True}
-    shown = top if student else _education_sources(search_q, top)
+    shown = ([] if intent in ("writing", "code", "translate")
+             else top if student
+             else _education_sources(search_q, top))
     result = {"query": q, "answer": answer,
               "sources": [{"title": r["title"], "url": r["url"]}
                           for r in shown[:3]]}
