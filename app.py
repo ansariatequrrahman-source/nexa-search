@@ -8115,9 +8115,111 @@ def currency_route(amount: float = 1, frm: str = "SAR",
             "source": "open.er-api.com"}
 
 
+
+# ---- General AI (Google AI jaisa): har tarah ka sawal ----
+_FOLLOWUP_RE = re.compile(
+    r"^(?:aur\s+(?:batao|detail)|more|continue|phir|uski|uska|uske|"
+    r"iski|iska|iske|yeh|ye|woh|wo|it|its|that|this|he|she|they|"
+    r"example\s+(?:do|batao)|detail\s+me|samjhao|kyun|why|"
+    r"uski\s+age|uska\s+naam|kitni\s+age|age\s+kya)", re.I)
+
+def _split_conversation(q: str):
+    """App follow-up prompt bhejta hai: Conversation so far... /
+    Follow-up question: X. Asal sawal X hai, baaki context.
+    Pehle q[:500] se X kat jata tha -> pehla jawab repeat."""
+    if "Follow-up question:" in q:
+        ctx, _, fq = q.partition("Follow-up question:")
+        fq = fq.split("\nAnswer only")[0].strip()
+        if fq:
+            return fq[:500], ctx.strip()[-1800:]
+    return q[:500], ""
+
+def _ai_intent(q: str) -> str:
+    ql = q.lower()
+    if re.search(r"\b(code|coding|program|python|java|javascript|"
+                 r"kotlin|html|css|sql|function|loop|script|bug|"
+                 r"error fix)\b", ql):
+        return "code"
+    if re.search(r"(essay|letter|application|story|poem|paragraph|"
+                 r"speech|nibandh|patra|kahani|kavita)\b.{0,30}"
+                 r"(likho|likh|write|banao|par|on|about)|"
+                 r"\b(write|likho|banao)\b.{0,30}"
+                 r"(essay|letter|application|story|poem|paragraph|"
+                 r"speech|nibandh|patra|kahani|kavita)", ql):
+        return "writing"
+    if re.search(r"\b(translate|translation|tarjuma|anuvad|"
+                 r"mein kya kehte|in english|in hindi|in arabic|"
+                 r"in urdu)\b", ql):
+        return "translate"
+    if re.search(r"\b(vs\.?|versus|difference between|"
+                 r"fark kya|antar|better|kaun sa accha|compare|"
+                 r"comparison|advantages)\b", ql):
+        return "compare"
+    if re.search(r"^(how to|how do|how can|kaise|kese|tarika|"
+                 r"tareeka|steps|process)\b", ql) or \
+            re.search(r"\b(kaise (?:karein|karen|karna|banaye|"
+                      r"banayein|hoga)|how to)\b", ql):
+        return "howto"
+    if _is_student_query(q):
+        return "student"
+    return "general"
+
+_AI_FORMATS = {
+    "code": ("Answer like a coding teacher: short explanation, then "
+             "complete working code in a code block, then 1-2 lines "
+             "how it works. Simple language. "),
+    "writing": ("Write the requested piece fully and well, with a "
+                "title if suitable, clear paragraphs, about "
+                "200-300 words unless asked otherwise. "),
+    "translate": ("Give the translation first, then meaning of "
+                  "difficult words if helpful. Keep it exact. "),
+    "compare": ("Compare in clear points: what each is, main "
+                "differences, pros/cons, and a short conclusion "
+                "which is better for whom. "),
+    "howto": ("Answer with clear numbered steps, what is needed "
+              "first, and one useful tip or warning. "),
+    "general": ("Answer directly and helpfully like Google AI: "
+                "main answer first in 1-2 lines, then useful "
+                "detail in short points if needed. About "
+                "80-180 words. "),
+}
+_AI_TOKENS = {"code": 900, "writing": 900, "student": 700,
+              "compare": 650, "howto": 650, "translate": 400,
+              "general": 500}
+
+def _fallback_answer(q: str, top: list, lang: str) -> str:
+    """AI service slow/fail ho to index ke sources se jawab,
+    khaali ya error kabhi nahi."""
+    bits = []
+    for r in top[:3]:
+        sn = (r.get("snippet") or "").strip()
+        if len(sn) > 40 and sn not in bits:
+            bits.append(sn[:280])
+    L = _detect_ai_lang(q, lang)
+    if bits:
+        head = {"hinglish": "Jo jankari mili, uske hisab se:\n",
+                "hi": "जो जानकारी मिली, उसके अनुसार:\n",
+                "ar": "حسب المعلومات المتوفرة:\n"}.get(L, "")
+        return head + "\n".join("- " + b for b in bits)
+    return {"hinglish": "Is sawal ka pakka jawab abhi nahi mila. "
+                        "Thoda alag shabdon me phir poochho.",
+            "hi": "इस प्रश्न का पक्का उत्तर अभी नहीं मिला। "
+                  "थोड़ा अलग शब्दों में फिर पूछिए।",
+            "ar": "لم أجد إجابة مؤكدة الآن. اسأل بكلمات أخرى."
+            }.get(L, "I could not find a confirmed answer yet. "
+                     "Please ask again in different words.")
+
 @app.get("/ai")
-def ai_answer(q: str = Query(..., min_length=1), lang: str = "auto"):
-    q = q[:500]
+def ai_answer(q: str = Query(..., min_length=1), lang: str = "auto",
+              context: str = ""):
+    # Follow-up: asal sawal alag, purani baat-cheet context.
+    # Naya topic ho to context ignore (reset), repeat nahi hoga.
+    q, conv_ctx = _split_conversation(q[:4000])
+    if context and not conv_ctx:
+        words = re.findall(r"[a-z0-9\u0900-\u097f\u0600-\u06ff]+",
+                           q.lower())
+        if len(words) <= 8 and _FOLLOWUP_RE.search(q.strip()):
+            conv_ctx = context[-1800:]
     """Asli AI jawab. Key Vercel env me hai. Ultra fast: instant jawab,
     cache, chhota prompt, persistent connection."""
     import urllib.request
@@ -8129,9 +8231,13 @@ def ai_answer(q: str = Query(..., min_length=1), lang: str = "auto"):
         return {"query": q, "answer": instant, "sources": [],
                 "instant": True}
 
-    student = _is_student_query(q)
-    # 2) Cache: wahi sawal dobara = turant jawab
-    cache_key = _ai_cache_key(q, lang) + ("|edu3" if student else "")
+    intent = _ai_intent(q)
+    student = intent == "student"
+    # 2) Cache: wahi sawal dobara = turant jawab. Follow-up ka
+    # cache context ke saath, taaki dusre topic ka jawab na mile.
+    cache_key = (_ai_cache_key(q, lang) + "|gen2|" + intent
+                 + ("|" + str(abs(hash(conv_ctx)) % 999999)
+                    if conv_ctx else ""))
     hit = AI_CACHE.get(cache_key)
     if hit and _time.time() - hit[0] < _AI_CACHE_TTL:
         return JSONResponse(
@@ -8144,7 +8250,12 @@ def ai_answer(q: str = Query(..., min_length=1), lang: str = "auto"):
     if not key and not gemini_key:
         return JSONResponse(
             {"error": "AI key abhi nahi lagi"}, status_code=503)
-    top = search(q=q, limit=10 if student else 3)["results"]
+    search_q = q
+    if conv_ctx:
+        prev = re.findall(r"User: (.+)", conv_ctx)
+        if prev:
+            search_q = (prev[-1][:80] + " " + q)[:160]
+    top = search(q=search_q, limit=10 if student else 5)["results"]
     if student:
         top = _education_sources(q, top)
         if len(top) < 2:
@@ -8182,9 +8293,19 @@ def ai_answer(q: str = Query(..., min_length=1), lang: str = "auto"):
                      "Arabic" if lang == "ar" else
                      "the same language as the sources")
     prompt = (
-        "You are NEXA SEARCH's AI assistant. "
-        + (_STUDENT_FORMAT if student else
-           "Answer directly in 2-4 short lines. ")
+        "You are NEXA SEARCH's AI assistant, like Google AI: "
+        "answer every kind of question - general knowledge, "
+        "education, how-to, comparison, translation, writing, "
+        "coding basics, daily life. "
+        + (_STUDENT_FORMAT if student else _AI_FORMATS[intent])
+        + ("This is a FOLLOW-UP. Conversation so far:\n"
+           + conv_ctx + "\nResolve words like uski/woh/it from "
+           "the conversation. Answer ONLY the follow-up "
+           "question below; do NOT repeat the previous answer.\n"
+           if conv_ctx else "")
+        + "For current/news/price/score questions use the "
+        "sources; if sources do not confirm it, say so plainly "
+        "instead of inventing. "
         + "Reply in the SAME language and style as "
         "the question: English -> English only, no Hindi mix; "
         "Roman Hindi (Hindi in English letters, e.g. 'kaise ho') -> "
@@ -8202,7 +8323,7 @@ def ai_answer(q: str = Query(..., min_length=1), lang: str = "auto"):
                                     "llama-3.3-70b-versatile"),
             "messages": [{"role": "user", "content": prompt}],
             "temperature": 0.3,
-            "max_tokens": 700 if student else 300,
+            "max_tokens": _AI_TOKENS[intent],
         }).encode()
         req = urllib.request.Request(
             "https://api.groq.com/openai/v1/chat/completions", data=body,
@@ -8210,7 +8331,7 @@ def ai_answer(q: str = Query(..., min_length=1), lang: str = "auto"):
                      "Content-Type": "application/json",
                      "User-Agent": "NexaSearch/1.0"})
         try:
-            with urllib.request.urlopen(req, timeout=8) as res:
+            with urllib.request.urlopen(req, timeout=7) as res:
                 data = json.loads(res.read().decode())
             answer = data["choices"][0]["message"]["content"].strip()
         except Exception as e:
@@ -8224,11 +8345,11 @@ def ai_answer(q: str = Query(..., min_length=1), lang: str = "auto"):
             "contents": [{"parts": [{"text": prompt}]}],
             "generationConfig": {"temperature": 0.3,
                                  "maxOutputTokens":
-                                 700 if student else 240},
+                                 _AI_TOKENS[intent]},
         }).encode()
-        for model in dict.fromkeys(models):
+        for model in list(dict.fromkeys(models))[:3]:
             try:
-                data = _gemini_post(model, body, gemini_key, timeout=7)
+                data = _gemini_post(model, body, gemini_key, timeout=6)
                 parts = data["candidates"][0]["content"]["parts"]
                 answer = "".join(p.get("text", "") for p in parts).strip()
                 # Adhoora/kata hua jawab qabool mat karo
@@ -8239,12 +8360,16 @@ def ai_answer(q: str = Query(..., min_length=1), lang: str = "auto"):
             except Exception as e:
                 last_err += " | " + model + ": " + str(e)[:160]
     if not answer:
-        return JSONResponse(
-            {"error": "AI service jawab nahi de rahi: " + last_err},
-            status_code=502)
+        # AI slow/fail: index sources se jawab, khaali kabhi nahi
+        return {"query": q,
+                "answer": _fallback_answer(q, top, lang),
+                "sources": [{"title": r["title"], "url": r["url"]}
+                            for r in top[:3]],
+                "fallback": True}
+    shown = top if student else _education_sources(search_q, top)
     result = {"query": q, "answer": answer,
               "sources": [{"title": r["title"], "url": r["url"]}
-                          for r in top]}
+                          for r in shown[:3]]}
     while len(AI_CACHE) >= _AI_CACHE_MAX:
         AI_CACHE.pop(next(iter(AI_CACHE)), None)
     AI_CACHE[cache_key] = (_time.time(), result)
