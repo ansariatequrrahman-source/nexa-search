@@ -7099,16 +7099,20 @@ def _bing_news_search(base: str) -> list:
     """Asli khabar articles: Bing News RSS. Generic news home
     page ki jagah query wali khabar (Bike news -> bike khabar)."""
     import urllib.parse as _up
+    import urllib.request as _ur
     out = []
     try:
-        xml = _web_fetch(
+        _req = _ur.Request(
             "https://www.bing.com/news/search?format=rss&mkt=en-IN&q="
-            + _up.quote_plus(base + " news"), timeout=4)
+            + _up.quote_plus(base + " news"),
+            headers={"User-Agent": "Mozilla/5.0"})
+        with _ur.urlopen(_req, timeout=4) as _res:
+            xml = _res.read(900_000).decode("utf-8", "replace")
         for m in re.finditer(
-                r"<item><title>(.*?)</title><link>(.*?)</link>"
-                r"<description>(.*?)</description>"
-                r"(?:<pubDate>(.*?)</pubDate>)?"
-                r"(?:<News:Source>(.*?)</News:Source>)?",
+                r"<item>\s*<title>(.*?)</title>\s*<link>(.*?)</link>"
+                r"\s*<description>(.*?)</description>"
+                r"(?:\s*<pubDate>(.*?)</pubDate>)?"
+                r"(?:\s*<News:Source>(.*?)</News:Source>)?",
                 xml, re.S):
             title = _strip_html(m.group(1))
             link = _strip_html(m.group(2))
@@ -7120,7 +7124,9 @@ def _bing_news_search(base: str) -> list:
             if _web_blocked(title, link):
                 continue
             src = _strip_html(m.group(5) or "")
-            snip = _strip_html(m.group(3) or "")
+            _pub = _strip_html(m.group(4) or "")
+            snip = ((_pub + " - ") if _pub else "") + \
+                _strip_html(m.group(3) or "")
             out.append({"title": title[:200], "url": link,
                         "snippet": ((src + " - ") if src else "")
                         + snip[:240],
@@ -7994,6 +8000,161 @@ def _calc_card(q: str):
     }
 
 
+
+_WEATHER_CACHE: dict = {}
+_WMO = {0: ("Clear sky", "Saaf aasman"), 1: ("Mainly clear", "Zyada tar saaf"),
+        2: ("Partly cloudy", "Thode badal"), 3: ("Overcast", "Badal chhaye hue"),
+        45: ("Fog", "Dhund"), 48: ("Fog", "Dhund"),
+        51: ("Light drizzle", "Halki boonda-baandi"),
+        53: ("Drizzle", "Boonda-baandi"), 55: ("Drizzle", "Boonda-baandi"),
+        61: ("Light rain", "Halki baarish"), 63: ("Rain", "Baarish"),
+        65: ("Heavy rain", "Tez baarish"), 71: ("Light snow", "Halki barf"),
+        73: ("Snow", "Barf"), 75: ("Heavy snow", "Tez barf"),
+        80: ("Rain showers", "Baarish ke jhonke"),
+        81: ("Rain showers", "Baarish ke jhonke"),
+        82: ("Heavy showers", "Tez baarish ke jhonke"),
+        95: ("Thunderstorm", "Garaj ke saath baarish"),
+        96: ("Thunderstorm", "Garaj ke saath baarish"),
+        99: ("Thunderstorm", "Garaj ke saath baarish")}
+
+def _weather_answer(q: str, lang: str):
+    """Mausam sawal par Open-Meteo se live jawab (free, bina key).
+    Sheher na mile to Al Khafji (user wahi hai)."""
+    ql = q.strip().lower()
+    if not re.search(r"\b(weather|mausam|temperature|temp|"
+                     r"baarish|barish|garmi|sardi|humidity)\b|"
+                     r"(मौसम|तापमान|बारिश|गर्मी|सर्दी)|"
+                     r"(طقس|حرارة|مطر|درجة الحرارة)", ql):
+        return None
+    city = re.sub(
+        r"\b(weather|mausam|temperature|temp|baarish|barish|"
+        r"garmi|sardi|humidity|aaj|abhi|kal|ka|ki|ke|mein|me|"
+        r"mai|kaisa|kya|hai|hain|batao|bataiye|kitna|kitni|"
+        r"degree|in|at|of|the|today|now|please)\b", " ", ql)
+    city = _WS_RE.sub(" ", re.sub(r"[^a-z\u0900-\u097f\u0600-\u06ff ]",
+                                  " ", city)).strip()
+    if not city or len(city.split()) > 3:
+        city = "Al Khafji"
+    hit = _WEATHER_CACHE.get(city)
+    if hit and _time.time() - hit[0] < 600:
+        return hit[1]
+    import urllib.parse, urllib.request
+    try:
+        geo_url = ("https://geocoding-api.open-meteo.com/v1/search"
+                   "?name=" + urllib.parse.quote(city)
+                   + "&count=1&language=en&format=json")
+        req = urllib.request.Request(
+            geo_url, headers={"User-Agent": "NexaSearch/1.0"})
+        with urllib.request.urlopen(req, timeout=5) as res:
+            geo = json.loads(res.read().decode())
+        place = (geo.get("results") or [None])[0]
+        if not place:
+            return None
+        fc_url = ("https://api.open-meteo.com/v1/forecast"
+                  "?latitude=" + str(place["latitude"])
+                  + "&longitude=" + str(place["longitude"])
+                  + "&current=temperature_2m,relative_humidity_2m,"
+                    "apparent_temperature,weather_code,"
+                    "wind_speed_10m"
+                  + "&daily=temperature_2m_max,"
+                    "temperature_2m_min,"
+                    "precipitation_probability_max"
+                  + "&timezone=auto&forecast_days=1")
+        req = urllib.request.Request(
+            fc_url, headers={"User-Agent": "NexaSearch/1.0"})
+        with urllib.request.urlopen(req, timeout=5) as res:
+            fc = json.loads(res.read().decode())
+        cur = fc.get("current") or {}
+        daily = fc.get("daily") or {}
+        name = place.get("name") or city.title()
+        country = place.get("country") or ""
+        label = name + (", " + country if country else "")
+        code = int(cur.get("weather_code") or 0)
+        cond_en, cond_hi = _WMO.get(code, ("Weather", "Mausam"))
+        temp = cur.get("temperature_2m")
+        feels = cur.get("apparent_temperature")
+        hum = cur.get("relative_humidity_2m")
+        wind = cur.get("wind_speed_10m")
+        hi_t = (daily.get("temperature_2m_max") or [None])[0]
+        lo_t = (daily.get("temperature_2m_min") or [None])[0]
+        rain = (daily.get("precipitation_probability_max")
+                or [None])[0]
+        L = _detect_ai_lang(q, lang)
+        if L == "hinglish":
+            lines = [f"{label} ka mausam: {cond_hi}, {temp}°C "
+                     f"(mehsoos {feels}°C)."]
+            if hi_t is not None:
+                lines.append(f"Aaj zyada se zyada {hi_t}°C, kam "
+                             f"se kam {lo_t}°C.")
+            lines.append(f"Nami {hum}%, hawa {wind} km/h"
+                         + (f", baarish ka chance {rain}%."
+                            if rain is not None else "."))
+        elif L == "hi":
+            lines = [f"{label} का मौसम: {temp}°C "
+                     f"(महसूस {feels}°C)।"]
+            if hi_t is not None:
+                lines.append(f"आज अधिकतम {hi_t}°C, न्यूनतम "
+                             f"{lo_t}°C।")
+            lines.append(f"नमी {hum}%, हवा {wind} km/h"
+                         + (f", बारिश की संभावना {rain}%।"
+                            if rain is not None else "।"))
+        elif L in ("ar", "ur"):
+            lines = [f"{label}: {temp}°C ({feels}°C)."]
+            if hi_t is not None:
+                lines.append(f"Max {hi_t}°C, min {lo_t}°C.")
+            lines.append(f"Humidity {hum}%, wind {wind} km/h"
+                         + (f", rain {rain}%."
+                            if rain is not None else "."))
+        else:
+            lines = [f"Weather in {label}: {cond_en}, {temp}°C "
+                     f"(feels like {feels}°C)."]
+            if hi_t is not None:
+                lines.append(f"Today's high {hi_t}°C, low "
+                             f"{lo_t}°C.")
+            lines.append(f"Humidity {hum}%, wind {wind} km/h"
+                         + (f", rain chance {rain}%."
+                            if rain is not None else "."))
+        ans = "\n".join(lines)
+        _WEATHER_CACHE[city] = (_time.time(), ans)
+        return ans
+    except Exception:
+        pass
+    # Open-Meteo rate-limit (429) ho to wttr.in fallback
+    try:
+        import urllib.parse, urllib.request
+        req = urllib.request.Request(
+            "https://wttr.in/" + urllib.parse.quote(city)
+            + "?format=j1", headers={"User-Agent": "curl/8.0"})
+        with urllib.request.urlopen(req, timeout=8) as res:
+            data = json.loads(res.read().decode())
+        cur = (data.get("current_condition") or [{}])[0]
+        area = ((data.get("nearest_area") or [{}])[0]
+                .get("areaName") or [{}])[0].get("value") or city
+        desc = ((cur.get("weatherDesc") or [{}])[0]
+                .get("value") or "")
+        L = _detect_ai_lang(q, lang)
+        if L == "hinglish":
+            ans = (f"{area} ka mausam: {desc}, "
+                   f"{cur.get('temp_C')}°C (mehsoos "
+                   f"{cur.get('FeelsLikeC')}°C).\nNami "
+                   f"{cur.get('humidity')}%, hawa "
+                   f"{cur.get('windspeedKmph')} km/h.")
+        elif L == "hi":
+            ans = (f"{area} का मौसम: {cur.get('temp_C')}°C "
+                   f"(महसूस {cur.get('FeelsLikeC')}°C)।\nनमी "
+                   f"{cur.get('humidity')}%, हवा "
+                   f"{cur.get('windspeedKmph')} km/h।")
+        else:
+            ans = (f"Weather in {area}: {desc}, "
+                   f"{cur.get('temp_C')}°C (feels like "
+                   f"{cur.get('FeelsLikeC')}°C).\nHumidity "
+                   f"{cur.get('humidity')}%, wind "
+                   f"{cur.get('windspeedKmph')} km/h.")
+        _WEATHER_CACHE[city] = (_time.time(), ans)
+        return ans
+    except Exception:
+        return None
+
 def _instant_answer(q: str, lang: str):
     """Aam sawalon ka turant jawab, bina AI service ke (millisecond me)."""
     ql = q.strip().lower().strip("?.! ")
@@ -8042,6 +8203,11 @@ def _instant_answer(q: str, lang: str):
             return f"It is {stamp} in {place}."
         except Exception:
             pass
+
+    # Mausam: Open-Meteo live, bina AI ke turant
+    _wx = _weather_answer(q, lang)
+    if _wx:
+        return _wx
 
     # Currency: "1 sar to inr" par live rate turant
     _cur = _currency_card(q)
@@ -8204,6 +8370,13 @@ _UNDERSTAND = (
     "may be vague, incomplete, Hinglish, or have spelling mistakes "
     "(englsh=sikhna type). Infer the real goal and answer that goal "
     "directly - do NOT refuse, do NOT ask clarifying questions first. "
+    "NEVER give a bare refusal or 'I cannot help' for normal "
+    "questions: always give the best helpful answer, a practical "
+    "alternative, or the closest useful information. Only for "
+    "clearly illegal/harmful requests refuse that part briefly "
+    "and offer a safe legal alternative in the same reply. "
+    "If information is missing, answer with what is known and "
+    "say what to check, instead of refusing. "
     "Give a practical answer: main answer first, then clear steps / "
     "options the user can act on TODAY, and end with ONE useful next "
     "step or one short question only if a missing detail truly "
@@ -8372,11 +8545,21 @@ def _ai_live_sources(q: str, search_q: str, own: list,
     from concurrent.futures import ThreadPoolExecutor
     tokens = _web_tokens(search_q)
     news_q = search_q
-    if kind == "news" and re.search(r"\b(khabar|samachar)\b",
-                                    q, re.I) and not re.search(
-            r"\b(india|bharat|saudi|pakistan|world|duniya)\b",
-            q, re.I):
-        news_q = search_q + " India"
+    if kind == "news":
+        _topic = re.sub(
+            r"\b(aaj|ki|ka|ke|badi|bada|khabar|samachar|news|"
+            r"kya|hai|hain|taaza|latest|today|breaking|headline|"
+            r"headlines|batao|do)\b", " ", search_q,
+            flags=re.I)
+        _topic = _WS_RE.sub(" ", _topic).strip(" ?")
+        if len(_topic) < 3:
+            _topic = "India"
+        elif re.search(r"\b(khabar|samachar)\b", q, re.I) \
+                and not re.search(
+                    r"\b(india|bharat|saudi|pakistan|world|"
+                    r"duniya)\b", q, re.I):
+            _topic = _topic + " India"
+        news_q = _topic
     jobs = {}
     with ThreadPoolExecutor(max_workers=2) as ex:
         jobs["web"] = ex.submit(_fetch_web_results,
@@ -8457,7 +8640,8 @@ def ai_answer(q: str = Query(..., min_length=1), lang: str = "auto",
 
     key = os.environ.get("GROQ_API_KEY", "").strip()
     gemini_key = os.environ.get("GEMINI_API_KEY", "").strip()
-    if not key and not gemini_key:
+    or_key = os.environ.get("OPENROUTER_API_KEY", "").strip()
+    if not key and not gemini_key and not or_key:
         return JSONResponse(
             {"error": "AI key abhi nahi lagi"}, status_code=503)
     search_q = q
@@ -8574,12 +8758,36 @@ def ai_answer(q: str = Query(..., min_length=1), lang: str = "auto",
             except Exception as e:
                 err += model + ": " + str(e)[:100] + " "
         raise RuntimeError(err)
+    def _call_openrouter():
+        # Optional fallback: sirf OPENROUTER_API_KEY env me ho
+        # tab chalega; key kabhi chat me nahi mangi jati.
+        body = json.dumps({
+            "model": os.environ.get(
+                "OPENROUTER_MODEL",
+                "meta-llama/llama-3.3-70b-instruct:free"),
+            "messages": [{"role": "user", "content": prompt}],
+            "temperature": 0.3,
+            "max_tokens": _AI_TOKENS[intent],
+        }).encode()
+        req = urllib.request.Request(
+            "https://openrouter.ai/api/v1/chat/completions",
+            data=body,
+            headers={"Authorization": "Bearer " + or_key,
+                     "Content-Type": "application/json",
+                     "HTTP-Referer":
+                         "https://nexa-search-zeta.vercel.app",
+                     "X-Title": "NEXA SEARCH"})
+        with urllib.request.urlopen(req, timeout=12) as res:
+            data = json.loads(res.read().decode())
+        return data["choices"][0]["message"]["content"].strip()
     from concurrent.futures import ThreadPoolExecutor, as_completed
     _jobs = []
     if key:
         _jobs.append(_call_groq)
     if gemini_key:
         _jobs.append(_call_gemini)
+    if or_key:
+        _jobs.append(_call_openrouter)
     if _jobs:
         with ThreadPoolExecutor(max_workers=len(_jobs)) as _ex:
             _futs = [_ex.submit(j) for j in _jobs]
@@ -8648,6 +8856,7 @@ async def ai_stream(payload: dict):
 
     key = os.environ.get("GROQ_API_KEY", "").strip()
     gemini_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    or_key = os.environ.get("OPENROUTER_API_KEY", "").strip()
 
     # Prompt/sources sirf tab banao jab instant/cache na ho
     prompt = ""
@@ -8815,6 +9024,42 @@ async def ai_stream(payload: dict):
         if last:
             raise last
 
+    def openrouter_chunks():
+        # Optional: sirf OPENROUTER_API_KEY env me ho tab.
+        body = json.dumps({
+            "model": os.environ.get(
+                "OPENROUTER_MODEL",
+                "meta-llama/llama-3.3-70b-instruct:free"),
+            "messages": [{"role": "user", "content": prompt}],
+            "temperature": 0.3,
+            "max_tokens": _AI_TOKENS[intent],
+            "stream": True,
+        }).encode()
+        req = urllib.request.Request(
+            "https://openrouter.ai/api/v1/chat/completions",
+            data=body,
+            headers={"Authorization": "Bearer " + or_key,
+                     "Content-Type": "application/json",
+                     "HTTP-Referer":
+                         "https://nexa-search-zeta.vercel.app",
+                     "X-Title": "NEXA SEARCH"})
+        with urllib.request.urlopen(req, timeout=20) as res:
+            for raw in res:
+                line = raw.decode("utf-8", "ignore").strip()
+                if not line.startswith("data:"):
+                    continue
+                data = line[5:].strip()
+                if data == "[DONE]":
+                    break
+                try:
+                    obj = json.loads(data)
+                    piece = (obj["choices"][0].get("delta", {})
+                             .get("content") or "")
+                except Exception:
+                    piece = ""
+                if piece:
+                    yield piece
+
     def generate():
         # Sources pehle, taaki app chips/actions ke liye rakh le
         srcs = (cached.get("sources", []) if cached
@@ -8837,6 +9082,8 @@ async def ai_stream(payload: dict):
                     engines.append(groq_chunks)
                 if gemini_key:
                     engines.append(gemini_chunks)
+                if or_key:
+                    engines.append(openrouter_chunks)
                 for eng in engines:
                     try:
                         for piece in eng():
