@@ -7723,6 +7723,9 @@ _HINGLISH_WORDS = {
 
 def _detect_ai_lang(q: str, lang: str) -> str:
     if re.search(r"[\u0600-\u06ff]", q):
+        # Urdu ke khaas harf (ے ھ ڑ ٹ ڈ) -> Urdu, warna Arabic
+        if re.search(r"[\u06d2\u06be\u0691\u0679\u0688\u06ba]", q):
+            return "ur"
         return "ar"
     if re.search(r"[\u0900-\u097f]", q):
         return "hi"
@@ -8173,6 +8176,8 @@ def _lang_override(q: str) -> str:
     """User bole 'Hindi me likho' to jawab usi language me,
     sawal kisi bhi language me ho. Roman Hindi alag pehchano."""
     ql = q.lower()
+    if re.search(r"roman urdu\s*(me|mein|mai)?\s*(likho|batao|jawab|bolo|do)?", ql):
+        return "Roman Urdu (Urdu in English letters only)"
     if re.search(r"(roman hindi|hinglish|hindi english|hindi wali english)"
                  r"\s*(me|mein|mai)?\s*(likho|batao|jawab|bolo|do)?", ql):
         return "Roman Hindi (Hindi in English letters only)"
@@ -8211,7 +8216,11 @@ _UNDERSTAND = (
     "ready format + ask name/education/experience at end so you can "
     "fill it. For NEXA logo/brand: NEXA BROWSER/SEARCH by Zindagi, "
     "purple N-arrow logo, modern premium tech look - do not confuse "
-    "with other companies named Nexa. ")
+    "with other companies named Nexa. FORMAT: short bold headings, "
+    "numbered/bullet points, plain and clean, no tables unless asked. "
+    "End goal/general answers with one plain line: 'Aage pooch sakte "
+    "ho: <2 short follow-up questions>' in the answer language "
+    "(skip for maths/translation/code). ")
 
 def _ai_intent(q: str) -> str:
     ql = q.lower()
@@ -8325,7 +8334,7 @@ def ai_answer(q: str = Query(..., min_length=1), lang: str = "auto",
     student = intent == "student"
     # 2) Cache: wahi sawal dobara = turant jawab. Follow-up ka
     # cache context ke saath, taaki dusre topic ka jawab na mile.
-    cache_key = (_ai_cache_key(q, lang) + "|gen3|" + intent
+    cache_key = (_ai_cache_key(q, lang) + "|gen4|" + intent
                  + ("|" + str(abs(hash(conv_ctx)) % 999999)
                     if conv_ctx else ""))
     hit = AI_CACHE.get(cache_key)
@@ -8415,7 +8424,10 @@ def ai_answer(q: str = Query(..., min_length=1), lang: str = "auto",
         + "\n\nSources:\n" + context)
     answer = None
     last_err = ""
-    if key:
+    # Engine race: Groq (Llama 3.3 70B free) aur Gemini (free) dono
+    # ek saath, jo pehle sahi jawab de wahi. Sequential wait khatm,
+    # fallback tez. Dono free tier, koi paid/card nahi.
+    def _call_groq():
         body = json.dumps({
             "model": os.environ.get("GROQ_MODEL",
                                     "llama-3.3-70b-versatile"),
@@ -8428,35 +8440,50 @@ def ai_answer(q: str = Query(..., min_length=1), lang: str = "auto",
             headers={"Authorization": "Bearer " + key,
                      "Content-Type": "application/json",
                      "User-Agent": "NexaSearch/1.0"})
-        try:
-            with urllib.request.urlopen(req, timeout=6) as res:
-                data = json.loads(res.read().decode())
-            answer = data["choices"][0]["message"]["content"].strip()
-        except Exception as e:
-            last_err = str(e)[:120]
-    if not answer and gemini_key:
+        with urllib.request.urlopen(req, timeout=9) as res:
+            data = json.loads(res.read().decode())
+        return data["choices"][0]["message"]["content"].strip()
+    def _call_gemini():
         models = [os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite"),
-                  "gemini-3.5-flash", "gemini-3.6-flash",
-                  "gemini-flash-latest", "gemini-2.5-flash",
-                  "gemini-2.0-flash", "gemini-1.5-flash"]
+                  "gemini-3.5-flash", "gemini-2.5-flash"]
         body = json.dumps({
             "contents": [{"parts": [{"text": prompt}]}],
             "generationConfig": {"temperature": 0.3,
                                  "maxOutputTokens":
                                  _AI_TOKENS[intent]},
         }).encode()
+        err = ""
         for model in list(dict.fromkeys(models))[:2]:
             try:
-                data = _gemini_post(model, body, gemini_key, timeout=5)
+                data = _gemini_post(model, body, gemini_key, timeout=8)
                 parts = data["candidates"][0]["content"]["parts"]
-                answer = "".join(p.get("text", "") for p in parts).strip()
-                # Adhoora/kata hua jawab qabool mat karo
-                if len(answer) >= 30:
-                    break
-                last_err += " | " + model + ": adhoora jawab"
-                answer = None
+                txt = "".join(p.get("text", "") for p in parts).strip()
+                if len(txt) >= 30:
+                    return txt
+                err += model + ": adhoora "
             except Exception as e:
-                last_err += " | " + model + ": " + str(e)[:160]
+                err += model + ": " + str(e)[:100] + " "
+        raise RuntimeError(err)
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+    _jobs = []
+    if key:
+        _jobs.append(_call_groq)
+    if gemini_key:
+        _jobs.append(_call_gemini)
+    if _jobs:
+        with ThreadPoolExecutor(max_workers=len(_jobs)) as _ex:
+            _futs = [_ex.submit(j) for j in _jobs]
+            try:
+                for _f in as_completed(_futs, timeout=14):
+                    try:
+                        _txt = _f.result()
+                        if _txt and len(_txt) >= 20:
+                            answer = _txt
+                            break
+                    except Exception as e:
+                        last_err += str(e)[:160] + " | "
+            except Exception:
+                last_err += "race timeout"
     if not answer:
         # AI slow/fail: index sources se jawab, khaali kabhi nahi
         return {"query": q,
