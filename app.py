@@ -8676,7 +8676,10 @@ async def ai_image(payload: dict):
     if not image_b64 or len(image_b64) > 6_000_000:
         return JSONResponse({"error": "Photo nahi aayi ya bahut badi hai"},
                             status_code=400)
-    prompt = (question + " Jawab usi language me do jis me sawal hai. "
+    prompt = ("Sirf is photo/file ko dekh kar jawab do. "
+              "Purani baat-cheet ya dusra topic ignore karo. "
+              "Photo me jo dikhe wahi batao, guess mat karo. "
+              + question + " Jawab usi language me do jis me sawal hai. "
               "Roman Hindi sawal -> Roman Hindi jawab. English -> English. "
               "If user says Hindi me likho -> Devanagari Hindi; "
               "English me -> English; Arabic me -> Arabic; "
@@ -8689,10 +8692,11 @@ async def ai_image(payload: dict):
             {"inline_data": {"mime_type": mime, "data": image_b64}}]}],
         "generationConfig": {"temperature": 0.4, "maxOutputTokens": 500},
     }).encode()
-    models = [os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite"),
-              "gemini-3.5-flash", "gemini-flash-latest",
-              "gemini-2.5-flash", "gemini-2.0-flash",
-              "gemini-1.5-flash"]
+    # v13.21: proven model pehle, kam sequential try —
+    # pehle 6 model x 15s Vercel timeout par photo jawab
+    # atak jata tha.
+    models = ["gemini-2.5-flash", "gemini-2.0-flash",
+              os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite")]
     last_err = ""
     for model in dict.fromkeys(models):
         req = urllib.request.Request(
@@ -8702,7 +8706,7 @@ async def ai_image(payload: dict):
                      "Content-Type": "application/json",
                      "User-Agent": "NexaSearch/1.0"})
         try:
-            with urllib.request.urlopen(req, timeout=15) as res:
+            with urllib.request.urlopen(req, timeout=9) as res:
                 data = json.loads(res.read().decode())
             parts = data["candidates"][0]["content"]["parts"]
             answer = "".join(x.get("text", "") for x in parts).strip()
@@ -8740,10 +8744,11 @@ async def ai_text(payload: dict):
         "contents": [{"parts": [{"text": prompt}]}],
         "generationConfig": {"temperature": 0.4, "maxOutputTokens": 700},
     }).encode()
-    models = [os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite"),
-              "gemini-3.5-flash", "gemini-flash-latest",
-              "gemini-2.5-flash", "gemini-2.0-flash",
-              "gemini-1.5-flash"]
+    # v13.21: proven model pehle, kam sequential try —
+    # pehle 6 model x 15s Vercel timeout par photo jawab
+    # atak jata tha.
+    models = ["gemini-2.5-flash", "gemini-2.0-flash",
+              os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite")]
     last_err = ""
     for model in dict.fromkeys(models):
         req = urllib.request.Request(
@@ -8753,7 +8758,7 @@ async def ai_text(payload: dict):
                      "Content-Type": "application/json",
                      "User-Agent": "NexaSearch/1.0"})
         try:
-            with urllib.request.urlopen(req, timeout=20) as res:
+            with urllib.request.urlopen(req, timeout=9) as res:
                 data = json.loads(res.read().decode())
             parts = data["candidates"][0]["content"]["parts"]
             answer = "".join(x.get("text", "") for x in parts).strip()
