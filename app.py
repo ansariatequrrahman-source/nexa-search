@@ -8526,6 +8526,241 @@ def ai_answer(q: str = Query(..., min_length=1), lang: str = "auto",
                  "s-maxage=3600, stale-while-revalidate=86400"})
 
 
+@app.post("/ai-stream")
+async def ai_stream(payload: dict):
+    """v13.35: asli streaming jawab (SSE). Groq stream=True pehle,
+    fail ho to Gemini streamGenerateContent, phir bhi na ho to
+    index fallback. Har tukda 'data: {"delta": ...}' bankar
+    turant Android ko jata hai, aakhir me [DONE]."""
+    import urllib.request
+    from fastapi.responses import StreamingResponse
+    q_raw = str(payload.get("q", ""))[:4000]
+    lang = str(payload.get("lang", "auto"))
+    q, conv_ctx = _split_conversation(q_raw)
+    if not q.strip():
+        q = q_raw.strip()
+
+    def sse(obj):
+        return "data: " + json.dumps(obj, ensure_ascii=False) + "\n\n"
+
+    instant = _instant_answer(q, lang)
+    intent = _ai_intent(q)
+    student = intent == "student"
+    cache_key = (_ai_cache_key(q, lang) + "|gen6|" + intent
+                 + ("|" + str(abs(hash(conv_ctx)) % 999999)
+                    if conv_ctx else ""))
+    hit = AI_CACHE.get(cache_key)
+    cached = None
+    if hit and _time.time() - hit[0] < _AI_CACHE_TTL:
+        cached = hit[1]
+
+    key = os.environ.get("GROQ_API_KEY", "").strip()
+    gemini_key = os.environ.get("GEMINI_API_KEY", "").strip()
+
+    # Prompt/sources sirf tab banao jab instant/cache na ho
+    prompt = ""
+    top = []
+    shown_sources = []
+    if not instant and not cached:
+        search_q = re.sub(
+            r"(roman hindi|roman urdu|hindi wali english|hinglish|"
+            r"hindi|english|arabic|urdu)\s*(me|mein|mai)?\s*"
+            r"(likho|batao|jawab do|jawab|bolo)?", " ", q,
+            flags=re.I).strip() or q
+        if conv_ctx:
+            prev = re.findall(r"User: (.+)", conv_ctx)
+            if prev:
+                search_q = (prev[-1][:80] + " " + q)[:160]
+        try:
+            top = search(q=search_q,
+                         limit=10 if student else 3)["results"]
+        except Exception:
+            top = []
+        if student:
+            top = _education_sources(q, top)[:3]
+        context = "\n".join(
+            f"[{i + 1}] {r['title']}: {r['snippet'][:100]}"
+            for i, r in enumerate(top))
+        fallback_lang = ("English" if lang == "en" else
+                         "Hindi (Devanagari)" if lang == "hi" else
+                         "Arabic" if lang == "ar" else
+                         "the same language as the sources")
+        prompt = (
+            "You are NEXA SEARCH's AI assistant, like Google AI: "
+            "answer every kind of question - general knowledge, "
+            "education, how-to, comparison, translation, writing, "
+            "coding basics, daily life. "
+            + _UNDERSTAND
+            + (_STUDENT_FORMAT if student else _AI_FORMATS[intent])
+            + ("This is a FOLLOW-UP. Conversation so far:\n"
+               + conv_ctx + "\nResolve words like uski/woh/it from "
+               "the conversation. Answer ONLY the follow-up "
+               "question below; do NOT repeat the previous answer.\n"
+               if conv_ctx else "")
+            + "Today's date is " + _time.strftime("%d %B %Y")
+            + "; calculate ages/current facts from it. "
+            + "For current/news/price/score questions use the "
+            "sources; if sources do not confirm it, say so plainly "
+            "instead of inventing. "
+            + (("LANGUAGE OVERRIDE: user asked for a specific "
+                "language - reply in " + _lang_override(q) +
+                " for the WHOLE answer, even if the question is in "
+                "another language. Do not mix. ")
+               if _lang_override(q) else "")
+            + "Reply in the SAME language and style as "
+            "the question: English -> English only, no Hindi mix; "
+            "Roman Hindi (Hindi in English letters, e.g. 'kaise ho') -> "
+            "Roman Hindi only; Devanagari -> Devanagari; Arabic -> "
+            "Arabic; Urdu -> Urdu. Single word or unclear language -> "
+            + fallback_lang + " only. Ignore the sources' language. "
+            "Use the sources plus your own knowledge; do not invent "
+            "facts, say so if unsure.\n\nQuestion: " + q
+            + "\n\nSources:\n" + context)
+        shown = ([] if intent in ("writing", "code", "translate")
+                 else top if student
+                 else _education_sources(search_q, top))
+        shown_sources = [{"title": r["title"], "url": r["url"]}
+                         for r in shown[:3]]
+
+    def groq_chunks():
+        body = json.dumps({
+            "model": os.environ.get("GROQ_MODEL",
+                                    "llama-3.3-70b-versatile"),
+            "messages": [{"role": "user", "content": prompt}],
+            "temperature": 0.3,
+            "max_tokens": _AI_TOKENS[intent],
+            "stream": True,
+        }).encode()
+        req = urllib.request.Request(
+            "https://api.groq.com/openai/v1/chat/completions",
+            data=body,
+            headers={"Authorization": "Bearer " + key,
+                     "Content-Type": "application/json",
+                     "User-Agent": "NexaSearch/1.0"})
+        with urllib.request.urlopen(req, timeout=20) as res:
+            for raw in res:
+                line = raw.decode("utf-8", "ignore").strip()
+                if not line.startswith("data:"):
+                    continue
+                data = line[5:].strip()
+                if data == "[DONE]":
+                    break
+                try:
+                    obj = json.loads(data)
+                    piece = (obj["choices"][0].get("delta", {})
+                             .get("content") or "")
+                except Exception:
+                    piece = ""
+                if piece:
+                    yield piece
+
+    def gemini_chunks():
+        models = [os.environ.get("GEMINI_MODEL",
+                                 "gemini-3.5-flash-lite"),
+                  "gemini-3.5-flash"]
+        body = json.dumps({
+            "contents": [{"parts": [{"text": prompt}]}],
+            "generationConfig": {"temperature": 0.3,
+                                 "maxOutputTokens":
+                                 _AI_TOKENS[intent]},
+        }).encode()
+        last = None
+        for model in list(dict.fromkeys(models)):
+            got = False
+            try:
+                req = urllib.request.Request(
+                    "https://generativelanguage.googleapis.com"
+                    "/v1beta/models/" + model
+                    + ":streamGenerateContent?alt=sse",
+                    data=body,
+                    headers={"x-goog-api-key": gemini_key,
+                             "Content-Type": "application/json",
+                             "User-Agent": "NexaSearch/1.0"})
+                with urllib.request.urlopen(req, timeout=20) as res:
+                    for raw in res:
+                        line = raw.decode(
+                            "utf-8", "ignore").strip()
+                        if not line.startswith("data:"):
+                            continue
+                        try:
+                            obj = json.loads(line[5:].strip())
+                            parts = (obj["candidates"][0]
+                                     ["content"]["parts"])
+                            piece = "".join(
+                                p.get("text", "") for p in parts)
+                        except Exception:
+                            piece = ""
+                        if piece:
+                            got = True
+                            yield piece
+                if got:
+                    return
+            except Exception as e:
+                last = e
+                if got:
+                    return
+        if last:
+            raise last
+
+    def generate():
+        # Sources pehle, taaki app chips/actions ke liye rakh le
+        srcs = (cached.get("sources", []) if cached
+                else shown_sources)
+        yield sse({"sources": srcs})
+        full = ""
+        try:
+            if instant:
+                full = instant
+                yield sse({"delta": instant})
+            elif cached:
+                full = cached.get("answer", "")
+                # Cache jawab bhi tukdo me, typing jaisa lage
+                words = full.split(" ")
+                for i in range(0, len(words), 6):
+                    yield sse({"delta":
+                               " ".join(words[i:i + 6])
+                               + (" " if i + 6 < len(words)
+                                  else "")})
+            else:
+                engines = []
+                if key:
+                    engines.append(groq_chunks)
+                if gemini_key:
+                    engines.append(gemini_chunks)
+                for eng in engines:
+                    try:
+                        for piece in eng():
+                            full += piece
+                            yield sse({"delta": piece})
+                    except Exception:
+                        pass
+                    if len(full.strip()) >= 20:
+                        break
+                    full = ""
+                if len(full.strip()) < 20:
+                    full = _fallback_answer(q, top, lang)
+                    yield sse({"delta": full})
+                elif full.strip():
+                    result = {"query": q, "answer": full.strip(),
+                              "sources": shown_sources}
+                    while len(AI_CACHE) >= _AI_CACHE_MAX:
+                        AI_CACHE.pop(next(iter(AI_CACHE)), None)
+                    AI_CACHE[cache_key] = (_time.time(), result)
+        except Exception:
+            if not full.strip():
+                try:
+                    yield sse({"delta":
+                               _fallback_answer(q, top, lang)})
+                except Exception:
+                    yield sse({"error": "AI unavailable"})
+        yield "data: [DONE]\n\n"
+
+    return StreamingResponse(
+        generate(), media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache",
+                 "X-Accel-Buffering": "no"})
+
+
 LOCAL_PLACES = [
     # Khafji, Saudi Arabia
     ("Al Rajhi Bank - King Abdullah Road", 28.480344, 48.483908, "King Abdullah Rd, Almuruj, Khafji", "bank al rajhi rajhi"),
