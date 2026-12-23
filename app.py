@@ -8334,7 +8334,7 @@ def ai_answer(q: str = Query(..., min_length=1), lang: str = "auto",
     student = intent == "student"
     # 2) Cache: wahi sawal dobara = turant jawab. Follow-up ka
     # cache context ke saath, taaki dusre topic ka jawab na mile.
-    cache_key = (_ai_cache_key(q, lang) + "|gen4|" + intent
+    cache_key = (_ai_cache_key(q, lang) + "|gen5|" + intent
                  + ("|" + str(abs(hash(conv_ctx)) % 999999)
                     if conv_ctx else ""))
     hit = AI_CACHE.get(cache_key)
@@ -8350,11 +8350,18 @@ def ai_answer(q: str = Query(..., min_length=1), lang: str = "auto",
         return JSONResponse(
             {"error": "AI key abhi nahi lagi"}, status_code=503)
     search_q = q
+    # Language instruction search ko kharab karti hai (hindi me likho
+    # par dictionary/news aa jata tha) - search se hatao
+    search_q = re.sub(
+        r"(roman hindi|roman urdu|hindi wali english|hinglish|hindi|"
+        r"english|arabic|urdu)\s*(me|mein|mai)?\s*"
+        r"(likho|batao|jawab do|jawab|bolo)?", " ", search_q,
+        flags=re.I).strip() or q
     if conv_ctx:
         prev = re.findall(r"User: (.+)", conv_ctx)
         if prev:
             search_q = (prev[-1][:80] + " " + q)[:160]
-    top = search(q=search_q, limit=10 if student else 5)["results"]
+    top = search(q=search_q, limit=10 if student else 3)["results"]
     if student:
         top = _education_sources(q, top)
         if len(top) < 2:
