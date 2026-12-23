@@ -6876,7 +6876,9 @@ def search(q: str = "", limit: int = 20, country: str = "",
         SEARCH_CACHE[cache_key] = SEARCH_CACHE.pop(cache_key)
         return hit[2]
     result = _search_uncached(q, limit, country.lower())
-    result = _maybe_web_fallback(q, result, limit)
+    _calc = _calc_card(q)
+    if not _calc:
+        result = _maybe_web_fallback(q, result, limit)
     _loc_cards = [] if _currency_card(q) else _saudi_location_cards(q)
     if _loc_cards:
         _loc_urls = {c["url"] for c in _loc_cards}
@@ -6887,8 +6889,14 @@ def search(q: str = "", limit: int = 20, country: str = "",
         result["results"] = _loc_cards + _rest
         result["count"] = len(result["results"])
         result["location_cards"] = len(_loc_cards)
+    if _calc:
+        _rest = [r for r in result.get("results", [])
+                 if r.get("own")]
+        result["results"] = [_calc] + _rest
+        result["count"] = len(result["results"])
+        result["calculator"] = _calc["calculator"]
     _cur = _currency_card(q)
-    if _cur:
+    if _cur and not _calc:
         _rest = [r for r in result.get("results", [])
                  if r.get("url") != _cur["url"]]
         result["results"] = [_cur] + _rest
@@ -7821,40 +7829,187 @@ def _safe_calc(expr: str):
     return ev(ast.parse(expr.replace("^", "**"), mode="eval"))
 
 
+# ---- Calculator fast path: maths sawal turant, bina AI service ----
+# "80x9", "80 guna 9 kitna hoga", "15% of 200", "(25+5)*4", "sqrt 144"
+# Poora sawal expression bane tabhi chalega: "5g phone", "iphone 15
+# price", date aur model number calculator nahi banenge.
+_CALC_FILLER = [
+    r"what is", r"calculate", r"solve", r"find", r"jawab(?:\s+do)?",
+    r"hisaab(?:\s+karo)?", r"hisab(?:\s+karo)?",
+    r"kitna\s+(?:hoga|hota\s+hai|aayega|banta\s+hai|hai)?",
+    r"kitne\s+(?:honge|hote\s+hain|aayenge)?",
+    r"maths?\s+(?:question|sawal)?", r"please", r"batao", r"bataiye",
+    r"equals?", r"barabar",
+]
+_CALC_WORD_OPS = [
+    (r"divided\s+by|divide|bhaag|bhag|भाग", "/"),
+    (r"multiplied\s+by|multiply|times|guna|gunna|गुणा", "*"),
+    (r"plus|jod|जोड़|जोड", "+"),
+    (r"minus|ghata|घटाओ|घटा", "-"),
+    (r"ki\s+power|power|घात", "^"),
+    (r"pratishat|percent|प्रतिशत", "%"),
+]
+
+
+def _fmt_num(v):
+    if isinstance(v, float) and v.is_integer() and abs(v) < 1e15:
+        return str(int(v))
+    return ("%.10g" % v)
+
+
+def _calc_answer(q: str):
+    """Expression samjhe to {expr, result, step} warna None."""
+    t = (q or "").strip().lower().strip("?.! ")
+    if not t or len(t) > 120:
+        return None
+    # Devanagari/Arabic ank -> English ank
+    for i in range(10):
+        t = t.replace(chr(0x966 + i), str(i)).replace(
+            chr(0x660 + i), str(i))
+    # Date calculator nahi hai: 23/12/2026, 23-12-2026
+    if re.fullmatch(r"\d{1,2}[/\-.]\d{1,2}[/\-.](?:19|20)\d{2}", t):
+        return None
+    t = t.replace(",", "")  # 1,000 -> 1000
+    t = (t.replace("\u00d7", "*").replace("\u2715", "*")
+           .replace("\u2716", "*").replace("\u00f7", "/")
+           .replace("\u2212", "-").replace("\u2013", "-")
+           .replace("\u221a", " sqrt "))
+    for f in _CALC_FILLER:
+        t = re.sub(r"(?:^|\s)" + f + r"(?=\s|$)", " ", t)
+    t = re.sub(r"\s+", " ", t).strip(" =")
+    # Percent: "15% of 200", "200 ka 15%", "200 ka 15 percent"
+    m = re.fullmatch(
+        r"(\d+(?:\.\d+)?)\s*(?:%|percent|pratishat)\s*"
+        r"(?:of|ka|ki)\s*(\d+(?:\.\d+)?)", t)
+    if not m:
+        m2 = re.fullmatch(
+            r"(\d+(?:\.\d+)?)\s+(?:ka|ki)\s+"
+            r"(\d+(?:\.\d+)?)\s*(?:%|percent|pratishat)", t)
+        if m2:
+            val = float(m2.group(1)) * float(m2.group(2)) / 100.0
+            return {"expr": f"{m2.group(1)} ka {m2.group(2)}%",
+                    "result": _fmt_num(val),
+                    "step": f"{m2.group(1)} \u00d7 {m2.group(2)} "
+                            f"\u00f7 100 = {_fmt_num(val)}"}
+    if m:
+        val = float(m.group(1)) * float(m.group(2)) / 100.0
+        return {"expr": f"{m.group(1)}% of {m.group(2)}",
+                "result": _fmt_num(val),
+                "step": f"{m.group(2)} \u00d7 {m.group(1)} "
+                        f"\u00f7 100 = {_fmt_num(val)}"}
+    # "aadha/half of 80"
+    m = re.fullmatch(r"(?:half\s+of|aadha|adha)\s+"
+                     r"(\d+(?:\.\d+)?)", t)
+    if m:
+        val = float(m.group(1)) / 2
+        return {"expr": f"{m.group(1)} ka aadha",
+                "result": _fmt_num(val),
+                "step": f"{m.group(1)} \u00f7 2 = {_fmt_num(val)}"}
+    for pat, op in _CALC_WORD_OPS:
+        t = re.sub(r"(?:^|\s)(?:" + pat + r")(?=\s|$)", " " + op + " ", t)
+    # sqrt / vargmul: "sqrt 144", "sqrt(144)", "144 ka vargmul"
+    t = re.sub(r"(\d+(?:\.\d+)?)\s+(?:ka\s+)?"
+               r"(?:vargmul|varg\s*mool|square\s*root)",
+               r"sqrt(\1)", t)
+    t = re.sub(r"(?:sqrt|vargmul|square\s*root)\s*"
+               r"(\d+(?:\.\d+)?)", r"sqrt(\1)", t)
+    # x sirf do ankon ke beech guna hai: 80x9, 80 x 9
+    t = re.sub(r"(?<=\d)\s*x\s*(?=\d)", "*", t)
+    t = t.replace(" ", "")
+    # a + b% / a - b% : percent pehle wale number ka
+    m = re.fullmatch(r"(\d+(?:\.\d+)?)([+\-])(\d+(?:\.\d+)?)%", t)
+    if m:
+        base, pct = float(m.group(1)), float(m.group(3))
+        part = base * pct / 100.0
+        val = base + part if m.group(2) == "+" else base - part
+        return {"expr": f"{m.group(1)} {m.group(2)} {m.group(3)}%",
+                "result": _fmt_num(val),
+                "step": f"{m.group(1)} ka {m.group(3)}% = "
+                        f"{_fmt_num(part)}, {m.group(1)} "
+                        f"{m.group(2)} {_fmt_num(part)} = "
+                        f"{_fmt_num(val)}"}
+    # Baaki % matlab /100
+    t = re.sub(r"(\d+(?:\.\d+)?)%", r"(\1/100)", t)
+    if not re.fullmatch(r"[0-9+\-*/().^sqrt]+", t):
+        return None
+    if not (re.search(r"\d\s*[-+*/^]\s*\(?\d", t)
+            or "sqrt(" in t):
+        return None
+    if t.count("(") != t.count(")"):
+        return None
+    expr_py = re.sub(r"sqrt\(([^()]+)\)", r"((\1)**0.5)", t)
+    if "sqrt" in expr_py:
+        return None
+    try:
+        val = _safe_calc(expr_py)
+    except ZeroDivisionError:
+        return {"expr": t.replace("*", "\u00d7"),
+                "result": None, "step": "zero"}
+    except Exception:
+        return None
+    if isinstance(val, complex) or val != val or abs(val) > 1e15:
+        return None
+    shown = t.replace("*", "\u00d7").replace("/", "\u00f7") \
+        .replace("sqrt", "\u221a")
+    step = ""
+    m = re.fullmatch(r"(\d+)\*(\d+)", t)
+    if m:  # student step: 80x9 = 8x9x10
+        a, b = int(m.group(1)), int(m.group(2))
+        for big, small in ((a, b), (b, a)):
+            if big >= 20 and big % 10 == 0:
+                step = (f"{big // 10} \u00d7 {small} = "
+                        f"{big // 10 * small}, phir \u00d7 10 = "
+                        f"{_fmt_num(val)}")
+                break
+    m = re.fullmatch(r"\((\d+(?:\.\d+)?)([+\-*/])"
+                     r"(\d+(?:\.\d+)?)\)([+\-*/])"
+                     r"(\d+(?:\.\d+)?)", t)
+    if m and not step:
+        inner = _safe_calc(m.group(1) + m.group(2) + m.group(3))
+        step = (f"Pehle bracket: {m.group(1)} {m.group(2)} "
+                f"{m.group(3)} = {_fmt_num(inner)}, phir "
+                f"{_fmt_num(inner)} {m.group(4).replace(chr(42),chr(215))} {m.group(5)} = "
+                f"{_fmt_num(val)}")
+    return {"expr": shown, "result": _fmt_num(val), "step": step}
+
+
+def _calc_card(q: str):
+    """Search ke upar QUICK INFO calculator card ya None."""
+    c = _calc_answer(q)
+    if not c or c["result"] is None:
+        return None
+    snip = c["step"] or f"{c['expr']} = {c['result']}"
+    return {
+        "title": f"{c['expr']} = {c['result']}",
+        "url": "https://www.calculator.net/",
+        "snippet": "QUICK INFO \u00b7 Calculator \u00b7 " + snip,
+        "score": 9999, "own": True,
+        "calculator": {"expression": c["expr"],
+                       "result": c["result"], "step": c["step"]},
+    }
+
+
 def _instant_answer(q: str, lang: str):
     """Aam sawalon ka turant jawab, bina AI service ke (millisecond me)."""
     ql = q.strip().lower().strip("?.! ")
     L = _detect_ai_lang(q, lang)
 
-    # Calculator: "2+2", "250*18", "what is 15% of 200", "200 ka 15 percent"
-    m = re.fullmatch(
-        r"(?:what is |calculate |kitna hota hai )?(\d+(?:\.\d+)?)\s*"
-        r"(?:%|percent)\s*(?:of|ka)\s*(\d+(?:\.\d+)?)", ql)
-    if not m:
-        m2 = re.fullmatch(
-            r"(\d+(?:\.\d+)?)\s+ka\s+(\d+(?:\.\d+)?)\s*"
-            r"(?:%|percent)", ql)
-        if m2:  # "200 ka 15 percent" -> group order ulta karo
-            class _M:
-                def group(self, i):
-                    return m2.group(2) if i == 1 else m2.group(1)
-            m = _M()
-    if m:
-        val = float(m.group(1)) * float(m.group(2)) / 100.0
-        ans = ("%g" % val)
-        return (f"{m.group(2)} ka {m.group(1)}% = {ans}"
-                if L == "hinglish" else
-                f"{m.group(1)}% of {m.group(2)} = {ans}")
-    expr = re.sub(r"^(what is|calculate|kitna hota hai|jawab)\s+", "",
-                  ql).replace("x", "*").strip()
-    if (re.fullmatch(r"[0-9+\-*/(). %^]+", expr)
-            and re.search(r"\d\s*[-+*/%^]\s*\d", expr)):
-        try:
-            val = _safe_calc(expr)
-            shown = ("%g" % val) if isinstance(val, float) else str(val)
-            return f"{expr.replace('*', '×')} = {shown}"
-        except Exception:
-            pass
+    # Calculator fast path: bina AI ke turant (80\u00d79 = 720)
+    _calc = _calc_answer(q)
+    if _calc:
+        if _calc["result"] is None:
+            return {"hinglish": "Zero se bhaag nahi hota.",
+                    "hi": "\u0936\u0942\u0928\u094d\u092f \u0938\u0947 "
+                          "\u092d\u093e\u0917 \u0928\u0939\u0940\u0902 "
+                          "\u0939\u094b\u0924\u093e\u0964",
+                    "ar": "\u0644\u0627 \u064a\u0645\u0643\u0646 "
+                          "\u0627\u0644\u0642\u0633\u0645\u0629 "
+                          "\u0639\u0644\u0649 \u0635\u0641\u0631."
+                    }.get(L, "Division by zero is not possible.")
+        ans = f"{_calc['expr']} = {_calc['result']}"
+        if _calc["step"]:
+            ans += "\n" + _calc["step"]
+        return ans
 
     # Samay / tarikh
     if re.search(r"(what time|current time|kitne baje|samay kya|"
