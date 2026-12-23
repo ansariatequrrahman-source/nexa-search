@@ -7705,7 +7705,7 @@ def _ai_cache_key(q: str, lang: str) -> str:
     norm = re.sub(r"[^a-z0-9\u0600-\u06ff\u0900-\u097f ]+", " ",
                   q.lower())
     norm = re.sub(r"\s+", " ", norm).strip()
-    return norm + "|" + lang
+    return norm + "|" + lang + "|next1"
 
 
 _HINGLISH_WORDS = {
