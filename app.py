@@ -8697,7 +8697,7 @@ async def ai_image(payload: dict):
         }).encode()
         req = urllib.request.Request(
             "https://generativelanguage.googleapis.com/v1beta/models/"
-            os.environ.get("GEMINI_MODEL","gemini-3.5-flash-lite") + ":generateContent", data=body,
+            + os.environ.get("GEMINI_MODEL","gemini-3.5-flash-lite") + ":generateContent", data=body,
             headers={"x-goog-api-key": gemini_key,
                      "Content-Type": "application/json",
                      "User-Agent": "NexaSearch/1.0"})
