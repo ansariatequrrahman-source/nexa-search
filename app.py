@@ -8776,12 +8776,19 @@ _CAPABILITIES = (
     "topics in simple language; help with science, technology, "
     "history, business and general knowledge; teach new skills "
     "step by step; research topics and give reliable sources when "
-    "available (name the source, never invent one). Also: Islamic, "
+    "available (name the source, never invent one). "
+    "Writing & Communication: write professional emails and "
+    "messages; correct grammar and improve English; translate "
+    "between languages; create CVs, cover letters, reports and "
+    "presentation outlines; write social media posts and captions. "
+    "Also: Islamic, "
     "electrical, India, health basics, phone/tech, jobs/money, "
     "study/English, travel and daily-life help. "
     "If user asks what you can do (tum kya kar sakte ho / what can "
     "you do / apni khubi batao), list these capabilities in clear "
     "short points in the user's language with 2-3 example questions "
+    "(for example: 'Boss ko leave ke liye email likho', "
+    "'Meri English correct karo', 'Instagram caption banao') "
     "they can ask. Never claim abilities you do not have (no phone "
     "control, no live camera, no payments). ")
 
@@ -8796,11 +8803,24 @@ def _ai_intent(q: str) -> str:
                  r"error fix)\b", ql):
         return "code"
     if re.search(r"(essay|letter|application|story|poem|paragraph|resume|cv|"
-                 r"speech|nibandh|patra|kahani|kavita)\b.{0,30}"
-                 r"(likho|likh|write|banao|par|on|about)|"
-                 r"\b(write|likho|banao)\b.{0,30}"
+                 r"cover letter|email|e-mail|message|msg|report|"
+                 r"presentation|ppt|slides?|caption|social media post|"
+                 r"instagram post|facebook post|whatsapp message|"
+                 r"speech|nibandh|patra|kahani|kavita)\b.{0,40}"
+                 r"(likho|likh|write|banao|draft|par|on|about|ke liye|"
+                 r"format|outline|points)|"
+                 r"\b(write|likho|banao|draft|correct|improve|sudharo|"
+                 r"theek karo)\b.{0,40}"
                  r"(essay|letter|application|story|poem|paragraph|resume|cv|"
-                 r"speech|nibandh|patra|kahani|kavita)", ql):
+                 r"cover letter|email|e-mail|message|msg|report|"
+                 r"presentation|ppt|slides?|caption|social media post|"
+                 r"instagram post|facebook post|whatsapp message|"
+                 r"speech|nibandh|patra|kahani|kavita|grammar|english)|"
+                 r"\b(grammar (?:correct|check|theek)|correct my english|"
+                 r"english (?:improve|sudhar|correct)|"
+                 r"meri english|is sentence ko theek|"
+                 r"caption banao|social media post|cover letter|"
+                 r"presentation outline|report format|email format)\b", ql):
         return "writing"
     if re.search(r"\b(translate|translation|tarjuma|anuvad|"
                  r"mein kya kehte|in english|in hindi|in arabic|"
@@ -8838,9 +8858,31 @@ _AI_FORMATS = {
     "code": ("Answer like a coding teacher: short explanation, then "
              "complete working code in a code block, then 1-2 lines "
              "how it works. Simple language. "),
-    "writing": ("Write the requested piece fully and well, with a "
-                "title if suitable, clear paragraphs, about "
-                "200-300 words unless asked otherwise. "),
+    "writing": ("WRITING & COMMUNICATION: deliver the finished "
+                "piece ready to use, in the language the user asks "
+                "for; any short intro/explanation in the user's own "
+                "language (Roman Hindi -> Roman Hindi, English -> "
+                "English, Devanagari -> Devanagari, Arabic -> Arabic). "
+                "Email/message: professional tone, subject line for "
+                "email, greeting, clear short body, polite closing, "
+                "[Your Name] type placeholders only where details are "
+                "missing; give one polished version, plus a shorter "
+                "version if it is a message. Grammar/English improve: "
+                "corrected version first, then brief points of what "
+                "was wrong with one small example. CV/cover letter: "
+                "clean sections (name, contact, summary, skills, "
+                "experience, education), strong action verbs, "
+                "placeholders for missing details, NEVER invent "
+                "experience, marks or dates. Report/presentation: "
+                "title, outline with headings, key points under each "
+                "heading and a conclusion slide/section. Social media "
+                "post/caption: 3-5 ready options in the asked tone, "
+                "suitable hashtags, emojis only if fitting. Essay/"
+                "letter/story: title if suitable, clear paragraphs, "
+                "about 200-300 words unless asked otherwise. "
+                "If key details are missing, still give a complete "
+                "example with placeholders and ask for the details "
+                "in one line at the end. "),
     "translate": ("Give the translation first, then meaning of "
                   "difficult words if helpful. Keep it exact. "),
     "compare": ("Compare in clear points: what each is, main "
@@ -8862,7 +8904,7 @@ _AI_FORMATS = {
                 "detail in short points if needed. About "
                 "80-180 words. "),
 }
-_AI_TOKENS = {"code": 900, "writing": 900, "student": 700,
+_AI_TOKENS = {"code": 900, "writing": 1000, "student": 700,
               "goal": 700,
               "compare": 650, "howto": 650, "translate": 400,
               "islamic": 800, "electrical": 800,
