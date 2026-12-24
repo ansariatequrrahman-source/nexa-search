@@ -350,8 +350,6 @@ SITES = [
      "Aadhaar card download, update, status check UIDAI India."),
     ("DigiLocker", "https://www.digilocker.gov.in/",
      "DigiLocker sarkari documents online - Aadhaar, PAN, driving license."),
-    ("PAN Card NSDL", "https://www.onlineservices.nsdl.com/paam/",
-     "PAN card apply, correction, download India income tax."),
     ("Income Tax India", "https://www.incometax.gov.in/",
      "Income tax return ITR file karo, refund status India."),
     ("EPFO PF", "https://www.epfindia.gov.in/",
@@ -551,7 +549,24 @@ def main() -> None:
                     existing.append(d)
                     seen_urls.add(d["url"].rstrip("/"))
                     seen_titles.add(d["title"].lower())
-    print(f"Purana index: {len(existing)} pages")
+    # Redis band ho to backup wale page dobara static me na judein
+    backup_path = os.path.join(HERE, "backup", "all-pages.jsonl")
+    if os.path.exists(backup_path):
+        with open(backup_path, encoding="utf-8") as bf:
+            for line in bf:
+                if line.strip():
+                    try:
+                        seen_urls.add(json.loads(line)["url"].rstrip("/"))
+                    except Exception:
+                        pass
+    # 60 din se purani news saaf
+    from datetime import date, timedelta
+    cutoff = (date.today() - timedelta(days=60)).isoformat()
+    before = len(existing)
+    existing = [d for d in existing
+                if not (d.get("date") and d["date"] < cutoff)]
+    print(f"Purana index: {before} pages, purani news saaf: "
+          f"{before - len(existing)}")
 
     candidates: list[dict] = []
     with ThreadPoolExecutor(max_workers=6) as ex:
