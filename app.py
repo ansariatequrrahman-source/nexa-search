@@ -9062,6 +9062,19 @@ _CAPABILITIES = (
     "results/links dena - ye asal Google Lens jaisi image-match "
     "nahi hai), document/bill analysis, aur photo me barcode/"
     "QR code decode karna. "
+    "Next AI Categories: Audio Recognition - mic se bolkar sawal "
+    "(voice sun kar jawab, jawab awaz me bhi sun sakte ho); "
+    "audio file attach abhi app me nahi hai. Video Analysis - "
+    "video file attach abhi app me nahi hai, video ka screenshot/"
+    "photo bhej kar us scene ka analysis ho sakta hai. Document "
+    "Intelligence - PDF, Word (DOCX), TXT, CSV file attach karke "
+    "summary/sawal-jawab; Excel (XLSX) attach abhi app me nahi "
+    "hai. Real-Time Translation - text likh kar ya mic se bol "
+    "kar kisi bhi language me tarjuma (Hindi/Urdu/English/Arabic "
+    "waghera), jawab awaz me sun bhi sakte ho; ye live call "
+    "translation nahi hai. Object Detection - photo me alag-alag "
+    "objects ki list, ginti aur jagah (left/right/center/upar/"
+    "neeche) ke saath. "
     "Also: Islamic, "
     "electrical, India, health basics, phone/tech, jobs/money, "
     "study/English, travel and daily-life help. "
@@ -10280,6 +10293,11 @@ async def ai_image(payload: dict):
               "batao code dikh raha hai, uske "
               "andar ka text/number guess/invent kabhi mat karo. "
               "Payment QR par naam check karne ki chetaavni do. "
+              "(12) Object Detection - photo me jitne alag-alag "
+              "objects dikhein sab ki list do: har object ka naam, "
+              "ginti (kitne hain) aur jagah (left/right/center/"
+              "upar/neeche). User sirf ek cheez poochhe to usi par "
+              "focus karo, poori list zabardasti mat do. "
               "Har pehchaan me confidence saaf rakho: pakka dikhe to "
               "pakka bolo, andaza ho to 'lagta hai/andaza' bolo. "
               "Photo dhundli ho to bolo aur saaf photo maango. "
@@ -10365,6 +10383,142 @@ async def ai_image(payload: dict):
             last_err += "timeout"
     return JSONResponse({"error": "Photo jawab nahi aaya: " + last_err},
                         status_code=502)
+
+
+
+@app.post("/ai-media")
+async def ai_media(payload: dict):
+    """Audio/video file + sawal: Gemini inline media analysis.
+
+    Server-ready hai; current app me audio/video attach picker
+    nahi hai (user ne new version mana kiya), mic voice aur
+    photo analysis current version me chalta hai.
+    """
+    import urllib.request
+    from fastapi.responses import JSONResponse
+    gemini_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    if not gemini_key:
+        return JSONResponse({"error": "AI key nahi lagi"}, status_code=503)
+    data_b64 = payload.get("data", "")
+    mime = str(payload.get("mime", "")).lower()
+    question = str(payload.get("q", "") or "")[:500]
+    allowed = ("audio/mpeg", "audio/mp3", "audio/wav", "audio/x-wav",
+               "audio/ogg", "audio/aac", "audio/flac", "audio/mp4",
+               "audio/m4a", "audio/x-m4a", "video/mp4", "video/webm",
+               "video/quicktime", "video/x-matroska", "video/3gpp")
+    if mime not in allowed:
+        return JSONResponse({"error": "Ye audio/video type nahi chalta"},
+                            status_code=400)
+    if not isinstance(data_b64, str) or not data_b64 or \
+            len(data_b64) > 6_000_000:
+        return JSONResponse(
+            {"error": "File nahi aayi ya bahut badi hai (4MB tak)"},
+            status_code=400)
+    if mime.startswith("audio/"):
+        prompt = ("Ye audio sun kar jawab do. Audio Recognition: "
+                  "boli gayi baat ka transcript, language, awaz/"
+                  "music/sound ki pehchaan aur matlab batao. Kisi "
+                  "insaan ki pehchaan (kaun bol raha hai) guess mat "
+                  "karo. Jo saaf na sune use [saaf nahi] likho. ")
+    else:
+        prompt = ("Ye video dekh kar jawab do. Video Analysis: "
+                  "scene, log/cheezein, actions, screen par likha "
+                  "text (OCR) aur poora summary step by step batao. "
+                  "Jo na dikhe guess mat karo. ")
+    prompt += (question or "Is me kya hai? Detail me batao.") + \
+        " Jawab usi language me do jis me sawal hai. Roman Hindi" \
+        " sawal -> Roman Hindi jawab. English -> English."
+    body = json.dumps({
+        "contents": [{"parts": [
+            {"text": prompt},
+            {"inline_data": {"mime_type": mime, "data": data_b64}}]}],
+        "generationConfig": {"temperature": 0.4, "maxOutputTokens": 700},
+    }).encode()
+    last_err = ""
+    for model in dict.fromkeys(
+            ["gemini-2.5-flash",
+             os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite")]):
+        req = urllib.request.Request(
+            "https://generativelanguage.googleapis.com/v1beta/models/"
+            + model + ":generateContent", data=body,
+            headers={"x-goog-api-key": gemini_key,
+                     "Content-Type": "application/json",
+                     "User-Agent": "NexaSearch/1.0"})
+        try:
+            with urllib.request.urlopen(req, timeout=25) as res:
+                data = json.loads(res.read().decode())
+            parts = data["candidates"][0]["content"]["parts"]
+            answer = "".join(x.get("text", "") for x in parts).strip()
+            if answer:
+                return {"answer": answer}
+        except Exception as e:
+            last_err = str(e)[:160]
+    return JSONResponse({"error": "Media jawab nahi aaya: " + last_err},
+                        status_code=502)
+
+
+@app.post("/ai-doc")
+async def ai_doc(payload: dict):
+    """Excel XLSX (base64) server par parse karke jawab.
+
+    Server-ready hai; current app picker me XLSX nahi hai.
+    PDF/DOCX/TXT/CSV current version me pehle se chalta hai.
+    """
+    import base64 as _b64
+    import io
+    import re as _re
+    import zipfile
+    from fastapi.responses import JSONResponse
+    data_b64 = payload.get("data", "")
+    name = str(payload.get("name", "file.xlsx"))[:120]
+    question = str(payload.get("q", "") or "")[:500]
+    if not isinstance(data_b64, str) or not data_b64 or \
+            len(data_b64) > 6_000_000:
+        return JSONResponse({"error": "File nahi aayi ya bahut badi hai"},
+                            status_code=400)
+    try:
+        raw = _b64.b64decode(data_b64)
+        zf = zipfile.ZipFile(io.BytesIO(raw))
+        shared = []
+        if "xl/sharedStrings.xml" in zf.namelist():
+            xml = zf.read("xl/sharedStrings.xml").decode(
+                "utf-8", "ignore")
+            for si in _re.findall(r"<si>(.*?)</si>", xml, _re.S):
+                shared.append("".join(
+                    _re.findall(r"<t[^>]*>(.*?)</t>", si, _re.S)))
+        rows = []
+        for sheet in sorted(n for n in zf.namelist()
+                            if n.startswith("xl/worksheets/sheet")
+                            and n.endswith(".xml"))[:3]:
+            xml = zf.read(sheet).decode("utf-8", "ignore")
+            for row in _re.findall(r"<row[^>]*>(.*?)</row>", xml, _re.S):
+                cells = []
+                for c in _re.findall(
+                        r'<c[^>]*(?:t="(\w+)")?[^>]*>(.*?)</c>',
+                        row, _re.S):
+                    t, inner = c
+                    v = _re.search(r"<v>(.*?)</v>", inner, _re.S)
+                    isv = "".join(_re.findall(
+                        r"<t[^>]*>(.*?)</t>", inner, _re.S))
+                    val = isv or (v.group(1) if v else "")
+                    if t == "s" and val.isdigit() and \
+                            int(val) < len(shared):
+                        val = shared[int(val)]
+                    cells.append(val)
+                if any(cells):
+                    rows.append(" | ".join(cells))
+                if len(rows) >= 300:
+                    break
+        text = "\n".join(rows)[:20000]
+    except Exception:
+        return JSONResponse({"error": "Excel file padh nahi sakta"},
+                            status_code=400)
+    if not text.strip():
+        return JSONResponse({"error": "Excel file khaali lagi"},
+                            status_code=400)
+    return await ai_text({"text": "File: " + name + "\n" + text,
+                          "q": question or
+                          "Is Excel file me kya hai? Detail me batao."})
 
 
 @app.post("/ai-text")
