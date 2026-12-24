@@ -8611,6 +8611,29 @@ _INDIA_KNOWLEDGE = (
 # ---- Sabse zyada puchhe jaane wale sawal (most-asked) ----
 # Sirf match hone wala topic prompt me jata hai (speed bachegi).
 _FAQ = [
+    ("cybersecurity",
+     r"\b(cybersecurity|cyber security|hacking|hacker|"
+     r"ethical hacking|phishing|password secure|"
+     r"strong password|two factor|2fa|otp fraud|"
+     r"online fraud|scam se bach|account hack|"
+     r"hack ho gaya|malware|virus aa gaya|"
+     r"privacy settings|data chori|identity theft|"
+     r"wifi hack|facebook hack|instagram hack|"
+     r"whatsapp hack|sim swap|fake link|"
+     r"cyber crime|online safety)\b|"
+     r"(साइबर|हैकिंग|पासवर्ड|ऑनलाइन फ्रॉड|धोखाधड़ी)",
+     "CYBERSECURITY (ethical only): account secure karna "
+     "step by step - strong alag password, 2FA on, OTP/PIN "
+     "kisi ko nahi, phishing/fake link pehchanna, app "
+     "permissions, public Wi-Fi savdhani, backup. Hack ho "
+     "gaya ho to turant password badlo, sab device logout, "
+     "bank ko inform, cyber crime portal/police report. "
+     "Ethical hacking seekhna: sirf legal raasta - apna "
+     "lab, practice sites, permission ke saath testing, "
+     "certification. Dusre ka account hack karna, password "
+     "chori, malware/virus banana, wifi password todna - "
+     "ye sab kabhi mat batao, saaf mana karke safe raasta "
+     "do. About 120-200 words. "),
     ("factcheck",
      r"\b(fact check|fact-check|sach hai kya|ye sach hai|"
      r"jhooth hai|afwah|rumor|rumour|viral news|"
@@ -8920,7 +8943,12 @@ _CAPABILITIES = (
     "Law & Government: India, Saudi Arabia aur Gulf ke kanoon/"
     "sarkari process ki general jankari (iqama, visa, labour, "
     "traffic, documents) - legal advice nahi, official source/"
-    "wakeel se verify. Also: Islamic, "
+    "wakeel se verify. Cybersecurity: password/OTP safety, "
+    "phishing/fraud pehchanna, 2FA, account secure karna, "
+    "privacy settings, malware se bachav, ethical hacking "
+    "seekhna sirf legal tareeke se (apna lab, permission ke "
+    "saath). Dusre ka account hack karna, password chori, "
+    "malware banana kabhi nahi. Also: Islamic, "
     "electrical, India, health basics, phone/tech, jobs/money, "
     "study/English, travel and daily-life help. "
     "If user asks what you can do (tum kya kar sakte ho / what can "
@@ -9105,7 +9133,7 @@ _AI_TOKENS = {"code": 1000, "writing": 1000, "student": 700,
               "study_english": 800, "travel": 800,
               "daily_life": 700, "factcheck": 700,
               "science_future": 800, "psychology": 700,
-              "law_gov": 800,
+              "law_gov": 800, "cybersecurity": 800,
               "creative": 800, "capabilities": 600, "general": 500}
 
 def _fallback_answer(q: str, top: list, lang: str) -> str:
