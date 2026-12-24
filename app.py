@@ -9467,7 +9467,7 @@ def _gen_encode(payload: dict) -> str:
 def _gen_decode(d: str) -> dict:
     import base64 as _b64
     import zlib as _zlib
-    if not d or len(d) > 30000:
+    if not d or len(d) > 40000:
         return {}
     try:
         raw = _zlib.decompress(_b64.urlsafe_b64decode(
@@ -9550,7 +9550,8 @@ def _gen_title(q: str, content: str, kind: str) -> str:
     return t.title() if len(t) >= 3 else (
         "NEXA AI Document" if kind == "pdf" else "NEXA AI Table")
 
-def _gen_section(answer: str, q: str, lang: str) -> str:
+def _gen_section(answer: str, q: str, lang: str,
+                 photo_b64: str = "") -> str:
     """PDF/Excel download link wala hissa ('' agar nahi chahiye)."""
     kind = _gen_detect(q)
     if kind not in ("pdf", "excel", "csv") or "/gen/" in answer:
@@ -9559,7 +9560,15 @@ def _gen_section(answer: str, q: str, lang: str) -> str:
     if len(content) < 20:
         return ""
     title = _gen_title(q, content, kind)
-    d = _gen_encode({"t": title, "c": content})
+    payload = {"t": title, "c": content}
+    if kind == "pdf" and photo_b64:
+        thumb = _gen_photo_thumb(photo_b64)
+        if thumb:
+            payload["ph"] = thumb
+    d = _gen_encode(payload)
+    if len(d) > 29000 and "ph" in payload:
+        payload.pop("ph")
+        d = _gen_encode(payload)
     L = _detect_ai_lang(q, lang)
     non_latin = bool(re.search(r"[\u0900-\u097F\u0600-\u06FF]",
                                content))
@@ -9594,8 +9603,9 @@ def _gen_section(answer: str, q: str, lang: str) -> str:
                    "\nCSV chahiye to ye link:\n" + csv_url)
     return section
 
-def _gen_append(answer: str, q: str, lang: str) -> str:
-    section = _gen_section(answer, q, lang)
+def _gen_append(answer: str, q: str, lang: str,
+                photo_b64: str = "") -> str:
+    section = _gen_section(answer, q, lang, photo_b64)
     if not section:
         return answer
     if "[NEXT]" in answer:
@@ -9610,7 +9620,14 @@ _GEN_PROMPT = (
     "file nahi bana sakte. Saaf document/table do: title heading, "
     "phir saaf points; Excel ke liye markdown table (| Naam | "
     "Amount | type) zaroor do taaki file me sahi column banein. "
-    "PDF ke liye English/Roman Hindi text rakho. ")
+    "PDF ke liye English/Roman Hindi text rakho. PDF hamesha "
+    "colour premium design me banti hai (colour header, styled "
+    "table). CV/Resume ho to is structure me do taaki dark-blue "
+    "sidebar + gold heading wala professional design bane: pehle "
+    "'# NAAM - RESUME', phir Name:/Profession:/Contact Number:/"
+    "Email:/Location: lines, phir PROFESSIONAL SUMMARY, WORK "
+    "EXPERIENCE, SKILLS, KEY STRENGTHS, LANGUAGES, EDUCATION, "
+    "AVAILABLE FOR headings ke neeche points. ")
 
 def _gen_rows(content: str) -> list:
     import csv as _csv
@@ -9653,11 +9670,15 @@ def _gen_rows(content: str) -> list:
     return rows[:500] or [["NEXA AI"]]
 
 def _gen_xlsx_bytes(title: str, content: str) -> bytes:
+    """Premium colour Excel: navy title band, gold accent, navy
+    header row, banded rows, borders, total row gold highlight."""
     import io as _io
     import zipfile as _zip
     from xml.sax.saxutils import escape as _esc
     rows = _gen_rows(content)
     ncols = max(len(r) for r in rows)
+    rows = [list(r) + [""] * (ncols - len(r)) for r in rows]
+
     def col_name(i):
         s = ""
         i += 1
@@ -9665,64 +9686,190 @@ def _gen_xlsx_bytes(title: str, content: str) -> bytes:
             i, rem = divmod(i - 1, 26)
             s = chr(65 + rem) + s
         return s
+
     widths = []
     for c in range(ncols):
-        w = max((len(str(r[c])) if c < len(r) else 0)
-                for r in rows)
-        widths.append(min(42, max(12, w + 2)))
+        w = max((len(str(r[c])) for r in rows), default=10)
+        widths.append(min(46, max(14, w + 3)))
+    if ncols == 1:
+        widths = [95]
+    last_col = col_name(ncols - 1)
+    # styles: 0 normal, 1 title, 2 subtitle, 3 header,
+    # 4 band-light, 5 band-white, 6 total, 7 num-light,
+    # 8 num-white, 9 num-total
+    def cell(ref, val, style, numeric=False):
+        if numeric:
+            return (f'<c r="{ref}" s="{style}"><v>{val}</v></c>')
+        if val == "":
+            return f'<c r="{ref}" s="{style}"/>'
+        return (f'<c r="{ref}" s="{style}" t="inlineStr"><is>'
+                f'<t xml:space="preserve">{_esc(val)}</t>'
+                f'</is></c>')
+
     sheet_rows = []
-    for ri, row in enumerate(rows, 1):
+    # Row 1: title band, Row 2: gold subtitle band
+    sheet_rows.append(
+        '<row r="1" ht="30" customHeight="1">' +
+        cell("A1", title or "NEXA AI", 1) +
+        "".join(cell(col_name(c) + "1", "", 1)
+                for c in range(1, ncols)) + "</row>")
+    sheet_rows.append(
+        '<row r="2" ht="18" customHeight="1">' +
+        cell("A2", "NEXA AI  by  Zindagi", 2) +
+        "".join(cell(col_name(c) + "2", "", 2)
+                for c in range(1, ncols)) + "</row>")
+    for ri, row in enumerate(rows):
+        rnum = ri + 3
+        header = ri == 0 and ncols > 1
+        is_total = bool(re.search(
+            r"\b(total|grand total|subtotal)\b",
+            " ".join(str(c) for c in row), re.I)) and not header
         cells = []
         for ci in range(ncols):
-            val = str(row[ci]).strip() if ci < len(row) else ""
-            ref = col_name(ci) + str(ri)
-            style = ' s="1"' if ri == 1 and ncols > 1 else ""
+            val = str(row[ci]).strip()
+            ref = col_name(ci) + str(rnum)
             num = val.replace(",", "").replace("₹", "").strip()
             num = re.sub(r"^(Rs\.?|SAR|INR)\s*", "", num,
                          flags=re.I)
-            if re.fullmatch(r"-?\d+(\.\d+)?", num) and ri > 1:
-                cells.append(f'<c r="{ref}"{style}><v>{num}</v></c>')
-            elif val:
-                cells.append(
-                    f'<c r="{ref}"{style} t="inlineStr"><is>'
-                    f'<t xml:space="preserve">{_esc(val)}</t>'
-                    f'</is></c>')
-        sheet_rows.append(f'<row r="{ri}">' + "".join(cells) +
-                          "</row>")
+            is_num = bool(re.fullmatch(r"-?\d+(\.\d+)?", num)) \
+                and not header
+            if header:
+                style = 3
+            elif is_total:
+                style = 9 if is_num else 6
+            elif ri % 2 == 0:
+                style = 8 if is_num else 5
+            else:
+                style = 7 if is_num else 4
+            cells.append(cell(ref, num if is_num else val,
+                              style, numeric=is_num))
+        ht = ' ht="21" customHeight="1"' if header else ""
+        sheet_rows.append(f'<row r="{rnum}"{ht}>' +
+                          "".join(cells) + "</row>")
     cols = "".join(
         f'<col min="{i + 1}" max="{i + 1}" width="{w}" '
         f'customWidth="1"/>' for i, w in enumerate(widths))
-    last = col_name(ncols - 1) + str(len(rows))
+    merges = ""
+    if ncols > 1:
+        merges = ('<mergeCells count="2">'
+                  f'<mergeCell ref="A1:{last_col}1"/>'
+                  f'<mergeCell ref="A2:{last_col}2"/>'
+                  '</mergeCells>')
+    last_row = len(rows) + 2
     sheet = (
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
         '<worksheet xmlns="http://schemas.openxmlformats.org/'
-        'spreadsheetml/2006/main"><sheetViews><sheetView '
-        'workbookViewId="0"><pane ySplit="1" topLeftCell="A2" '
+        'spreadsheetml/2006/main">'
+        '<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>'
+        '<sheetViews><sheetView workbookViewId="0" '
+        'showGridLines="0"><pane ySplit="3" topLeftCell="A4" '
         'activePane="bottomLeft" state="frozen"/></sheetView>'
-        '</sheetViews><cols>' + cols + '</cols><sheetData>' +
-        "".join(sheet_rows) + '</sheetData>' +
-        (f'<autoFilter ref="A1:{last}"/>' if ncols > 1 and
-         len(rows) > 1 else "") + '</worksheet>')
+        '</sheetViews>'
+        '<pageSetup orientation="portrait" fitToWidth="1" '
+        'fitToHeight="0" paperSize="9"/>'
+        '<printOptions horizontalCentered="1"/>'
+        '<cols>' + cols + '</cols><sheetData>' +
+        "".join(sheet_rows) + '</sheetData>' + merges +
+        (f'<autoFilter ref="A3:{last_col}{last_row}"/>'
+         if ncols > 1 and len(rows) > 1 else "") +
+        '</worksheet>')
+    # fonts: 0 normal, 1 title white bold 16, 2 subtitle navy
+    # bold 10, 3 header white bold, 4 total navy bold
+    # fills: 0 none, 1 gray125, 2 navy, 3 gold, 4 light,
+    # 5 white, 6 total-cream
+    # borders: 0 none, 1 thin light-grey
+    # numFmts: 164 = #,##0.00
     styles = (
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
         '<styleSheet xmlns="http://schemas.openxmlformats.org/'
-        'spreadsheetml/2006/main"><fonts count="2">'
-        '<font><sz val="11"/><name val="Calibri"/></font>'
+        'spreadsheetml/2006/main">'
+        '<numFmts count="1"><numFmt numFmtId="164" '
+        'formatCode="#,##0.##"/></numFmts>'
+        '<fonts count="5">'
+        '<font><sz val="11"/><color rgb="FF1E2737"/>'
+        '<name val="Calibri"/></font>'
+        '<font><b/><sz val="16"/><color rgb="FFFFFFFF"/>'
+        '<name val="Calibri"/></font>'
+        '<font><b/><sz val="10"/><color rgb="FF0B2342"/>'
+        '<name val="Calibri"/></font>'
         '<font><b/><sz val="11"/><color rgb="FFFFFFFF"/>'
+        '<name val="Calibri"/></font>'
+        '<font><b/><sz val="11"/><color rgb="FF0B2342"/>'
         '<name val="Calibri"/></font></fonts>'
-        '<fills count="3"><fill><patternFill patternType="none"/>'
-        '</fill><fill><patternFill patternType="gray125"/></fill>'
+        '<fills count="7">'
+        '<fill><patternFill patternType="none"/></fill>'
+        '<fill><patternFill patternType="gray125"/></fill>'
         '<fill><patternFill patternType="solid">'
-        '<fgColor rgb="FF7C3AED"/></patternFill></fill></fills>'
-        '<borders count="1"><border/></borders>'
+        '<fgColor rgb="FF0B2342"/></patternFill></fill>'
+        '<fill><patternFill patternType="solid">'
+        '<fgColor rgb="FFE8A812"/></patternFill></fill>'
+        '<fill><patternFill patternType="solid">'
+        '<fgColor rgb="FFEFF3F9"/></patternFill></fill>'
+        '<fill><patternFill patternType="solid">'
+        '<fgColor rgb="FFFFFFFF"/></patternFill></fill>'
+        '<fill><patternFill patternType="solid">'
+        '<fgColor rgb="FFFBEFC8"/></patternFill></fill></fills>'
+        '<borders count="2"><border/>'
+        '<border><left style="thin">'
+        '<color rgb="FFD9DFE8"/></left>'
+        '<right style="thin"><color rgb="FFD9DFE8"/></right>'
+        '<top style="thin"><color rgb="FFD9DFE8"/></top>'
+        '<bottom style="thin"><color rgb="FFD9DFE8"/></bottom>'
+        '</border></borders>'
         '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" '
         'fillId="0" borderId="0"/></cellStyleXfs>'
         '<cellStyles count="1"><cellStyle name="Normal" '
         'xfId="0" builtinId="0"/></cellStyles>'
-        '<cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" '
-        'borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" '
-        'fillId="2" borderId="0" xfId="0" applyFont="1" '
-        'applyFill="1"/></cellXfs></styleSheet>')
+        '<cellXfs count="10">'
+        # 0 normal
+        '<xf numFmtId="0" fontId="0" fillId="5" borderId="0" '
+        'xfId="0" applyFill="1"/>'
+        # 1 title
+        '<xf numFmtId="0" fontId="1" fillId="2" borderId="0" '
+        'xfId="0" applyFont="1" applyFill="1" '
+        'applyAlignment="1"><alignment vertical="center" '
+        'indent="1"/></xf>'
+        # 2 subtitle gold
+        '<xf numFmtId="0" fontId="2" fillId="3" borderId="0" '
+        'xfId="0" applyFont="1" applyFill="1" '
+        'applyAlignment="1"><alignment vertical="center" '
+        'indent="1"/></xf>'
+        # 3 header navy
+        '<xf numFmtId="0" fontId="3" fillId="2" borderId="1" '
+        'xfId="0" applyFont="1" applyFill="1" applyBorder="1" '
+        'applyAlignment="1"><alignment vertical="center" '
+        'wrapText="1"/></xf>'
+        # 4 band light
+        '<xf numFmtId="0" fontId="0" fillId="4" borderId="1" '
+        'xfId="0" applyFill="1" applyBorder="1" '
+        'applyAlignment="1"><alignment vertical="center" '
+        'wrapText="1"/></xf>'
+        # 5 band white
+        '<xf numFmtId="0" fontId="0" fillId="5" borderId="1" '
+        'xfId="0" applyFill="1" applyBorder="1" '
+        'applyAlignment="1"><alignment vertical="center" '
+        'wrapText="1"/></xf>'
+        # 6 total text
+        '<xf numFmtId="0" fontId="4" fillId="6" borderId="1" '
+        'xfId="0" applyFont="1" applyFill="1" applyBorder="1" '
+        'applyAlignment="1"><alignment vertical="center" '
+        'wrapText="1"/></xf>'
+        # 7 num light
+        '<xf numFmtId="164" fontId="0" fillId="4" borderId="1" '
+        'xfId="0" applyNumberFormat="1" applyFill="1" '
+        'applyBorder="1" applyAlignment="1">'
+        '<alignment horizontal="right" vertical="center"/></xf>'
+        # 8 num white
+        '<xf numFmtId="164" fontId="0" fillId="5" borderId="1" '
+        'xfId="0" applyNumberFormat="1" applyFill="1" '
+        'applyBorder="1" applyAlignment="1">'
+        '<alignment horizontal="right" vertical="center"/></xf>'
+        # 9 num total
+        '<xf numFmtId="164" fontId="4" fillId="6" borderId="1" '
+        'xfId="0" applyNumberFormat="1" applyFont="1" '
+        'applyFill="1" applyBorder="1" applyAlignment="1">'
+        '<alignment horizontal="right" vertical="center"/></xf>'
+        '</cellXfs></styleSheet>')
     workbook = (
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
         '<workbook xmlns="http://schemas.openxmlformats.org/'
@@ -9772,81 +9919,612 @@ def _gen_xlsx_bytes(title: str, content: str) -> bytes:
         z.writestr("xl/styles.xml", styles)
     return buf.getvalue()
 
-def _gen_pdf_bytes(title: str, content: str) -> bytes:
-    import textwrap as _tw
+def _gen_photo_thumb(image_b64: str) -> str:
+    """Attached photo ka chhota thumbnail (PDF me lagane ke liye).
+    Link chhota rahe isliye 180px JPEG; fail ho to ''."""
+    try:
+        import base64 as _b64
+        import io as _io
+        from PIL import Image as _Img
+        raw = _b64.b64decode(image_b64)
+        if len(raw) > 6_000_000:
+            return ""
+        im = _Img.open(_io.BytesIO(raw)).convert("RGB")
+        w, h = im.size
+        side = min(w, h)
+        # Face aam taur par upar hota hai: square crop upar ki taraf
+        x0 = (w - side) // 2
+        y0 = max(0, (h - side) // 4)
+        im = im.crop((x0, y0, x0 + side, y0 + side))
+        im = im.resize((180, 180))
+        buf = _io.BytesIO()
+        im.save(buf, "JPEG", quality=55)
+        out = _b64.b64encode(buf.getvalue()).decode()
+        return out if len(out) < 16000 else ""
+    except Exception:
+        return ""
+
+
+def _gen_pdf_bytes(title: str, content: str,
+                   photo_b64: str = "") -> bytes:
+    """Colour premium PDF: CV/resume par dark-blue sidebar + gold
+    headings (user ke CV design jaisa), baaki documents par colour
+    header band, styled headings/tables, footer + page number.
+    Photo attached ho to CV me gol photo lagti hai."""
+    NAVY = (0.043, 0.137, 0.259)
+    NAVY2 = (0.075, 0.208, 0.388)
+    GOLD = (0.910, 0.659, 0.071)
+    PURPLE = (0.486, 0.227, 0.929)
+    INK = (0.118, 0.153, 0.216)
+    GREY = (0.380, 0.420, 0.482)
+    LIGHT = (0.937, 0.953, 0.976)
+    LINE = (0.851, 0.875, 0.910)
+    WHITE = (1.0, 1.0, 1.0)
+    PW, PH = 595.0, 842.0
+
     def clean(s):
-        s = (s.replace("₹", "Rs. ").replace("✦", "")
+        s = (str(s).replace("₹", "Rs. ").replace("✦", "")
              .replace("—", "-").replace("–", "-")
              .replace("“", '"').replace("”", '"')
              .replace("‘", "'").replace("’", "'")
-             .replace("•", "-").replace("◦", "-"))
+             .replace("•", "-").replace("◦", "-")
+             .replace("📄", "").replace("📊", ""))
         return s.encode("latin-1", "ignore").decode("latin-1")
+
     def esc(s):
         return s.replace("\\", "\\\\").replace("(", "\\(") \
                 .replace(")", "\\)")
-    items = []  # (text, font, size, gap_before)
-    for ln in clean(title).splitlines() or ["NEXA AI"]:
-        for w in _tw.wrap(ln, 52) or [""]:
-            items.append((w, "F2", 16, 6))
-    items.append(("", "F1", 11, 4))
-    _title_done = False
-    for raw in content.splitlines():
-        s = clean(raw).rstrip()
-        # Title do baar na aaye (heading = title ho to skip)
-        if not _title_done and s.lstrip().startswith("#"):
-            _title_done = True
-            if s.lstrip("# ").strip().lower() == \
-                    clean(title).strip().lower():
-                continue
-        if not s.strip():
-            items.append(("", "F1", 11, 4))
+
+    def twidth(s, size, bold=False):
+        w = 0.0
+        for ch in s:
+            if ch in " iljtf.,:;'|!()[]":
+                w += 0.30
+            elif ch in "mwMW@%":
+                w += 0.88
+            elif ch.isupper():
+                w += 0.68
+            elif ch.isdigit():
+                w += 0.556
+            elif ch in "-_/\\":
+                w += 0.36
+            else:
+                w += 0.50
+        return w * size * (1.04 if bold else 1.0)
+
+    def wrap(s, maxw, size, bold=False):
+        words = str(s).split()
+        if not words:
+            return [""]
+        lines, cur = [], ""
+        for wd in words:
+            while twidth(wd, size, bold) > maxw and len(wd) > 4:
+                cut = max(4, int(len(wd) * maxw /
+                                 twidth(wd, size, bold)))
+                if cur:
+                    lines.append(cur)
+                    cur = ""
+                lines.append(wd[:cut])
+                wd = wd[cut:]
+            trial = (cur + " " + wd).strip()
+            if cur and twidth(trial, size, bold) > maxw:
+                lines.append(cur)
+                cur = wd
+            else:
+                cur = trial
+        if cur:
+            lines.append(cur)
+        return lines or [""]
+
+    # ---- page ops ----
+    pages = [[]]          # har page ke PDF operators
+
+    def ops(page):
+        while len(pages) <= page:
+            pages.append([])
+        return pages[page]
+
+    def rect(page, x, y, w, h, color):
+        ops(page).append(
+            f"{color[0]:.3f} {color[1]:.3f} {color[2]:.3f} rg "
+            f"{x:.1f} {y:.1f} {w:.1f} {h:.1f} re f")
+
+    def line(page, x1, y1, x2, y2, color, width=1.0):
+        ops(page).append(
+            f"{color[0]:.3f} {color[1]:.3f} {color[2]:.3f} RG "
+            f"{width:.2f} w {x1:.1f} {y1:.1f} m "
+            f"{x2:.1f} {y2:.1f} l S")
+
+    def text(page, x, y, s, size=10.5, bold=False, color=INK):
+        if not s:
+            return
+        ops(page).append(
+            f"BT /{'F2' if bold else 'F1'} {size:.1f} Tf "
+            f"{color[0]:.3f} {color[1]:.3f} {color[2]:.3f} rg "
+            f"1 0 0 1 {x:.1f} {y:.1f} Tm ({esc(s)}) Tj ET")
+
+    # ---- content parse ----
+    junk_re = re.compile(
+        r"(pdf (file )?(taiyar|ready|taiyaar)|download link|"
+        r"link neeche|made with nexa|file ready hai|"
+        r"excel file taiyar|^\[next\])", re.I)
+    known_heads = {
+        "professional summary", "summary", "profile", "objective",
+        "work experience", "experience", "employment history",
+        "skills", "key skills", "technical skills", "languages",
+        "education", "contact", "contact information",
+        "key strengths", "strengths", "available for",
+        "certifications", "certificates", "projects", "hobbies",
+        "interests", "personal details", "personal information",
+        "references", "achievements", "responsibilities",
+        "qualifications", "about me", "career objective"}
+    blocks = []   # (kind, data) kind: head/para/bullet/table/kv/sub
+    cur_table = []
+
+    def flush_table():
+        nonlocal cur_table
+        if len(cur_table) >= 2:
+            blocks.append(("table", cur_table))
+        elif cur_table:
+            for r in cur_table:
+                blocks.append(("para", "  |  ".join(r)))
+        cur_table = []
+
+    title_clean = clean(title).strip() or "NEXA AI Document"
+    for raw in clean(content).splitlines():
+        s = raw.rstrip()
+        st = s.strip()
+        if not st or st in ("---", "***", "___"):
+            flush_table()
             continue
-        if s.lstrip().startswith("#"):
-            head = s.lstrip("# ").strip()
-            for w in _tw.wrap(head, 62) or [""]:
-                items.append((w, "F2", 13, 8))
+        if junk_re.search(st) or "/gen/" in st:
             continue
-        if s.strip().startswith("|"):
-            cells = [c.strip() for c in s.strip().strip("|")
-                     .split("|")]
+        if st.startswith("|") and st.endswith("|") and \
+                st.count("|") >= 3:
+            cells = [c.strip().strip("*").strip()
+                     for c in st.strip("|").split("|")]
             if all(re.fullmatch(r":?-{2,}:?", c or "-")
                    for c in cells):
                 continue
-            s = "  |  ".join(cells)
-        for w in _tw.wrap(s, 92) or [""]:
-            items.append((w, "F1", 11, 0))
-    items.append(("", "F1", 11, 10))
-    items.append(("Made with NEXA AI by Zindagi", "F1", 9, 0))
-    pages, cur, y = [], [], 792
-    for text, font, size, gap in items:
-        step = size + 5 + gap
-        if y - step < 48 and cur:
-            pages.append(cur)
-            cur, y = [], 792
-        y -= step
-        if text:
-            cur.append(f"BT /{font} {size} Tf 1 0 0 1 48 {y} Tm "
-                       f"({esc(text)}) Tj ET")
-    if cur or not pages:
-        pages.append(cur)
+            cur_table.append(cells)
+            continue
+        flush_table()
+        st2 = st.replace("**", "").strip()
+        if st.startswith("#"):
+            head = st.lstrip("# ").replace("**", "").strip()
+            if head.lower() == title_clean.lower():
+                continue
+            blocks.append(("head", head))
+            continue
+        if re.match(r"^[-*]\s+", st):
+            blocks.append(("bullet",
+                           re.sub(r"^[-*]\s+", "", st2)))
+            continue
+        if re.match(r"^\d+[.)]\s+", st):
+            blocks.append(("bullet", st2))
+            continue
+        low = st2.lower().rstrip(":")
+        is_caps = (len(st2) >= 3 and len(st2) <= 48 and
+                   any(c.isalpha() for c in st2) and
+                   st2 == st2.upper() and
+                   not re.search(r"\d{4}", st2))
+        if low in known_heads or (is_caps and
+                                  len(st2.split()) <= 5):
+            blocks.append(("head", st2.rstrip(":")))
+            continue
+        m = re.match(r"^([A-Za-z][A-Za-z /]{1,28}):\s+(.+)$", st2)
+        if m and len(m.group(2)) <= 90:
+            blocks.append(("kv", (m.group(1).strip(),
+                                  m.group(2).strip())))
+            continue
+        if st.startswith("*") and st.endswith("*") and \
+                len(st) > 2:
+            blocks.append(("sub", st.strip("*").strip()))
+            continue
+        blocks.append(("para", st2))
+    flush_table()
+
+    is_cv = bool(re.search(
+        r"\b(resume|cv|curriculum vitae)\b", title_clean, re.I)) or \
+        sum(1 for k, d in blocks if k == "head" and
+            str(d).lower() in known_heads) >= 3
+
+    # photo embed taiyar karo
+    photo_jpeg = b""
+    if photo_b64:
+        try:
+            import base64 as _b64
+            import io as _io
+            from PIL import Image as _Img
+            raw = _b64.b64decode(photo_b64)
+            im = _Img.open(_io.BytesIO(raw)).convert("RGB")
+            w, h = im.size
+            side = min(w, h)
+            im = im.crop(((w - side) // 2,
+                          max(0, (h - side) // 4),
+                          (w - side) // 2 + side,
+                          max(0, (h - side) // 4) + side))
+            im = im.resize((240, 240))
+            buf = _io.BytesIO()
+            im.save(buf, "JPEG", quality=72)
+            photo_jpeg = buf.getvalue()
+        except Exception:
+            photo_jpeg = b""
+
+    def draw_photo(page, cx, cy, r):
+        # gol clip + photo + gold ring
+        k = 0.5523 * r
+        ops(page).append(
+            f"q {cx - r:.1f} {cy - r:.1f} {2 * r:.1f} {2 * r:.1f} "
+            f"re W n")  # safety clip (circle path neeche)
+        ops(page).pop()
+        ops(page).append(
+            "q "
+            f"{cx + r:.1f} {cy:.1f} m "
+            f"{cx + r:.1f} {cy + k:.1f} {cx + k:.1f} {cy + r:.1f} "
+            f"{cx:.1f} {cy + r:.1f} c "
+            f"{cx - k:.1f} {cy + r:.1f} {cx - r:.1f} {cy + k:.1f} "
+            f"{cx - r:.1f} {cy:.1f} c "
+            f"{cx - r:.1f} {cy - k:.1f} {cx - k:.1f} {cy - r:.1f} "
+            f"{cx:.1f} {cy - r:.1f} c "
+            f"{cx + k:.1f} {cy - r:.1f} {cx + r:.1f} {cy - k:.1f} "
+            f"{cx + r:.1f} {cy:.1f} c h W n "
+            f"{2 * r:.1f} 0 0 {2 * r:.1f} {cx - r:.1f} "
+            f"{cy - r:.1f} cm /Im1 Do Q")
+        ops(page).append(
+            f"{GOLD[0]:.3f} {GOLD[1]:.3f} {GOLD[2]:.3f} RG 2.2 w "
+            f"{cx + r:.1f} {cy:.1f} m "
+            f"{cx + r:.1f} {cy + k:.1f} {cx + k:.1f} {cy + r:.1f} "
+            f"{cx:.1f} {cy + r:.1f} c "
+            f"{cx - k:.1f} {cy + r:.1f} {cx - r:.1f} {cy + k:.1f} "
+            f"{cx - r:.1f} {cy:.1f} c "
+            f"{cx - r:.1f} {cy - k:.1f} {cx - k:.1f} {cy - r:.1f} "
+            f"{cx:.1f} {cy - r:.1f} c "
+            f"{cx + k:.1f} {cy - r:.1f} {cx + r:.1f} {cy - k:.1f} "
+            f"{cx + r:.1f} {cy:.1f} c h S")
+
+    class Flow:
+        """Ek column ka flow: page/y khud sambhalta hai."""
+        def __init__(self, x, w, top, bottom=46):
+            self.x, self.w = x, w
+            self.top, self.bottom = top, bottom
+            self.page, self.y = 0, top
+
+        def need(self, h):
+            if self.y - h < self.bottom:
+                self.page += 1
+                self.y = self.top if self.page else self.y
+                ops(self.page)
+                return True
+            return False
+
+        def para(self, s, size=10.5, bold=False, color=INK,
+                 leading=15, gap=4, indent=0):
+            for ln in wrap(s, self.w - indent, size, bold):
+                self.need(leading)
+                self.y -= leading
+                text(self.page, self.x + indent,
+                     self.y + (leading - size), ln, size, bold,
+                     color)
+            self.y -= gap
+
+        def bullet(self, s, size=10.5, color=INK, dot=GOLD,
+                   leading=15, gap=2):
+            lines = wrap(s, self.w - 14, size)
+            for i, ln in enumerate(lines):
+                self.need(leading)
+                self.y -= leading
+                if i == 0:
+                    rect(self.page, self.x + 1,
+                         self.y + leading - size + 2.5, 4, 4, dot)
+                text(self.page, self.x + 14,
+                     self.y + (leading - size), ln, size,
+                     False, color)
+            self.y -= gap
+
+    def draw_table(flow, rows):
+        ncols = max(len(r) for r in rows)
+        rows = [r + [""] * (ncols - len(r)) for r in rows]
+        weights = []
+        for c in range(ncols):
+            weights.append(min(34, max(6, max(
+                len(r[c]) for r in rows))))
+        total_w = flow.w
+        widths = [total_w * wgt / sum(weights) for wgt in weights]
+        for ri, row in enumerate(rows):
+            header = ri == 0
+            is_total = bool(re.search(r"\b(total|grand total|"
+                                      r"subtotal)\b",
+                                      " ".join(row), re.I))
+            cell_lines = [wrap(row[c], widths[c] - 12,
+                               9.5, header or is_total)
+                          for c in range(ncols)]
+            rh = max(len(cl) for cl in cell_lines) * 13 + 8
+            if flow.need(rh) and not header:
+                draw_table_header(flow, rows[0], widths)
+            y0 = flow.y - rh
+            bg = NAVY if header else (
+                (0.988, 0.937, 0.800) if is_total else
+                (LIGHT if ri % 2 == 0 else WHITE))
+            rect(flow.page, flow.x, y0, total_w, rh, bg)
+            cx = flow.x
+            for c in range(ncols):
+                numeric = bool(re.fullmatch(
+                    r"[-+]?[\d,]+(\.\d+)?%?",
+                    row[c].replace("Rs.", "").strip()))
+                for li, ln in enumerate(cell_lines[c]):
+                    tx = cx + 6
+                    if numeric and not header:
+                        tx = cx + widths[c] - 6 - twidth(
+                            ln, 9.5, is_total)
+                    text(flow.page, tx,
+                         flow.y - 15 - li * 13, ln, 9.5,
+                         header or is_total,
+                         WHITE if header else INK)
+                line(flow.page, cx, y0, cx, flow.y, LINE, 0.6)
+                cx += widths[c]
+            line(flow.page, cx, y0, cx, flow.y, LINE, 0.6)
+            line(flow.page, flow.x, y0, flow.x + total_w, y0,
+                 LINE, 0.6)
+            flow.y = y0
+        flow.y -= 8
+
+    def draw_table_header(flow, row, widths):
+        rh = 21
+        flow.need(rh)
+        y0 = flow.y - rh
+        rect(flow.page, flow.x, y0, flow.w, rh, NAVY)
+        cx = flow.x
+        for c, val in enumerate(row):
+            text(flow.page, cx + 6, flow.y - 15,
+                 wrap(val, widths[c] - 12, 9.5, True)[0],
+                 9.5, True, WHITE)
+            cx += widths[c]
+        flow.y = y0
+
+    if is_cv:
+        # ---------- CV layout: sidebar + main ----------
+        name, profession = "", ""
+        contact_lines = []
+        sections = []       # (heading, [(kind, data)...])
+        cur = None
+        for kind, data in blocks:
+            if kind == "head":
+                cur = (str(data), [])
+                sections.append(cur)
+                continue
+            if cur is None:
+                if kind == "kv":
+                    k, v = data
+                    kl = k.lower()
+                    if kl in ("name", "full name"):
+                        name = v
+                    elif kl in ("profession", "title", "role",
+                                "job title", "position"):
+                        profession = v
+                    else:
+                        contact_lines.append(v)
+                elif kind == "para" and not name and \
+                        len(str(data).split()) <= 4:
+                    name = str(data)
+                elif kind == "para":
+                    contact_lines.append(str(data))
+                continue
+            cur[1].append((kind, data))
+        if not name:
+            name = re.sub(r"[-|].*$", "", title_clean).strip()
+            name = re.sub(r"\b(resume|cv)\b", "", name,
+                          flags=re.I).strip(" -") or "Resume"
+        if not profession:
+            m = re.search(r"[-|]\s*(.+)$", title_clean)
+            if m and not re.search(r"resume|cv", m.group(1), re.I):
+                profession = m.group(1).strip()
+        side_keys = ("contact", "skill", "language", "education",
+                     "personal", "hobb", "interest", "reference")
+        side_secs, main_secs = [], []
+        for head, items in sections:
+            if any(k in head.lower() for k in side_keys):
+                side_secs.append((head, items))
+            else:
+                main_secs.append((head, items))
+        if contact_lines and not any(
+                "contact" in h.lower() for h, _ in side_secs):
+            side_secs.insert(0, ("CONTACT",
+                                 [("para", c)
+                                  for c in contact_lines]))
+        elif contact_lines:
+            for i, (h, items) in enumerate(side_secs):
+                if "contact" in h.lower():
+                    side_secs[i] = (h, [("para", c) for c in
+                                        contact_lines] + items)
+                    break
+
+        SB_W = 185.0
+        side = Flow(22, SB_W - 40, PH - 34)
+        if photo_jpeg:
+            draw_photo(0, SB_W / 2, PH - 92, 52)
+            side.y = PH - 168
+        for head, items in side_secs:
+            side.need(34)
+            side.y -= 16
+            text(side.page, side.x, side.y, head.upper(),
+                 11.5, True, GOLD)
+            line(side.page, side.x, side.y - 5,
+                 side.x + 34, side.y - 5, GOLD, 1.6)
+            side.y -= 12
+            for kind, data in items:
+                if kind == "bullet":
+                    side.bullet(str(data), 9.8, WHITE,
+                                leading=14, gap=3)
+                elif kind == "kv":
+                    side.para(f"{data[0]}: {data[1]}", 9.8,
+                              color=WHITE, leading=14, gap=3)
+                elif kind == "table":
+                    for r in data:
+                        side.para("  ".join(r), 9.8, color=WHITE,
+                                  leading=14, gap=3)
+                else:
+                    side.para(str(data), 9.8, color=WHITE,
+                              leading=14, gap=3)
+            side.y -= 8
+
+        main = Flow(SB_W + 26, PW - SB_W - 52, PH - 40)
+        for ln in wrap(name.upper(), main.w, 21, True):
+            main.y -= 25
+            text(0, main.x, main.y, ln, 21, True, NAVY)
+        if profession:
+            for ln in wrap(profession.upper(), main.w, 10.5, True):
+                main.y -= 16
+                text(0, main.x, main.y, ln, 10.5, True, GOLD)
+        main.y -= 8
+        line(0, main.x, main.y, main.x + main.w, main.y, GOLD, 2)
+        main.y -= 6
+        for head, items in main_secs:
+            main.need(40)
+            main.y -= 18
+            text(main.page, main.x, main.y, head.upper(),
+                 12, True, NAVY)
+            main.y -= 4
+            line(main.page, main.x, main.y,
+                 main.x + main.w, main.y, LINE, 0.8)
+            main.y -= 8
+            for kind, data in items:
+                if kind == "bullet" and "READY TO JOIN" in \
+                        str(data).upper():
+                    main.need(34)
+                    main.y -= 30
+                    rect(main.page, main.x, main.y, main.w, 26,
+                         NAVY)
+                    _t = str(data).upper()
+                    text(main.page,
+                         main.x + (main.w - twidth(_t, 10.5, True)) / 2,
+                         main.y + 9, _t, 10.5, True, WHITE)
+                    main.y -= 6
+                elif kind == "bullet":
+                    main.bullet(str(data), 10.3, INK, leading=14.5)
+                elif kind == "kv":
+                    main.para(f"{data[0]}: {data[1]}", 10.3,
+                              leading=14.5, gap=3)
+                elif kind == "sub":
+                    main.para(str(data), 10.3, bold=False,
+                              color=GREY, leading=14.5, gap=3)
+                elif kind == "table":
+                    draw_table(main, data)
+                else:
+                    # "Electrician | Saudi Arabia" jaisi line bold
+                    bold = "|" in str(data) and \
+                        len(str(data)) <= 60
+                    main.para(str(data), 10.8 if bold else 10.3,
+                              bold=bold, color=NAVY if bold else INK,
+                              leading=15, gap=4)
+            main.y -= 6
+        # sidebar background har page par (ops ke shuru me)
+        for i in range(len(pages)):
+            pages[i].insert(0,
+                f"{NAVY[0]:.3f} {NAVY[1]:.3f} {NAVY[2]:.3f} rg "
+                f"0 0 {SB_W:.0f} {PH:.0f} re f "
+                f"{GOLD[0]:.3f} {GOLD[1]:.3f} {GOLD[2]:.3f} rg "
+                f"{SB_W:.0f} 0 3 {PH:.0f} re f")
+    else:
+        # ---------- General colour document ----------
+        flow = Flow(48, PW - 96, PH - 128)
+        # header band page 1
+        rect(0, 0, PH - 96, PW, 96, NAVY)
+        rect(0, 0, PH - 100, PW, 4, GOLD)
+        rect(0, PW - 120, PH - 96, 120, 96, NAVY2)
+        rect(0, PW - 124, PH - 96, 4, 96, PURPLE)
+        tsize = 20 if len(title_clean) <= 34 else (
+            16 if len(title_clean) <= 55 else 13.5)
+        ty = PH - 44
+        for ln in wrap(title_clean, PW - 170, tsize, True)[:2]:
+            text(0, 48, ty, ln, tsize, True, WHITE)
+            ty -= tsize + 5
+        text(0, 48, PH - 86, "NEXA AI  by  Zindagi", 9.5, True,
+             GOLD)
+        if not photo_jpeg:
+            text(0, PW - 82, PH - 72, "N", 46, True, GOLD)
+        if photo_jpeg:
+            draw_photo(0, PW - 62, PH - 48, 34)
+        for kind, data in blocks:
+            if kind == "head":
+                flow.need(44)
+                flow.y -= 20
+                rect(flow.page, flow.x, flow.y - 3, 5, 15, GOLD)
+                text(flow.page, flow.x + 13, flow.y,
+                     str(data), 13.5, True, NAVY)
+                flow.y -= 7
+                line(flow.page, flow.x, flow.y,
+                     flow.x + flow.w, flow.y, LINE, 0.8)
+                flow.y -= 10
+            elif kind == "bullet":
+                flow.bullet(str(data))
+            elif kind == "kv":
+                flow.need(17)
+                flow.y -= 15
+                text(flow.page, flow.x, flow.y, data[0] + ":",
+                     10.5, True, NAVY)
+                kw = twidth(data[0] + ": ", 10.5, True)
+                vlines = wrap(data[1], flow.w - kw, 10.5)
+                text(flow.page, flow.x + kw, flow.y,
+                     vlines[0], 10.5, False, INK)
+                for extra in vlines[1:]:
+                    flow.need(15)
+                    flow.y -= 15
+                    text(flow.page, flow.x + kw, flow.y,
+                         extra, 10.5, False, INK)
+                flow.y -= 3
+            elif kind == "table":
+                draw_table(flow, data)
+            elif kind == "sub":
+                flow.para(str(data), 10.5, color=GREY)
+            else:
+                flow.para(str(data))
+
+    # footer har page
+    for i in range(len(pages)):
+        if not is_cv:
+            line(i, 48, 34, PW - 48, 34, LINE, 0.7)
+            rect(i, 48, 38, 5, 5, GOLD)
+            text(i, 58, 37, "Made with NEXA AI by Zindagi",
+                 8.5, False, GREY)
+            pn = f"{i + 1} / {len(pages)}"
+            text(i, PW - 48 - twidth(pn, 8.5), 37, pn,
+                 8.5, False, GREY)
+        else:
+            text(i, 22, 24, "Made with NEXA AI", 8, False,
+                 (0.65, 0.72, 0.85))
+
+    # ---- PDF assemble ----
     objs = []
+
     def add(body):
         objs.append(body if isinstance(body, bytes)
                     else body.encode("latin-1"))
         return len(objs)
+
     font1 = add("<< /Type /Font /Subtype /Type1 /BaseFont "
                 "/Helvetica /Encoding /WinAnsiEncoding >>")
     font2 = add("<< /Type /Font /Subtype /Type1 /BaseFont "
                 "/Helvetica-Bold /Encoding /WinAnsiEncoding >>")
+    img_id = 0
+    if photo_jpeg:
+        img_id = add(
+            b"<< /Type /XObject /Subtype /Image /Width 240 "
+            b"/Height 240 /ColorSpace /DeviceRGB "
+            b"/BitsPerComponent 8 /Filter /DCTDecode /Length " +
+            str(len(photo_jpeg)).encode() + b" >>\nstream\n" +
+            photo_jpeg + b"\nendstream")
     page_ids = []
     for lines in pages:
         stream = ("\n".join(lines)).encode("latin-1")
         cid = add(b"<< /Length " + str(len(stream)).encode() +
                   b" >>\nstream\n" + stream + b"\nendstream")
+        xobj = f" /XObject << /Im1 {img_id} 0 R >>" if img_id \
+            else ""
         pid = add(f"<< /Type /Page /Parent PAGES_ID 0 R "
                   f"/MediaBox [0 0 595 842] /Contents {cid} 0 R "
                   f"/Resources << /Font << /F1 {font1} 0 R "
-                  f"/F2 {font2} 0 R >> >> >>")
+                  f"/F2 {font2} 0 R >>{xobj} >> >>")
         page_ids.append(pid)
     pages_id = add("<< /Type /Pages /Kids [" +
                    " ".join(f"{p} 0 R" for p in page_ids) +
@@ -9855,8 +10533,7 @@ def _gen_pdf_bytes(title: str, content: str) -> bytes:
     out = bytearray(b"%PDF-1.4\n")
     offsets = []
     for i, body in enumerate(objs, 1):
-        body = body.replace(b"PAGES_ID",
-                            str(pages_id).encode())
+        body = body.replace(b"PAGES_ID", str(pages_id).encode())
         offsets.append(len(out))
         out += f"{i} 0 obj\n".encode() + body + b"\nendobj\n"
     xref = len(out)
@@ -9926,7 +10603,8 @@ def gen_pdf(d: str = "", title: str = "NEXA AI Document",
         return JSONResponse({"error": "content chahiye"},
                             status_code=400)
     return Response(
-        content=_gen_pdf_bytes(title, text),
+        content=_gen_pdf_bytes(title, text,
+                               str(data.get("ph") or "")),
         media_type="application/pdf",
         headers={"Content-Disposition": "attachment; filename=\"" +
                  _gen_filename(title, "pdf") + "\"",
@@ -10995,7 +11673,10 @@ async def ai_image(payload: dict):
                     if ans:
                         ans, visual = _photo_answer_finish(
                             ans, question, codes)
-                        ans = _gen_append(ans, question, "auto")
+                        ans = _gen_append(
+                            ans, question, "auto",
+                            image_b64 if mime.startswith(
+                                "image/") else "")
                         return {"answer": ans, "codes": codes,
                                 "visual_search": visual}
                 except Exception as e:
