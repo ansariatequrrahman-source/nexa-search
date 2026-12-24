@@ -10132,21 +10132,44 @@ def _photo_answer_finish(ans: str, question: str, codes: list):
     if not search_q and barcode_num and want:
         search_q = barcode_num + " product"
     if search_q:
-        try:
-            res = search(q=search_q, limit=5)
-            seen = set()
+        def _collect(query):
+            # Sirf relevant result: query ka koi khaas shabd
+            # title/url me ho, warna junk link nahi jodega
+            toks = [t for t in _re.findall(r"[a-z0-9]+", query.lower())
+                    if len(t) >= 3 and not t.isdigit()
+                    and t not in ("buy", "price", "online", "india",
+                                  "product", "best", "the", "for")]
+            got = []
+            try:
+                res = search(q=query, limit=10)
+            except Exception:
+                return got
             for r in res.get("results", []):
                 url = str(r.get("url", ""))
-                if not url.startswith("http") or url in seen:
+                title = str(r.get("title", ""))
+                hay = (title + " " + url).lower()
+                if not url.startswith("http"):
                     continue
-                seen.add(url)
-                visual["results"].append({
-                    "title": str(r.get("title", ""))[:120],
-                    "url": url, "own": bool(r.get("own", True))})
-                if len(visual["results"]) >= 5:
-                    break
-        except Exception:
-            pass
+                if toks and not any(t in hay for t in toks):
+                    continue
+                got.append({"title": title[:120], "url": url,
+                            "own": bool(r.get("own", True))})
+            return got
+        seen = set()
+        for r in _collect(search_q):
+            if r["url"] not in seen:
+                seen.add(r["url"]); visual["results"].append(r)
+        if len(visual["results"]) < 2 and not barcode_num:
+            # Brand/model index me na mile to product type se
+            # generic shopping search (pehla shabd brand maan kar)
+            words = [w for w in search_q.split()
+                     if not _re.fullmatch(r"[A-Za-z]{0,2}-?\d+|\d{4}", w)
+                     and w.lower() not in ("pro", "max", "plus")]
+            generic = " ".join(words[1:4] or words[:3]) + " buy price"
+            for r in _collect(generic):
+                if r["url"] not in seen:
+                    seen.add(r["url"]); visual["results"].append(r)
+        visual["results"] = visual["results"][:5]
         visual["query"] = search_q
     # Language ke hisab se heading
     if _re.search(r"[\u0900-\u097F]", question):
@@ -10241,16 +10264,18 @@ async def ai_image(payload: dict):
               "(9) Visual Search - user photo wala samaan online "
               "dhoondhna/kharidna/price/similar chahe to product/"
               "object ke sahi keywords (brand+model+type, label "
-              "dikhe tab) pehchano; server un keywords se NEXA "
-              "SEARCH results jodega. Ye Google Lens jaisi exact "
+              "dikhe tab) pehchano; un keywords ke NEXA SEARCH "
+              "results jawab ke neeche aayenge, isliye user ko khud "
+              "search karne ko mat kaho. Ye Google Lens jaisi exact "
               "image-match nahi hai, aisa dawa mat karo. "
               "(10) Document Analysis - bill, receipt, paper, "
               "notice, form: type, naam, date, amount, total, tax, "
               "due date jaise points alag-alag, phir simple matlab "
               "aur koi galti/zyada charge dikhe to batao. "
               "(11) Barcode & QR Recognition - photo me barcode/"
-              "QR ho to server use asal decode karke jawab ke neeche "
-              "jodega; tum sirf batao code dikh raha hai, uske "
+              "QR ho to uska asal decode kiya hua text jawab ke "
+              "neeche 'Scan kiya gaya code' me aayega; tum sirf "
+              "batao code dikh raha hai, uske "
               "andar ka text/number guess/invent kabhi mat karo. "
               "Payment QR par naam check karne ki chetaavni do. "
               "Har pehchaan me confidence saaf rakho: pakka dikhe to "
