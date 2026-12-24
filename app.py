@@ -10493,10 +10493,10 @@ async def ai_doc(payload: dict):
             xml = zf.read(sheet).decode("utf-8", "ignore")
             for row in _re.findall(r"<row[^>]*>(.*?)</row>", xml, _re.S):
                 cells = []
-                for c in _re.findall(
-                        r'<c[^>]*(?:t="(\w+)")?[^>]*>(.*?)</c>',
-                        row, _re.S):
-                    t, inner = c
+                for attrs, inner in _re.findall(
+                        r'<c\b([^>]*)>(.*?)</c>', row, _re.S):
+                    tm = _re.search(r't="(\w+)"', attrs)
+                    t = tm.group(1) if tm else ""
                     v = _re.search(r"<v>(.*?)</v>", inner, _re.S)
                     isv = "".join(_re.findall(
                         r"<t[^>]*>(.*?)</t>", inner, _re.S))
