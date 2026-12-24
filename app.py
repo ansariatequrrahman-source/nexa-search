@@ -6595,6 +6595,7 @@ _SAUDI_AR_NO_LOC = {"أخبار", "اخبار", "طقس", "تطبيق", "وظا�
                     "وظيفة", "مباراة", "سعر", "أسعار", "فيلم",
                     "صور", "فيديو", "تذاكر", "طيران"}
 _SAUDI_CACHE: dict = {}
+_GEO_CACHE: dict = {}  # area geocode: (time, result|None)
 
 
 def _saudi_dist_km(a, b, c, d):
@@ -6691,7 +6692,7 @@ def _saudi_fetch_places(term, lat, lon, city_name, brand=""):
     import threading as _th
     ckey = (term, brand, round(lat, 3), round(lon, 3))
     hit = _SAUDI_CACHE.get(ckey)
-    if hit and _time.time() - hit[0] < 3600:
+    if hit and _time.time() - hit[0] < (3600 if hit[1] else 120):
         return hit[1]
     headers = {"User-Agent": "NexaBrowser/6.8 (nexa search)"}
     search_text = (brand + " " + term).strip() if brand else term
@@ -6706,17 +6707,17 @@ def _saudi_fetch_places(term, lat, lon, city_name, brand=""):
         if not filt:
             return
         try:
-            body = ("[out:json][timeout:4];("
+            body = ("[out:json][timeout:3];("
                     f"node{filt}(around:20000,{lat},{lon});"
                     f"way{filt}(around:20000,{lat},{lon});"
                     f"relation{filt}(around:20000,{lat},{lon});"
-                    ");out center 40;")
+                    ");out center 25;")
             req = urllib.request.Request(
                 "https://overpass-api.de/api/interpreter",
                 data=urllib.parse.urlencode({"data": body}).encode(),
                 headers=headers)
             data = _json.loads(
-                urllib.request.urlopen(req, timeout=5).read())
+                urllib.request.urlopen(req, timeout=3.5).read())
             for el in data.get("elements", []):
                 tags = el.get("tags", {})
                 name = tags.get("name:en") or tags.get("name")
@@ -6742,13 +6743,13 @@ def _saudi_fetch_places(term, lat, lon, city_name, brand=""):
             vb = f"{lon-0.4},{lat+0.35},{lon+0.4},{lat-0.35}"
             url = ("https://nominatim.openstreetmap.org/search?" +
                    urllib.parse.urlencode(
-                       {"format": "jsonv2", "limit": 15,
+                       {"format": "jsonv2", "limit": 10,
                         "q": search_text + ", " + city_name,
                         "viewbox": vb, "bounded": 1,
                         "countrycodes": "sa", "addressdetails": 1}))
             req = urllib.request.Request(url, headers=headers)
             data = _json.loads(
-                urllib.request.urlopen(req, timeout=4).read())
+                urllib.request.urlopen(req, timeout=2.5).read())
             for r in data:
                 la, lo = float(r["lat"]), float(r["lon"])
                 d = _saudi_dist_km(lat, lon, la, lo)
@@ -6766,8 +6767,21 @@ def _saudi_fetch_places(term, lat, lon, city_name, brand=""):
                _th.Thread(target=_nominatim, daemon=True)]
     for t in threads:
         t.start()
-    for t in threads:
-        t.join(timeout=5)
+    # Loading fix: sabse slow provider (Overpass aksar 5-6s) ka
+    # pura intezaar nahi. Kul ~2s deadline; kaafi jagah mil jaye
+    # to pehle ruk jao. Der se aane wala thread daemon hai,
+    # snapshot ke baad list badle to jawab par asar nahi.
+    _t0 = _time.time()
+    while _time.time() - _t0 < 2.0:
+        if not any(t.is_alive() for t in threads):
+            break
+        _el = _time.time() - _t0
+        if len(found) >= 6 and _el >= 1.0:
+            break
+        if len(found) >= 3 and _el >= 1.6:
+            break
+        _time.sleep(0.05)
+    found = list(found)
     # Apni local list (Khafji jahan free map data kam hai)
     try:
         qwords = set(search_text.lower().split())
@@ -6795,10 +6809,11 @@ def _saudi_fetch_places(term, lat, lon, city_name, brand=""):
         out.append(p)
         if len(out) >= 6:
             break
-    if out:
-        if len(_SAUDI_CACHE) >= 500:
-            _SAUDI_CACHE.clear()
-        _SAUDI_CACHE[ckey] = (_time.time(), out)
+    # Khaali jawab bhi 2 minute cache: warna wahi slow query
+    # har baar provider par dobara rukti thi (loading).
+    if len(_SAUDI_CACHE) >= 500:
+        _SAUDI_CACHE.clear()
+    _SAUDI_CACHE[ckey] = (_time.time(), out)
     return out
 
 
@@ -6807,8 +6822,12 @@ def _saudi_geocode_area(area, city_name="", lat=0.0, lon=0.0):
     dhoondho (galat sheher wala Al Olaya na aaye), warna poora
     Saudi. (lat, lon, display) ya None."""
     import urllib.request, urllib.parse, json as _json
+    _gkey = (area.strip().lower(), city_name.strip().lower())
+    _ghit = _GEO_CACHE.get(_gkey)
+    if _ghit and _time.time() - _ghit[0] < (86400 if _ghit[1] else 300):
+        return _ghit[1]
     headers = {"User-Agent": "NexaBrowser/6.8 (nexa search)"}
-    params = {"format": "jsonv2", "limit": 10,
+    params = {"format": "jsonv2", "limit": 5,
               "q": area + (", " + city_name if city_name else "") +
               ", Saudi Arabia",
               "countrycodes": "sa", "addressdetails": 1}
@@ -6820,8 +6839,11 @@ def _saudi_geocode_area(area, city_name="", lat=0.0, lon=0.0):
                urllib.parse.urlencode(params))
         data = _json.loads(urllib.request.urlopen(
             urllib.request.Request(url, headers=headers),
-            timeout=4).read())
+            timeout=2.5).read())
     except Exception:
+        if len(_GEO_CACHE) >= 1000:
+            _GEO_CACHE.clear()
+        _GEO_CACHE[_gkey] = (_time.time(), None)
         return None
     best = None
     for r in data:
@@ -6838,9 +6860,11 @@ def _saudi_geocode_area(area, city_name="", lat=0.0, lon=0.0):
             score += 1.0
         if best is None or score > best[0]:
             best = (score, la, lo, r.get("display_name", "")[:110])
-    if best:
-        return best[1], best[2], best[3]
-    return None
+    _gres = (best[1], best[2], best[3]) if best else None
+    if len(_GEO_CACHE) >= 1000:
+        _GEO_CACHE.clear()
+    _GEO_CACHE[_gkey] = (_time.time(), _gres)
+    return _gres
 
 
 def _saudi_location_cards(q: str):
@@ -6937,11 +6961,33 @@ def search(q: str = "", limit: int = 20, country: str = "",
         # LRU: hit wali entry peeche le jao taaki popular na ude
         SEARCH_CACHE[cache_key] = SEARCH_CACHE.pop(cache_key)
         return hit[2]
+    # Location card provider (Overpass/Nominatim) search ke SAATH
+    # parallel chalao: pehle search + web-fallback ke BAAD serial
+    # chalta tha, isliye area search 6s tak loading par rukti thi.
+    _loc_box: dict = {}
+    _loc_thread = None
+    _is_loc_q = bool(_saudi_parse(q)) and not _currency_card(q)
+    if _is_loc_q:
+        import threading as _lth
+        def _fetch_loc():
+            try:
+                _loc_box["cards"] = _saudi_location_cards(q)
+            except Exception:
+                _loc_box["cards"] = []
+        _loc_thread = _lth.Thread(target=_fetch_loc, daemon=True)
+        _loc_thread.start()
     result = _search_uncached(q, limit, country.lower())
     _calc = _calc_card(q)
     if not _calc:
+        # Web-fallback location thread ke saath overlap hota hai,
+        # isliye serial loading nahi badhti; kamzor city/category
+        # (hospital Hail jaisi) par result bhi poore rehte hain.
         result = _maybe_web_fallback(q, result, limit)
-    _loc_cards = [] if _currency_card(q) else _saudi_location_cards(q)
+    if _loc_thread is not None:
+        _loc_thread.join(timeout=2.4)
+        _loc_cards = _loc_box.get("cards") or []
+    else:
+        _loc_cards = [] if _currency_card(q) else _saudi_location_cards(q)
     if _loc_cards:
         _loc_urls = {c["url"] for c in _loc_cards}
         _rest = [r for r in result.get("results", [])
@@ -12463,7 +12509,8 @@ def places(q: str = Query(..., min_length=1), lat: float = 0, lon: float = 0):
                 _up.quote_plus((_search or q) + " near me")}
     _ckey = (_search, round(lat, 3), round(lon, 3))
     _hit = _PLACES_CACHE.get(_ckey)
-    if _hit and _time.time() - _hit[0] < 3600:
+    if _hit and _time.time() - _hit[0] < \
+            (3600 if _hit[1].get("count") else 120):
         return JSONResponse(
             _hit[1],
             headers={"Cache-Control": "public, max-age=600, "
@@ -12478,9 +12525,9 @@ def places(q: str = Query(..., min_length=1), lat: float = 0, lon: float = 0):
     def _fetch_photon():
         try:
             url="https://photon.komoot.io/api/?"+urllib.parse.urlencode(
-                {"q":_search,"lat":lat,"lon":lon,"limit":30})
+                {"q":_search,"lat":lat,"lon":lon,"limit":15})
             req=urllib.request.Request(url,headers=headers)
-            data=_json.loads(urllib.request.urlopen(req,timeout=4).read())
+            data=_json.loads(urllib.request.urlopen(req,timeout=2.5).read())
             for f in data.get("features",[]):
                 pr=f.get("properties",{}); co=f.get("geometry",{}).get("coordinates",[])
                 if len(co)<2 or not pr.get("name"): continue
@@ -12497,10 +12544,10 @@ def places(q: str = Query(..., min_length=1), lat: float = 0, lon: float = 0):
         try:
             vb=f"{lon-0.35},{lat+0.3},{lon+0.35},{lat-0.3}"
             url="https://nominatim.openstreetmap.org/search?"+urllib.parse.urlencode(
-                {"format":"jsonv2","limit":20,"q":_search,"viewbox":vb,"bounded":1,
+                {"format":"jsonv2","limit":12,"q":_search,"viewbox":vb,"bounded":1,
                  "addressdetails":1})
             req=urllib.request.Request(url,headers=headers)
-            data=_json.loads(urllib.request.urlopen(req,timeout=4).read())
+            data=_json.loads(urllib.request.urlopen(req,timeout=2.5).read())
             for r in data:
                 la,lo=float(r["lat"]),float(r["lon"]); d=dist(lat,lon,la,lo)
                 name=r.get("name") or r.get("display_name","Place").split(",")[0]
@@ -12517,17 +12564,17 @@ def places(q: str = Query(..., min_length=1), lat: float = 0, lon: float = 0):
         if not _osm_filter:
             return
         try:
-            body = ("[out:json][timeout:4];("
+            body = ("[out:json][timeout:3];("
                     f"node{_osm_filter}(around:12000,{lat},{lon});"
                     f"way{_osm_filter}(around:12000,{lat},{lon});"
                     f"relation{_osm_filter}(around:12000,{lat},{lon});"
-                    ");out center 40;")
+                    ");out center 25;")
             req = urllib.request.Request(
                 "https://overpass-api.de/api/interpreter",
                 data=urllib.parse.urlencode({"data": body}).encode(),
                 headers=headers)
             data = _json.loads(
-                urllib.request.urlopen(req, timeout=5).read())
+                urllib.request.urlopen(req, timeout=3.5).read())
             for el in data.get("elements", []):
                 tags = el.get("tags", {})
                 name = tags.get("name") or tags.get("name:en")
@@ -12556,8 +12603,25 @@ def places(q: str = Query(..., min_length=1), lat: float = 0, lon: float = 0):
                 _th.Thread(target=_fetch_overpass, daemon=True)]
     for _t in _threads:
         _t.start()
-    for _t in _threads:
-        _t.join(timeout=6)
+    # Loading fix: teeno provider me sabse slow ka pura intezaar
+    # nahi (pehle join 6s tak). Kul ~2.2s deadline; 8 jagah mil
+    # jaye to pehle jawab do. Khaali ho to thoda aur (3.2s cap)
+    # taaki list khaali na aaye sirf slow provider ki wajah se.
+    _t0 = _time.time()
+    while True:
+        _el = _time.time() - _t0
+        _n = len(_overpass) + len(_photon) + len(_nominatim)
+        if not any(_t.is_alive() for _t in _threads):
+            break
+        if _n >= 8 and _el >= 0.9:
+            break
+        if _n >= 4 and _el >= 1.7:
+            break
+        if _el >= (3.2 if _n == 0 else 2.2):
+            break
+        _time.sleep(0.05)
+    _overpass, _photon, _nominatim = \
+        list(_overpass), list(_photon), list(_nominatim)
     out=[]; seen=set()
     for _place in _overpass + _photon + _nominatim:
         key=(_place["name"].lower(),round(_place["lat"],3),
@@ -12595,10 +12659,11 @@ def places(q: str = Query(..., min_length=1), lat: float = 0, lon: float = 0):
                           f"{_pl['name']} {_pl['lat']},{_pl['lon']}"))
     result = {"query":q,"count":len(out[:8]),"places":out[:8],
               "category":_cat,"need_location":False}
-    if result["count"]:
-        if len(_PLACES_CACHE) >= 1000:
-            _PLACES_CACHE.clear()
-        _PLACES_CACHE[_ckey] = (_time.time(), result)
+    # Khaali jawab 2 minute cache (upar hit check me ttl alag):
+    # warna wahi slow query har baar dobara rukti thi.
+    if len(_PLACES_CACHE) >= 1000:
+        _PLACES_CACHE.clear()
+    _PLACES_CACHE[_ckey] = (_time.time(), result)
     return JSONResponse(
         result,
         headers={"Cache-Control": "public, max-age=600, "
