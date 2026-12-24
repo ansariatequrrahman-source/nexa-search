@@ -1,11 +1,11 @@
 {
   "generated_at_utc": "2026-12-24T03:17:30.111584+00:00",
-  "static_pages": 27186,
-  "live_pages": 23671,
-  "live_total_reported_by_server": 23671,
-  "total_unique_pages": 50336,
-  "health_indexed_pages": 50336,
-  "health_live_pages": 23671,
+  "static_pages": 27187,
+  "live_pages": 23668,
+  "live_total_reported_by_server": 23668,
+  "total_unique_pages": 50334,
+  "health_indexed_pages": 50334,
+  "health_live_pages": 23668,
   "redis_ok": false,
   "files": [
     "backup/all-pages.jsonl",
