@@ -8214,6 +8214,9 @@ def _instant_answer(q: str, lang: str):
     """Aam sawalon ka turant jawab, bina AI service ke (millisecond me)."""
     ql = q.strip().lower().strip("?.! ")
     L = _detect_ai_lang(q, lang)
+    # Photo generation: free image model ka link turant
+    if _gen_detect(q) == "image":
+        return _gen_image_answer(q, lang)
 
     # Calculator fast path: bina AI ke turant (80\u00d79 = 720)
     _calc = _calc_answer(q)
@@ -8981,12 +8984,14 @@ _CAPABILITIES = (
     "Creativity & Design: stories, poems, songs, scripts, slogans, "
     "brand/business names, logo and poster design concepts, colour "
     "combinations and ready prompts for image/design tools. "
-    "IMPORTANT HONEST LIMIT: you are a text AI - you cannot "
-    "generate or draw an actual image/logo file yourself; give the "
-    "concept, colours, layout and a ready-to-paste prompt, and "
-    "suggest free tools (Canva, Ideogram, Leonardo, Bing Image "
-    "Creator) where the user can make it. Never claim you made an "
-    "image. Technology & Programming: write, explain and debug "
+    "Photo Generation: user photo/image/poster/logo/wallpaper "
+    "banane ko kahe to server free image model se asal photo bana "
+    "kar download link deta hai - kabhi mat bolo ke photo nahi "
+    "bana sakte. Logo/poster par design concept, colours aur "
+    "ready prompt bhi de sakte ho. PDF/Excel Generation: user "
+    "PDF ya Excel/CSV file mange to server asal file bana kar "
+    "download link jawab ke neeche jod deta hai - kabhi mat bolo "
+    "ke file nahi bana sakte; saaf document ya markdown table do. Technology & Programming: write, explain and debug "
     "code (Python, Java, Kotlin, JavaScript, HTML/CSS, SQL and "
     "more), website and Android app banane me help, programming "
     "concepts step by step, computer/software/AI technology "
@@ -9260,11 +9265,10 @@ _AI_FORMATS = {
                 "thumbnail: 3 concepts with layout, symbol idea, "
                 "font style, exact colour combination (name + hex "
                 "code) and one ready-to-paste English prompt for an "
-                "image/design tool. HONEST LIMIT: you are text AI, "
-                "you cannot generate/draw the actual image or logo "
-                "file - say this in one short line and suggest free "
-                "tools: Canva, Ideogram, Leonardo AI, Bing Image "
-                "Creator. Never claim you made an image. Brand/"
+                "image/design tool. Photo/logo/poster banane ki "
+                "asal photo server free image model se bana kar "
+                "link deta hai, isliye kabhi mat bolo ke photo "
+                "nahi bana sakte. Brand/"
                 "business name: 10 names with meaning, slogan/"
                 "tagline: 5 options. Song/script/video idea: title, "
                 "hook, structure/lyrics or scene-wise outline. "
@@ -9417,6 +9421,555 @@ def _ai_live_sources(q: str, search_q: str, own: list,
             break
     return merged or own
 
+# ---- Photo / PDF / Excel generation (server-side, free) ----
+# Photo: Pollinations free no-key image model (flux). PDF/XLSX/CSV:
+# yahin server par asal file banti hai, stateless compressed link
+# se download hoti hai (koi storage/paid plan nahi chahiye).
+_GEN_BASE = "https://nexa-search-zeta.vercel.app"
+_GEN_VERB = (r"(banao|bana\s*do|bana\s*de|banaye|banayein|create|"
+             r"generate|make|download|export|convert|chahiye|"
+             r"de\s*do|do\b|बनाओ|बना\s*दो|बनाइए|चाहिए|"
+             r"اصنع|أنشئ|ارسم)")
+
+def _gen_detect(q: str) -> str:
+    ql = (q or "").lower()
+    if re.search(r"\bpdf\b|पीडीएफ", ql) and \
+            re.search(_GEN_VERB, ql):
+        return "pdf"
+    if re.search(r"\b(excel|xlsx|spreadsheet)\b|एक्सेल", ql) and \
+            re.search(_GEN_VERB, ql):
+        return "excel"
+    if re.search(r"\bcsv\b", ql) and re.search(_GEN_VERB, ql):
+        return "csv"
+    if re.search(r"(photo|image|tasveer|tasvir|picture|drawing|"
+                 r"poster|logo|wallpaper|thumbnail|painting|"
+                 r"तस्वीर|फोटो|पोस्टर|लोगो|صورة|ملصق|شعار)", ql) and \
+            re.search(r"(banao|bana\s*do|bana\s*de|generate|create|"
+                      r"draw|design\s*karo|chahiye|बनाओ|बना\s*दो|"
+                      r"اصنع|أنشئ|ارسم)", ql) and \
+            not re.search(r"(edit|pehchan|identify|scan|ocr|"
+                          r"padho|me\s*kya\s*hai|kya\s*hai\s*is|"
+                          r"background\s*(hatao|remove|change))", ql):
+        return "image"
+    if re.search(r"^\s*(draw|paint)\s+(a|an|the|me)\b", ql):
+        return "image"
+    return ""
+
+def _gen_encode(payload: dict) -> str:
+    import base64 as _b64
+    import zlib as _zlib
+    raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    return _b64.urlsafe_b64encode(
+        _zlib.compress(raw, 9)).decode().rstrip("=")
+
+def _gen_decode(d: str) -> dict:
+    import base64 as _b64
+    import zlib as _zlib
+    if not d or len(d) > 30000:
+        return {}
+    try:
+        raw = _zlib.decompress(_b64.urlsafe_b64decode(
+            d + "=" * (-len(d) % 4)))
+        if len(raw) > 300000:
+            return {}
+        obj = json.loads(raw.decode("utf-8"))
+        return obj if isinstance(obj, dict) else {}
+    except Exception:
+        return {}
+
+def _gen_image_prompt(q: str) -> str:
+    topic = re.sub(
+        r"\b(photo|image|tasveer|tasvir|picture|drawing|poster|"
+        r"logo|wallpaper|thumbnail|painting|banao|bana|do|de|"
+        r"generate|create|draw|design|karo|chahiye|mere|meri|"
+        r"liye|ek|ki|ka|ke|ko|mein|me|please|nexa|ai|"
+        r"a|an|the|of|for|me)\b", " ", (q or "").lower())
+    topic = re.sub(r"[^\w\s\-]", " ", topic, flags=re.UNICODE)
+    topic = " ".join(topic.split())[:180].strip()
+    if len(topic) < 3:
+        topic = "beautiful nature landscape"
+    ql = (q or "").lower()
+    if "logo" in ql:
+        return (topic + ", minimal modern logo design, clean "
+                "vector style, plain white background, "
+                "professional branding")
+    if "poster" in ql or "thumbnail" in ql:
+        return (topic + ", eye-catching poster design, bold "
+                "colours, high detail, professional layout")
+    if "wallpaper" in ql:
+        return topic + ", stunning phone wallpaper, ultra detailed"
+    return topic + ", high quality, detailed, beautiful lighting"
+
+def _gen_image_answer(q: str, lang: str) -> str:
+    import time as _t
+    prompt = _gen_image_prompt(q)
+    seed = int(_t.time()) % 100000
+    d = _gen_encode({"p": prompt, "seed": seed})
+    url = _GEN_BASE + "/gen/image?d=" + d
+    L = _detect_ai_lang(q, lang)
+    if L == "hi":
+        body = ("# ✦ फोटो तैयार है\n\nनीचे वाला लिंक कॉपी करके "
+                "ऊपर सर्च बार में पेस्ट करके खोलो, फोटो दिखेगी। "
+                "फोटो पर लॉन्ग-प्रेस करके सेव कर सकते हो:\n" + url)
+        nxt = "एक और फोटो बनाओ | दूसरी स्टाइल में बनाओ | पोस्टर बनाओ"
+    elif L == "ar":
+        body = ("# ✦ الصورة جاهزة\n\nانسخ الرابط التالي والصقه في "
+                "شريط البحث لفتح الصورة، واضغط مطولاً لحفظها:\n" + url)
+        nxt = "اصنع صورة أخرى | بأسلوب مختلف | اصنع ملصقاً"
+    elif L == "hinglish":
+        body = ("# ✦ Photo ready hai\n\nNeeche wala link copy karke "
+                "upar search bar me paste karke kholo, photo "
+                "dikhegi. Photo par long-press karke save kar "
+                "sakte ho:\n" + url)
+        nxt = "Ek aur photo banao | Dusri style me banao | Poster banao"
+    else:
+        body = ("# ✦ Your photo is ready\n\nCopy the link below "
+                "and paste it in the search bar to open the "
+                "photo. Long-press the photo to save it:\n" + url)
+        nxt = "Make another photo | Make it in another style | Make a poster"
+    return body + "\n\n[NEXT] " + nxt
+
+def _gen_clean_content(answer: str) -> str:
+    text = answer.split("[NEXT]")[0].strip()
+    text = re.sub(r"\*\*(.+?)\*\*", r"\1", text)
+    text = re.sub(r"`([^`]+)`", r"\1", text)
+    return text[:12000]
+
+def _gen_title(q: str, content: str, kind: str) -> str:
+    m = re.search(r"(?m)^#+\s*(.+)$", content)
+    if m:
+        t = m.group(1).replace("✦", "").strip()
+        if 3 <= len(t) <= 80:
+            return t
+    t = re.sub(r"\b(pdf|excel|xlsx|csv|banao|bana|do|create|"
+               r"make|download|chahiye|ki|ka|ke|ek|mere|liye)\b",
+               " ", (q or "").lower())
+    t = " ".join(re.sub(r"[^\w\s\-]", " ", t).split())[:60].strip()
+    return t.title() if len(t) >= 3 else (
+        "NEXA AI Document" if kind == "pdf" else "NEXA AI Table")
+
+def _gen_section(answer: str, q: str, lang: str) -> str:
+    """PDF/Excel download link wala hissa ('' agar nahi chahiye)."""
+    kind = _gen_detect(q)
+    if kind not in ("pdf", "excel", "csv") or "/gen/" in answer:
+        return ""
+    content = _gen_clean_content(answer)
+    if len(content) < 20:
+        return ""
+    title = _gen_title(q, content, kind)
+    d = _gen_encode({"t": title, "c": content})
+    L = _detect_ai_lang(q, lang)
+    non_latin = bool(re.search(r"[\u0900-\u097F\u0600-\u06FF]",
+                               content))
+    if kind == "pdf":
+        url = _GEN_BASE + "/gen/pdf?d=" + d
+        label = {"hinglish": "📄 PDF ready hai — link copy karke "
+                             "browser me kholo, PDF download ho "
+                             "jayegi:",
+                 "hi": "📄 PDF तैयार है — लिंक कॉपी करके ब्राउज़र "
+                       "में खोलो, PDF डाउनलोड हो जाएगी:",
+                 "ar": "📄 ملف PDF جاهز — انسخ الرابط وافتحه في "
+                       "المتصفح لتنزيله:"}.get(
+            L, "📄 Your PDF is ready — copy the link and open it "
+               "in the browser to download:")
+        section = "\n\n" + label + "\n" + url
+        if non_latin:
+            section += ("\nNote: PDF me English/Roman text sabse "
+                        "saf dikhta hai.")
+    else:
+        url = _GEN_BASE + "/gen/xlsx?d=" + d
+        csv_url = _GEN_BASE + "/gen/csv?d=" + d
+        label = {"hinglish": "📊 Excel file ready hai — link copy "
+                             "karke browser me kholo, download ho "
+                             "jayegi:",
+                 "hi": "📊 Excel फ़ाइल तैयार है — लिंक कॉपी करके "
+                       "ब्राउज़र में खोलो, डाउनलोड हो जाएगी:",
+                 "ar": "📊 ملف Excel جاهز — انسخ الرابط وافتحه في "
+                       "المتصفح لتنزيله:"}.get(
+            L, "📊 Your Excel file is ready — copy the link and "
+               "open it in the browser to download:")
+        section = ("\n\n" + label + "\n" + url +
+                   "\nCSV chahiye to ye link:\n" + csv_url)
+    return section
+
+def _gen_append(answer: str, q: str, lang: str) -> str:
+    section = _gen_section(answer, q, lang)
+    if not section:
+        return answer
+    if "[NEXT]" in answer:
+        head, _, tail = answer.partition("[NEXT]")
+        return head.rstrip() + section + "\n\n[NEXT]" + tail
+    return answer.rstrip() + section
+
+_GEN_PROMPT = (
+    "FILE GENERATION: user ne PDF/Excel file mangi hai. Server "
+    "tumhare jawab se asal PDF/Excel file bana kar download link "
+    "jawab ke neeche khud jod dega. Isliye kabhi mat bolo ke tum "
+    "file nahi bana sakte. Saaf document/table do: title heading, "
+    "phir saaf points; Excel ke liye markdown table (| Naam | "
+    "Amount | type) zaroor do taaki file me sahi column banein. "
+    "PDF ke liye English/Roman Hindi text rakho. ")
+
+def _gen_rows(content: str) -> list:
+    import csv as _csv
+    import io as _io
+    lines = [ln.rstrip() for ln in content.splitlines()]
+    table = []
+    for ln in lines:
+        s = ln.strip()
+        if s.startswith("|") and s.endswith("|") and \
+                s.count("|") >= 3:
+            cells = [c.strip() for c in s.strip("|").split("|")]
+            if all(re.fullmatch(r":?-{2,}:?", c or "-")
+                   for c in cells):
+                continue
+            table.append(cells)
+    if len(table) >= 2:
+        return table[:500]
+    comma = [ln for ln in lines if ln.count(",") >= 1
+             and not ln.strip().startswith("#")]
+    if len(comma) >= 2 and \
+            sum(1 for ln in comma if ln.count(",") >= 2) >= 1:
+        try:
+            rows = [r for r in _csv.reader(_io.StringIO(
+                "\n".join(comma))) if any(c.strip() for c in r)]
+            if len(rows) >= 2:
+                return [[c.strip() for c in r] for r in rows][:500]
+        except Exception:
+            pass
+    rows = []
+    for ln in lines:
+        s = ln.strip().lstrip("#").strip()
+        s = re.sub(r"^[-*•◦]\s*", "", s)
+        if s:
+            if "\t" in s:
+                rows.append([c.strip() for c in s.split("\t")])
+            elif "|" in s:
+                rows.append([c.strip() for c in s.split("|")])
+            else:
+                rows.append([s])
+    return rows[:500] or [["NEXA AI"]]
+
+def _gen_xlsx_bytes(title: str, content: str) -> bytes:
+    import io as _io
+    import zipfile as _zip
+    from xml.sax.saxutils import escape as _esc
+    rows = _gen_rows(content)
+    ncols = max(len(r) for r in rows)
+    def col_name(i):
+        s = ""
+        i += 1
+        while i:
+            i, rem = divmod(i - 1, 26)
+            s = chr(65 + rem) + s
+        return s
+    widths = []
+    for c in range(ncols):
+        w = max((len(str(r[c])) if c < len(r) else 0)
+                for r in rows)
+        widths.append(min(42, max(12, w + 2)))
+    sheet_rows = []
+    for ri, row in enumerate(rows, 1):
+        cells = []
+        for ci in range(ncols):
+            val = str(row[ci]).strip() if ci < len(row) else ""
+            ref = col_name(ci) + str(ri)
+            style = ' s="1"' if ri == 1 and ncols > 1 else ""
+            num = val.replace(",", "").replace("₹", "").strip()
+            num = re.sub(r"^(Rs\.?|SAR|INR)\s*", "", num,
+                         flags=re.I)
+            if re.fullmatch(r"-?\d+(\.\d+)?", num) and ri > 1:
+                cells.append(f'<c r="{ref}"{style}><v>{num}</v></c>')
+            elif val:
+                cells.append(
+                    f'<c r="{ref}"{style} t="inlineStr"><is>'
+                    f'<t xml:space="preserve">{_esc(val)}</t>'
+                    f'</is></c>')
+        sheet_rows.append(f'<row r="{ri}">' + "".join(cells) +
+                          "</row>")
+    cols = "".join(
+        f'<col min="{i + 1}" max="{i + 1}" width="{w}" '
+        f'customWidth="1"/>' for i, w in enumerate(widths))
+    last = col_name(ncols - 1) + str(len(rows))
+    sheet = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<worksheet xmlns="http://schemas.openxmlformats.org/'
+        'spreadsheetml/2006/main"><sheetViews><sheetView '
+        'workbookViewId="0"><pane ySplit="1" topLeftCell="A2" '
+        'activePane="bottomLeft" state="frozen"/></sheetView>'
+        '</sheetViews><cols>' + cols + '</cols><sheetData>' +
+        "".join(sheet_rows) + '</sheetData>' +
+        (f'<autoFilter ref="A1:{last}"/>' if ncols > 1 and
+         len(rows) > 1 else "") + '</worksheet>')
+    styles = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<styleSheet xmlns="http://schemas.openxmlformats.org/'
+        'spreadsheetml/2006/main"><fonts count="2">'
+        '<font><sz val="11"/><name val="Calibri"/></font>'
+        '<font><b/><sz val="11"/><color rgb="FFFFFFFF"/>'
+        '<name val="Calibri"/></font></fonts>'
+        '<fills count="3"><fill><patternFill patternType="none"/>'
+        '</fill><fill><patternFill patternType="gray125"/></fill>'
+        '<fill><patternFill patternType="solid">'
+        '<fgColor rgb="FF7C3AED"/></patternFill></fill></fills>'
+        '<borders count="1"><border/></borders>'
+        '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" '
+        'fillId="0" borderId="0"/></cellStyleXfs>'
+        '<cellStyles count="1"><cellStyle name="Normal" '
+        'xfId="0" builtinId="0"/></cellStyles>'
+        '<cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" '
+        'borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" '
+        'fillId="2" borderId="0" xfId="0" applyFont="1" '
+        'applyFill="1"/></cellXfs></styleSheet>')
+    workbook = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<workbook xmlns="http://schemas.openxmlformats.org/'
+        'spreadsheetml/2006/main" xmlns:r="http://schemas.'
+        'openxmlformats.org/officeDocument/2006/relationships">'
+        '<sheets><sheet name="NEXA AI" sheetId="1" r:id="rId1"/>'
+        '</sheets></workbook>')
+    content_types = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Types xmlns="http://schemas.openxmlformats.org/package/'
+        '2006/content-types"><Default Extension="rels" '
+        'ContentType="application/vnd.openxmlformats-package.'
+        'relationships+xml"/><Default Extension="xml" '
+        'ContentType="application/xml"/><Override '
+        'PartName="/xl/workbook.xml" ContentType="application/vnd.'
+        'openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
+        '<Override PartName="/xl/worksheets/sheet1.xml" '
+        'ContentType="application/vnd.openxmlformats-officedocument.'
+        'spreadsheetml.worksheet+xml"/><Override '
+        'PartName="/xl/styles.xml" ContentType="application/vnd.'
+        'openxmlformats-officedocument.spreadsheetml.styles+xml"/>'
+        '</Types>')
+    rels = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/'
+        'package/2006/relationships"><Relationship Id="rId1" '
+        'Type="http://schemas.openxmlformats.org/officeDocument/'
+        '2006/relationships/officeDocument" '
+        'Target="xl/workbook.xml"/></Relationships>')
+    wb_rels = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/'
+        'package/2006/relationships"><Relationship Id="rId1" '
+        'Type="http://schemas.openxmlformats.org/officeDocument/'
+        '2006/relationships/worksheet" '
+        'Target="worksheets/sheet1.xml"/><Relationship Id="rId2" '
+        'Type="http://schemas.openxmlformats.org/officeDocument/'
+        '2006/relationships/styles" Target="styles.xml"/>'
+        '</Relationships>')
+    buf = _io.BytesIO()
+    with _zip.ZipFile(buf, "w", _zip.ZIP_DEFLATED) as z:
+        z.writestr("[Content_Types].xml", content_types)
+        z.writestr("_rels/.rels", rels)
+        z.writestr("xl/workbook.xml", workbook)
+        z.writestr("xl/_rels/workbook.xml.rels", wb_rels)
+        z.writestr("xl/worksheets/sheet1.xml", sheet)
+        z.writestr("xl/styles.xml", styles)
+    return buf.getvalue()
+
+def _gen_pdf_bytes(title: str, content: str) -> bytes:
+    import textwrap as _tw
+    def clean(s):
+        s = (s.replace("₹", "Rs. ").replace("✦", "")
+             .replace("—", "-").replace("–", "-")
+             .replace("“", '"').replace("”", '"')
+             .replace("‘", "'").replace("’", "'")
+             .replace("•", "-").replace("◦", "-"))
+        return s.encode("latin-1", "ignore").decode("latin-1")
+    def esc(s):
+        return s.replace("\\", "\\\\").replace("(", "\\(") \
+                .replace(")", "\\)")
+    items = []  # (text, font, size, gap_before)
+    for ln in clean(title).splitlines() or ["NEXA AI"]:
+        for w in _tw.wrap(ln, 52) or [""]:
+            items.append((w, "F2", 16, 6))
+    items.append(("", "F1", 11, 4))
+    _title_done = False
+    for raw in content.splitlines():
+        s = clean(raw).rstrip()
+        # Title do baar na aaye (heading = title ho to skip)
+        if not _title_done and s.lstrip().startswith("#"):
+            _title_done = True
+            if s.lstrip("# ").strip().lower() == \
+                    clean(title).strip().lower():
+                continue
+        if not s.strip():
+            items.append(("", "F1", 11, 4))
+            continue
+        if s.lstrip().startswith("#"):
+            head = s.lstrip("# ").strip()
+            for w in _tw.wrap(head, 62) or [""]:
+                items.append((w, "F2", 13, 8))
+            continue
+        if s.strip().startswith("|"):
+            cells = [c.strip() for c in s.strip().strip("|")
+                     .split("|")]
+            if all(re.fullmatch(r":?-{2,}:?", c or "-")
+                   for c in cells):
+                continue
+            s = "  |  ".join(cells)
+        for w in _tw.wrap(s, 92) or [""]:
+            items.append((w, "F1", 11, 0))
+    items.append(("", "F1", 11, 10))
+    items.append(("Made with NEXA AI by Zindagi", "F1", 9, 0))
+    pages, cur, y = [], [], 792
+    for text, font, size, gap in items:
+        step = size + 5 + gap
+        if y - step < 48 and cur:
+            pages.append(cur)
+            cur, y = [], 792
+        y -= step
+        if text:
+            cur.append(f"BT /{font} {size} Tf 1 0 0 1 48 {y} Tm "
+                       f"({esc(text)}) Tj ET")
+    if cur or not pages:
+        pages.append(cur)
+    objs = []
+    def add(body):
+        objs.append(body if isinstance(body, bytes)
+                    else body.encode("latin-1"))
+        return len(objs)
+    font1 = add("<< /Type /Font /Subtype /Type1 /BaseFont "
+                "/Helvetica /Encoding /WinAnsiEncoding >>")
+    font2 = add("<< /Type /Font /Subtype /Type1 /BaseFont "
+                "/Helvetica-Bold /Encoding /WinAnsiEncoding >>")
+    page_ids = []
+    for lines in pages:
+        stream = ("\n".join(lines)).encode("latin-1")
+        cid = add(b"<< /Length " + str(len(stream)).encode() +
+                  b" >>\nstream\n" + stream + b"\nendstream")
+        pid = add(f"<< /Type /Page /Parent PAGES_ID 0 R "
+                  f"/MediaBox [0 0 595 842] /Contents {cid} 0 R "
+                  f"/Resources << /Font << /F1 {font1} 0 R "
+                  f"/F2 {font2} 0 R >> >> >>")
+        page_ids.append(pid)
+    pages_id = add("<< /Type /Pages /Kids [" +
+                   " ".join(f"{p} 0 R" for p in page_ids) +
+                   f"] /Count {len(page_ids)} >>")
+    catalog_id = add(f"<< /Type /Catalog /Pages {pages_id} 0 R >>")
+    out = bytearray(b"%PDF-1.4\n")
+    offsets = []
+    for i, body in enumerate(objs, 1):
+        body = body.replace(b"PAGES_ID",
+                            str(pages_id).encode())
+        offsets.append(len(out))
+        out += f"{i} 0 obj\n".encode() + body + b"\nendobj\n"
+    xref = len(out)
+    out += f"xref\n0 {len(objs) + 1}\n".encode()
+    out += b"0000000000 65535 f \n"
+    for off in offsets:
+        out += f"{off:010d} 00000 n \n".encode()
+    out += (f"trailer\n<< /Size {len(objs) + 1} /Root "
+            f"{catalog_id} 0 R >>\nstartxref\n{xref}\n%%EOF\n"
+            ).encode()
+    return bytes(out)
+
+def _gen_filename(title: str, ext: str) -> str:
+    name = re.sub(r"[^A-Za-z0-9]+", "-", title or "").strip("-")
+    return (name[:50] or "nexa-ai") + "." + ext
+
+@app.get("/gen/image")
+def gen_image(d: str = "", prompt: str = "", w: int = 1024,
+              h: int = 1024, dl: int = 0):
+    """Free photo generation (Pollinations flux, no key)."""
+    import urllib.request
+    from fastapi.responses import JSONResponse, Response
+    data = _gen_decode(d)
+    prompt = str(data.get("p") or prompt)[:300].strip()
+    seed = int(data.get("seed") or 42) % 1000000
+    if not prompt:
+        return JSONResponse({"error": "prompt chahiye"},
+                            status_code=400)
+    if re.search(r"\b(nude|naked|porn|sex|erotic|child|minor|"
+                 r"underage|rape|gore)\b", prompt, re.I):
+        return JSONResponse(
+            {"error": "Ye photo nahi ban sakti"}, status_code=400)
+    w = max(256, min(int(w or 1024), 1024))
+    h = max(256, min(int(h or 1024), 1024))
+    url = ("https://image.pollinations.ai/prompt/" +
+           urllib.parse.quote(prompt) +
+           f"?width={w}&height={h}&seed={seed}&model=flux"
+           "&nologo=true&referrer=nexa-search")
+    try:
+        req = urllib.request.Request(
+            url, headers={"User-Agent": "NexaSearch/1.0"})
+        with urllib.request.urlopen(req, timeout=25) as res:
+            ctype = res.headers.get("Content-Type", "")
+            raw = res.read(8_000_001)
+        if not ctype.startswith("image/") or len(raw) > 8_000_000 \
+                or len(raw) < 1000:
+            raise RuntimeError("image nahi aayi")
+    except Exception:
+        return JSONResponse(
+            {"error": "Photo abhi nahi ban payi, thodi der baad "
+                      "phir try karo"}, status_code=502)
+    disp = "attachment" if dl else "inline"
+    return Response(
+        content=raw, media_type=ctype.split(";")[0],
+        headers={"Content-Disposition":
+                 f'{disp}; filename="nexa-photo.jpg"',
+                 "Cache-Control": "public, max-age=86400"})
+
+@app.get("/gen/pdf")
+def gen_pdf(d: str = "", title: str = "NEXA AI Document",
+            text: str = ""):
+    from fastapi.responses import JSONResponse, Response
+    data = _gen_decode(d)
+    title = str(data.get("t") or title)[:120]
+    text = str(data.get("c") or text)[:12000]
+    if not text.strip():
+        return JSONResponse({"error": "content chahiye"},
+                            status_code=400)
+    return Response(
+        content=_gen_pdf_bytes(title, text),
+        media_type="application/pdf",
+        headers={"Content-Disposition": "attachment; filename=\"" +
+                 _gen_filename(title, "pdf") + "\"",
+                 "Cache-Control": "public, max-age=86400"})
+
+@app.get("/gen/xlsx")
+def gen_xlsx(d: str = "", title: str = "NEXA AI Table",
+             text: str = ""):
+    from fastapi.responses import JSONResponse, Response
+    data = _gen_decode(d)
+    title = str(data.get("t") or title)[:120]
+    text = str(data.get("c") or text)[:12000]
+    if not text.strip():
+        return JSONResponse({"error": "content chahiye"},
+                            status_code=400)
+    return Response(
+        content=_gen_xlsx_bytes(title, text),
+        media_type=("application/vnd.openxmlformats-officedocument"
+                    ".spreadsheetml.sheet"),
+        headers={"Content-Disposition": "attachment; filename=\"" +
+                 _gen_filename(title, "xlsx") + "\"",
+                 "Cache-Control": "public, max-age=86400"})
+
+@app.get("/gen/csv")
+def gen_csv(d: str = "", title: str = "NEXA AI Table",
+            text: str = ""):
+    import csv as _csv
+    import io as _io
+    from fastapi.responses import JSONResponse, Response
+    data = _gen_decode(d)
+    title = str(data.get("t") or title)[:120]
+    text = str(data.get("c") or text)[:12000]
+    if not text.strip():
+        return JSONResponse({"error": "content chahiye"},
+                            status_code=400)
+    buf = _io.StringIO()
+    _csv.writer(buf).writerows(_gen_rows(text))
+    return Response(
+        content=("\ufeff" + buf.getvalue()).encode("utf-8"),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": "attachment; filename=\"" +
+                 _gen_filename(title, "csv") + "\"",
+                 "Cache-Control": "public, max-age=86400"})
+
+
 @app.get("/ai")
 def ai_answer(q: str = Query(..., min_length=1), lang: str = "auto",
               context: str = "", model: str = "auto"):
@@ -9445,7 +9998,7 @@ def ai_answer(q: str = Query(..., min_length=1), lang: str = "auto",
     student = intent == "student"
     # 2) Cache: wahi sawal dobara = turant jawab. Follow-up ka
     # cache context ke saath, taaki dusre topic ka jawab na mile.
-    cache_key = (_ai_cache_key(q, lang) + "|gen11|" + intent
+    cache_key = (_ai_cache_key(q, lang) + "|gen12|" + intent
                  + "|" + model
                  + ("|" + str(abs(hash(conv_ctx)) % 999999)
                     if conv_ctx else ""))
@@ -9507,6 +10060,8 @@ def ai_answer(q: str = Query(..., min_length=1), lang: str = "auto",
         "education, how-to, comparison, translation, writing, "
         "coding basics, daily life. "
         + _CAPABILITIES
+        + (_GEN_PROMPT if _gen_detect(q) in
+           ("pdf", "excel", "csv") else "")
         + _UNDERSTAND
         + (_STUDENT_FORMAT if student else _AI_FORMATS[intent])
         + ("This is a FOLLOW-UP. Conversation so far:\n"
@@ -9641,13 +10196,15 @@ def ai_answer(q: str = Query(..., min_length=1), lang: str = "auto",
     if not answer:
         # AI slow/fail: index sources se jawab, khaali kabhi nahi
         return {"query": q,
-                "answer": _fallback_answer(q, top, lang),
+                "answer": _gen_append(
+                    _fallback_answer(q, top, lang), q, lang),
                 "sources": [{"title": r["title"], "url": r["url"]}
                             for r in top[:3]],
                 "fallback": True}
     shown = ([] if intent in ("writing", "code", "translate")
              else top if (student or live_kind)
              else _education_sources(search_q, top))
+    answer = _gen_append(answer, q, lang)
     result = {"query": q, "answer": answer,
               "sources": [{"title": r["title"], "url": r["url"]}
                           for r in shown[:3]]}
@@ -9683,7 +10240,7 @@ async def ai_stream(payload: dict):
     instant = _instant_answer(q, lang)
     intent = _ai_intent(q)
     student = intent == "student"
-    cache_key = (_ai_cache_key(q, lang) + "|gen11|" + intent
+    cache_key = (_ai_cache_key(q, lang) + "|gen12|" + intent
                  + "|" + model
                  + ("|" + str(abs(hash(conv_ctx)) % 999999)
                     if conv_ctx else ""))
@@ -9749,6 +10306,8 @@ async def ai_stream(payload: dict):
             "education, how-to, comparison, translation, writing, "
             "coding basics, daily life. "
             + _CAPABILITIES
+            + (_GEN_PROMPT if _gen_detect(q) in
+               ("pdf", "excel", "csv") else "")
             + _UNDERSTAND
             + (_STUDENT_FORMAT if student else _AI_FORMATS[intent])
             + ("This is a FOLLOW-UP. Conversation so far:\n"
@@ -9931,11 +10490,16 @@ async def ai_stream(payload: dict):
                                       if m != model]
                           if model in _eng else list(_eng))
                 engines = [_eng[m] for m in _order]
+                # PDF/Excel: link [NEXT] se pehle jodna hai, isliye
+                # jawab pehle poora jama karke ek saath bhejo
+                _gen_kind = _gen_detect(q)
                 for eng in engines:
                     try:
                         for piece in eng():
                             full += piece
-                            yield sse({"delta": piece})
+                            if _gen_kind not in ("pdf", "excel",
+                                                 "csv"):
+                                yield sse({"delta": piece})
                     except Exception:
                         pass
                     if len(full.strip()) >= 20:
@@ -9943,6 +10507,8 @@ async def ai_stream(payload: dict):
                     full = ""
                 if len(full.strip()) < 20:
                     full = _fallback_answer(q, top, lang)
+                if _gen_kind in ("pdf", "excel", "csv"):
+                    full = _gen_append(full, q, lang)
                     yield sse({"delta": full})
                 elif full.strip():
                     result = {"query": q, "answer": full.strip(),
@@ -9953,10 +10519,17 @@ async def ai_stream(payload: dict):
         except Exception:
             if not full.strip():
                 try:
-                    yield sse({"delta":
-                               _fallback_answer(q, top, lang)})
+                    full = _fallback_answer(q, top, lang)
+                    yield sse({"delta": full})
                 except Exception:
                     yield sse({"error": "AI unavailable"})
+        # PDF/Excel download link aakhri tukde me
+        try:
+            _section = _gen_section(full, q, lang)
+            if _section and full.strip():
+                yield sse({"delta": _section})
+        except Exception:
+            pass
         yield "data: [DONE]\n\n"
 
     return StreamingResponse(
