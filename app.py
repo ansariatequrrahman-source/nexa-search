@@ -827,6 +827,11 @@ def _build_bm25_fast() -> None:
 
 # Band (404/410/526 confirm) page - live/Redis se bhi na dikhein, dobara add na hon.
 _DEAD_URLS = {
+    'https://galactica.org/',
+    'https://inshot.com/youcut',
+    'https://www.avg.com/en-us/avg-cleaner',
+    'https://www.hindustantimes.com/india-news/weather-bee-its-finally-winter-but-mostly-for-northern-india-101797614800902.html',
+    'https://www.voicemod.net/voicemod-mobile',
     'https://altern.ai/ai/gpt-4o-mini',
     'https://app.baseten.co/apps/VqK2vYP/operator_views/pqvba2q',
     'https://archie.8base.com/',
@@ -2946,7 +2951,7 @@ _EXTRA_SITES = {
               ("Anghami", "https://www.anghami.com/", "Anghami - Arabic aur international music app.")],
     "video_editing": [("PowerDirector", "https://www.cyberlink.com/products/powerdirector-video-editing-software/", "PowerDirector - video editing app mobile aur PC."),
                       ("Alight Motion", "https://alightcreative.com/", "Alight Motion - animation aur video editing app."),
-                      ("YouCut", "https://inshot.com/youcut", "YouCut - free video editor bina watermark.")],
+                      ("YouCut", "https://play.google.com/store/apps/details?id=com.camerasideas.trimmer", "YouCut - free video editor bina watermark.")],
     "study": [("BYJU'S", "https://byjus.com/", "BYJUS - online padhai school aur exam ke liye."),
               ("Doubtnut", "https://www.doubtnut.com/", "Doubtnut - maths science sawal ka jawab photo se."),
               ("Toppr", "https://www.toppr.com/", "Toppr - board aur JEE NEET padhai app.")],
@@ -2993,7 +2998,7 @@ _EXTRA_SITES = {
     "subtitle": [("Subtitle Edit", "https://www.nikse.dk/subtitleedit", "Subtitle Edit - subtitle banana aur theek karna."),
                  ("Opensubtitles", "https://www.opensubtitles.org/", "OpenSubtitles - film subtitle download."),
                  ("SubDL", "https://subdl.com/", "SubDL - subtitle download website.")],
-    "voice_changer": [("VoiceMod Mobile", "https://www.voicemod.net/voicemod-mobile", "Voicemod Mobile - awaz badalna phone par."),
+    "voice_changer": [("VoiceMod Mobile", "https://www.voicemod.net/en/mobile-app/", "Voicemod Mobile - awaz badalna phone par."),
                       ("BVoice", "https://bvoice.app/", "BVoice - voice changer app."),
                       ("Resemble AI", "https://www.resemble.ai/", "Resemble - AI voice banana.")],
     "bg_remover": [("Adobe Express Background Remover", "https://www.adobe.com/express/feature/image/remove-background", "Adobe Express - background hatana free online."),
@@ -3009,7 +3014,7 @@ _EXTRA_SITES = {
                  ("Apex Launcher", "https://apexlauncher.com/", "Apex Launcher - Android customize launcher."),
                  ("Hyperion Launcher", "https://hyperionlauncher.com/", "Hyperion - saaf Android launcher.")],
     "cleaner": [("SD Maid", "https://sdmaid.darken.eu/", "SD Maid - phone saaf karne wala mashhoor app."),
-                ("AVG Cleaner", "https://www.avg.com/en-us/avg-cleaner", "AVG Cleaner - junk saaf aur storage khali."),
+                ("AVG Cleaner", "https://play.google.com/store/apps/details?id=com.avg.cleaner", "AVG Cleaner - junk saaf aur storage khali."),
                 ("Avast Cleanup", "https://www.avast.com/cleanup", "Avast Cleanup - phone cleaner app.")],
     "shopping": [("Nykaa", "https://www.nykaa.com/", "Nykaa - beauty aur fashion shopping India."),
                  ("Croma", "https://www.croma.com/", "Croma - electronics aur mobile shopping."),
@@ -4316,6 +4321,8 @@ def _apply_recommend(results: list, brain: dict, limit: int) -> list:
     _pre = [(_host_path(r["url"]), r["url"].rstrip("/"))
             for r in results]
     for idx, (title, url, snippet) in enumerate(sites[:max(10, limit)]):
+        if url in _DEAD_URLS:
+            continue
         host, _path = _host_path(url)
         # Match ki tarteeb: exact URL > host+path > sirf host
         # (google.com/chrome par chrome webstore wala page na lage)
