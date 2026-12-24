@@ -9056,7 +9056,12 @@ _CAPABILITIES = (
     "andaza - photo se gold/silver pakka confirm nahi hota, "
     "asli test suggest karna), plant & animal recognition, "
     "document/writing padh kar samjhana (OCR), antique/purani "
-    "cheez ki pehchaan. "
+    "cheez ki pehchaan, image recognition, text recognition "
+    "(naam/number/details padhna), visual search (photo se "
+    "product/object ke keywords bana kar NEXA SEARCH ke similar "
+    "results/links dena - ye asal Google Lens jaisi image-match "
+    "nahi hai), document/bill analysis, aur photo me barcode/"
+    "QR code decode karna. "
     "Also: Islamic, "
     "electrical, India, health basics, phone/tech, jobs/money, "
     "study/English, travel and daily-life help. "
@@ -10068,6 +10073,110 @@ def movie(q: str = Query(..., min_length=1)):
     return JSONResponse(result, headers=_movie_headers)
 
 
+
+def _decode_barcodes(image_b64: str, mime: str) -> list:
+    """Photo me QR/barcode asal decode (zxing-cpp + Pillow).
+    Fail ho to khaali list - vision jawab phir bhi chalega."""
+    if mime == "application/pdf":
+        return []
+    try:
+        import base64 as _b64
+        import io as _io
+        from PIL import Image as _PILImage
+        import zxingcpp as _zx
+        raw = _b64.b64decode(image_b64, validate=False)
+        if len(raw) > 8_000_000:
+            return []
+        img = _PILImage.open(_io.BytesIO(raw))
+        if img.width * img.height > 40_000_000:
+            return []
+        img = img.convert("L")
+        img.thumbnail((2000, 2000))
+        out, seen = [], set()
+        for code in _zx.read_barcodes(img)[:5]:
+            text = str(getattr(code, "text", "") or "").strip()[:500]
+            fmt = str(getattr(code, "format", "") or "Barcode")
+            if text and text not in seen:
+                seen.add(text)
+                out.append({"format": fmt, "text": text})
+        return out
+    except Exception:
+        return []
+
+
+def _photo_answer_finish(ans: str, question: str, codes: list):
+    """Visual-search marker strip karke own-index results jodo,
+    decoded QR/barcode section jodo. Current APK sirf answer
+    text dikhata hai, isliye links jawab ke andar hi jate hain;
+    saath me structured fields bhi return hote hain."""
+    import re as _re
+    visual = {"query": "", "results": []}
+    m = _re.search(r"(?im)^\s*VISUAL_SEARCH_QUERY\s*:\s*(.+?)\s*$", ans)
+    if m:
+        visual["query"] = m.group(1).strip()[:120]
+        ans = (ans[:m.start()] + ans[m.end():]).strip()
+    # Personal number/document ID search me kabhi nahi
+    if _re.search(r"\d{7,}", visual["query"].replace(" ", "")):
+        visual["query"] = ""
+    ql = question.lower()
+    want = bool(_re.search(
+        r"visual search|similar|dhoond|dhund|search karo|online|"
+        r"kharid|buy|price|daam|keemat|kahan milega|link do|"
+        r"product.*(?:milega|search)|same.*(?:chahiye|milega)", ql))
+    barcode_num = ""
+    for c in codes:
+        if _re.fullmatch(r"\d{8,14}", c["text"].strip()):
+            barcode_num = c["text"].strip()
+            break
+    search_q = visual["query"] if want else ""
+    if not search_q and barcode_num and want:
+        search_q = barcode_num + " product"
+    if search_q:
+        try:
+            res = search(q=search_q, limit=5)
+            seen = set()
+            for r in res.get("results", []):
+                url = str(r.get("url", ""))
+                if not url.startswith("http") or url in seen:
+                    continue
+                seen.add(url)
+                visual["results"].append({
+                    "title": str(r.get("title", ""))[:120],
+                    "url": url, "own": bool(r.get("own", True))})
+                if len(visual["results"]) >= 5:
+                    break
+        except Exception:
+            pass
+        visual["query"] = search_q
+    # Language ke hisab se heading
+    if _re.search(r"[\u0900-\u097F]", question):
+        h_code, h_vis = "स्कैन किया गया कोड:", "फोटो से खोज के परिणाम:"
+        warn = "लिंक/पेमेंट से पहले नाम और वेबसाइट जरूर जांचें।"
+    elif _re.search(r"[\u0600-\u06FF]", question):
+        h_code, h_vis = "الكود الممسوح:", "نتائج البحث بالصورة:"
+        warn = "تحقق من الاسم والموقع قبل فتح الرابط أو الدفع."
+    elif _re.search(r"\b(kya|hai|karo|batao|dhoond|milega|chahiye)\b", ql):
+        h_code, h_vis = "Scan kiya gaya code:", "Photo se search results:"
+        warn = "Link kholne/payment se pehle naam aur website zaroor check karo."
+    else:
+        h_code, h_vis = "Scanned code:", "Visual search results:"
+        warn = "Check the name and website before opening a link or paying."
+    if codes:
+        lines = ["", h_code]
+        for c in codes:
+            lines.append("- " + c["format"] + ": " + c["text"])
+        if any(_re.search(r"https?://|upi:|paytm|phonepe|gpay",
+                           c["text"], _re.I) for c in codes):
+            lines.append(warn)
+        ans = ans.rstrip() + "\n" + "\n".join(lines)
+    if visual["results"]:
+        lines = ["", h_vis + " (" + visual["query"] + ")"]
+        for i, r in enumerate(visual["results"], 1):
+            lines.append(str(i) + ". " + r["title"] + "\n   " + r["url"])
+        ans = ans.rstrip() + "\n" + "\n".join(lines)
+    return ans, visual
+
+
 @app.post("/ai-image")
 async def ai_image(payload: dict):
     """Photo + sawal: Groq vision + Gemini vision race, jo pehle."""
@@ -10121,6 +10230,29 @@ async def ai_image(payload: dict):
               "zamana/era ka andaza, material, banawat ki nishaniyan; "
               "keemat pakki mat bolo, asli pehchaan ke liye expert/"
               "appraiser se verify suggest karo. "
+              "(7) Image Recognition - poori photo me kya hai, "
+              "scene, cheezein, rang aur khaas details batao. "
+              "(8) OCR / Text Recognition - paper, board, label, "
+              "screenshot par likha har naam, number, date, amount "
+              "aur detail bilkul jaisa likha hai waisa padho; pehle "
+              "exact text, phir simple matlab. Number ke digit "
+              "dhyaan se, guess kabhi nahi; saaf na ho to "
+              "[saaf nahi]. "
+              "(9) Visual Search - user photo wala samaan online "
+              "dhoondhna/kharidna/price/similar chahe to product/"
+              "object ke sahi keywords (brand+model+type, label "
+              "dikhe tab) pehchano; server un keywords se NEXA "
+              "SEARCH results jodega. Ye Google Lens jaisi exact "
+              "image-match nahi hai, aisa dawa mat karo. "
+              "(10) Document Analysis - bill, receipt, paper, "
+              "notice, form: type, naam, date, amount, total, tax, "
+              "due date jaise points alag-alag, phir simple matlab "
+              "aur koi galti/zyada charge dikhe to batao. "
+              "(11) Barcode & QR Recognition - photo me barcode/"
+              "QR ho to server use asal decode karke jawab ke neeche "
+              "jodega; tum sirf batao code dikh raha hai, uske "
+              "andar ka text/number guess/invent kabhi mat karo. "
+              "Payment QR par naam check karne ki chetaavni do. "
               "Har pehchaan me confidence saaf rakho: pakka dikhe to "
               "pakka bolo, andaza ho to 'lagta hai/andaza' bolo. "
               "Photo dhundli ho to bolo aur saaf photo maango. "
@@ -10133,6 +10265,16 @@ async def ai_image(payload: dict):
               "Roman Hindi me -> Roman Hindi. "
               "If the image is a textbook/book page or homework question, "
               + _STUDENT_FORMAT)
+    codes = _decode_barcodes(image_b64, mime)
+    if re.search(r"visual search|similar|dhoond|dhund|search karo|"
+                 r"online|kharid|buy|price|daam|keemat|kahan milega|"
+                 r"link do|same.*(?:chahiye|milega)",
+                 question.lower()):
+        prompt += (" Aakhir me ek alag line me sirf ye likho: "
+                   "VISUAL_SEARCH_QUERY: <product/object ke English "
+                   "search keywords, brand+model+type, zyada se zyada "
+                   "8 words>. Is line me kisi insaan ka naam, phone, "
+                   "document number ya personal detail kabhi mat likho.")
     def call_gemini():
         body = json.dumps({
             "contents": [{"parts": [
@@ -10183,7 +10325,10 @@ async def ai_image(payload: dict):
                 try:
                     ans = f.result()
                     if ans:
-                        return {"answer": ans}
+                        ans, visual = _photo_answer_finish(
+                            ans, question, codes)
+                        return {"answer": ans, "codes": codes,
+                                "visual_search": visual}
                 except Exception as e:
                     detail = ""
                     try: detail = e.read().decode()[:180]
