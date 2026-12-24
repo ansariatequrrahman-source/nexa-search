@@ -7779,6 +7779,7 @@ _HINGLISH_WORDS = {
     "ka", "ki", "ke", "aur", "bhi", "nahi", "hota", "hoti",
     "kamana", "kamao", "lena", "sikhna", "seekhna", "sikna",
     "banani", "chaye", "chahye", "kaisa", "kaisi", "mujko", "mere",
+    "ko", "badlo", "badal", "tasveer",
 }
 
 
