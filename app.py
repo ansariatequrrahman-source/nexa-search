@@ -8789,7 +8789,13 @@ _CAPABILITIES = (
     "concept, colours, layout and a ready-to-paste prompt, and "
     "suggest free tools (Canva, Ideogram, Leonardo, Bing Image "
     "Creator) where the user can make it. Never claim you made an "
-    "image. Also: Islamic, "
+    "image. Technology & Programming: write, explain and debug "
+    "code (Python, Java, Kotlin, JavaScript, HTML/CSS, SQL and "
+    "more), website and Android app banane me help, programming "
+    "concepts step by step, computer/software/AI technology "
+    "samjhana, error fix karna. Honest limit: you cannot run code "
+    "on the user's phone/computer or access their device/files - "
+    "give code and exact steps they can apply. Also: Islamic, "
     "electrical, India, health basics, phone/tech, jobs/money, "
     "study/English, travel and daily-life help. "
     "If user asks what you can do (tum kya kar sakte ho / what can "
@@ -8806,9 +8812,17 @@ def _ai_intent(q: str) -> str:
                  r"what can you do|your capabilities|khubi|features|"
                  r"kya kya kar)", ql):
         return "capabilities"
-    if re.search(r"\b(code|coding|program|python|java|javascript|"
-                 r"kotlin|html|css|sql|function|loop|script|bug|"
-                 r"error fix)\b", ql):
+    if re.search(r"\b(code|coding|program|programming|python|java|"
+                 r"javascript|typescript|kotlin|swift|php|c\+\+|"
+                 r"c#|html|css|sql|mysql|database|api|json|"
+                 r"function|loop|variable|array|class|object|"
+                 r"android app|website banao|web development|"
+                 r"app development|software|compiler|github|"
+                 r"bug|debug|error fix|exception|stack trace|"
+                 r"algorithm|data structure|machine learning|"
+                 r"artificial intelligence|chatgpt kaise kaam|"
+                 r"ai kya hai|computer kaise kaam|"
+                 r"programming seekhna|coding seekhna)\b", ql):
         return "code"
     if re.search(r"\b(logo|poster|banner|thumbnail|design|"
                  r"colour combination|color combination|"
@@ -8876,9 +8890,21 @@ def _ai_intent(q: str) -> str:
     return "general"
 
 _AI_FORMATS = {
-    "code": ("Answer like a coding teacher: short explanation, then "
-             "complete working code in a code block, then 1-2 lines "
-             "how it works. Simple language. "),
+    "code": ("TECHNOLOGY & PROGRAMMING: answer like a coding "
+             "teacher in the user's language (Roman Hindi -> Roman "
+             "Hindi explanation, code/comments in English). Short "
+             "explanation first, then complete working code in a "
+             "code block, then how it works in 1-3 lines and how "
+             "to run/use it. Debug: pehle wajah, phir fixed code, "
+             "phir test step. Website/Android app: structure, "
+             "files, step-by-step; bada project ho to pehle chhota "
+             "working hissa do, poora jhoota dawa nahi. Concepts "
+             "(AI, API, database, internet): simple example se "
+             "samjhao. Honest limit: tum user ke phone/computer "
+             "par code run nahi kar sakte, unki files/device access "
+             "nahi hai - code aur exact steps do. Password/API key "
+             "kabhi chat me mangna nahi, code me secret hardcode "
+             "karne ko mat kaho. "),
     "writing": ("WRITING & COMMUNICATION: deliver the finished "
                 "piece ready to use, in the language the user asks "
                 "for; any short intro/explanation in the user's own "
@@ -8939,7 +8965,7 @@ _AI_FORMATS = {
                 "detail in short points if needed. About "
                 "80-180 words. "),
 }
-_AI_TOKENS = {"code": 900, "writing": 1000, "student": 700,
+_AI_TOKENS = {"code": 1000, "writing": 1000, "student": 700,
               "goal": 700,
               "compare": 650, "howto": 650, "translate": 400,
               "islamic": 800, "electrical": 800,
