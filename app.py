@@ -10138,7 +10138,8 @@ def _photo_answer_finish(ans: str, question: str, codes: list):
             toks = [t for t in _re.findall(r"[a-z0-9]+", query.lower())
                     if len(t) >= 3 and not t.isdigit()
                     and t not in ("buy", "price", "online", "india",
-                                  "product", "best", "the", "for")]
+                                  "product", "best", "the", "for",
+                                  "pro", "max", "plus", "mini", "new")]
             got = []
             try:
                 res = search(q=query, limit=10)
@@ -10147,10 +10148,11 @@ def _photo_answer_finish(ans: str, question: str, codes: list):
             for r in res.get("results", []):
                 url = str(r.get("url", ""))
                 title = str(r.get("title", ""))
-                hay = (title + " " + url).lower()
+                hay_toks = set(_re.findall(
+                    r"[a-z0-9]+", (title + " " + url).lower()))
                 if not url.startswith("http"):
                     continue
-                if toks and not any(t in hay for t in toks):
+                if toks and not any(t in hay_toks for t in toks):
                     continue
                 got.append({"title": title[:120], "url": url,
                             "own": bool(r.get("own", True))})
