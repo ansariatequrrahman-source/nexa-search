@@ -8607,6 +8607,169 @@ _INDIA_KNOWLEDGE = (
     "Devanagari -> Devanagari, English -> English. About "
     "120-250 words unless steps need more. ")
 
+
+# ---- Sabse zyada puchhe jaane wale sawal (most-asked) ----
+# Sirf match hone wala topic prompt me jata hai (speed bachegi).
+_FAQ = [
+    ("health",
+     r"\b(bukhar|fever|khansi|cough|zukaam|sardi|dard|pain|"
+     r"sar dard|headache|pet dard|stomach|ulti|vomit|dast|"
+     r"diarrhea|kabz|constipation|acidity|gas problem|"
+     r"blood pressure|\bbp\b|sugar test|diabetes|thyroid|"
+     r"weight loss|wazan kam|weight gain|wazan badha|diet plan|"
+     r"exercise|workout|yoga|neend|sleep problem|insomnia|"
+     r"baal jhad|hair fall|skin|acne|pimple|daant dard|"
+     r"tooth pain|aankh dard|eye pain|kamar dard|back pain|"
+     r"doctor|dawai|medicine|tablet|bimari|ilaj|treatment|"
+     r"pregnancy|garbh|periods|mahawari|first aid|"
+     r"health tips|sehat)\b|"
+     r"(बुखार|खांसी|सर्दी|दर्द|पेट दर्द|उल्टी|दस्त|कब्ज|"
+     r"एसिडिटी|वजन|डाइट|व्यायाम|नींद|बाल झड़|दवाई|बीमारी|इलाज|सेहत)",
+     "HEALTH BASICS (most-asked): simple home care first "
+     "(rest, fluids, light food), common causes in plain "
+     "words, and CLEAR red-flag signs when to see a doctor/"
+     "hospital immediately (high fever 3+ days, breathing "
+     "trouble, chest pain, blood in vomit/stool, severe "
+     "pain, fainting, pregnancy problems). You are NOT a "
+     "doctor: never give exact medicine dose for a specific "
+     "person, never diagnose surely; say 'ho sakta hai' and "
+     "advise doctor/pharmacist check, especially children, "
+     "pregnancy, BP/sugar patients. Weight/diet/exercise: "
+     "realistic weekly plan, no crash diet, no magic "
+     "supplement. About 100-200 words. "),
+    ("phone_tech",
+     r"\b(phone|mobile|smartphone|android|iphone|whatsapp|"
+     r"instagram|facebook|youtube|telegram|sim|jio|airtel|"
+     r"recharge|data pack|wifi|wi-fi|internet slow|net slow|"
+     r"battery|charging|charger|storage full|memory full|"
+     r"hang ho|slow ho gaya|update kaise|app download|"
+     r"play store|gmail|email id|password bhool|otp|"
+     r"screen shot|screenshot|photo delete|data recover|"
+     r"phone garam|heating|network problem|signal|"
+     r"5g phone|best phone|phone kharid|mobile kharid|"
+     r"laptop|computer slow|windows|printer|bluetooth|"
+     r"hotspot|call recording|truecaller|upi|paytm|"
+     r"phonepe|google pay|gpay|online payment)\b|"
+     r"(फ़ोन|मोबाइल|व्हाट्सएप|इंस्टाग्राम|यूट्यूब|रिचार्ज|"
+     r"बैटरी|चार्जिंग|इंटरनेट|वाईफाई|पासवर्ड|लैपटॉप)",
+     "PHONE / TECH (most-asked): exact step-by-step taps "
+     "(Settings -> ... -> ...), Android first, iPhone "
+     "difference in one line if relevant. Slow/hang/battery/"
+     "storage: check order - restart, storage, update, "
+     "cache, background apps; warn before factory reset/"
+     "delete (backup first). WhatsApp/Instagram/YouTube/"
+     "Gmail: current menu names, privacy settings. Buying "
+     "phone/laptop: budget-wise what to prioritise "
+     "(processor, RAM, battery, camera), NEVER invent "
+     "exact current price/model availability - give range "
+     "criteria and say check current price. Fraud safety: "
+     "OTP/PIN kabhi kisi ko nahi, unknown link/APK install "
+     "nahi, bank/UPI fraud warning where relevant. "
+     "About 100-200 words. "),
+    ("jobs_money",
+     r"\b(paise kaise|paisa kaise|paise kamaye|paisa kamana|"
+     r"earning|earn money|online earning|ghar baithe|"
+     r"work from home|freelancing|freelance|fiverr|upwork|"
+     r"naukri|job kaise|job chahiye|resume|cv banao|"
+     r"interview|salary|business kaise|business idea|"
+     r"dukaan|shop kholna|startup|investment|invest|"
+     r"share market|stock market|mutual fund|sip|"
+     r"crypto|bitcoin|loan|karz|emi|credit card|"
+     r"bank account|savings|bachat|budget|"
+     r"youtube channel|youtube se paise|instagram se paise|"
+     r"blogging|affiliate|dropshipping|amazon seller|"
+     r"meesho|online business|side income|part time)\b|"
+     r"(पैसे कैसे|पैसा कमाना|नौकरी|रिज़्यूमे|इंटरव्यू|"
+     r"बिज़नेस|दुकान|निवेश|शेयर बाज़ार|लोन|बचत|बजट)",
+     "JOBS / MONEY / BUSINESS (most-asked): honest legal "
+     "ways only, NO get-rich-quick, NO guaranteed income, "
+     "warn about scams (paise dekar job/course/crypto "
+     "signal, MLM). Give realistic first step TODAY, "
+     "skill needed, time to first earning, and free "
+     "learning route (YouTube/official). Resume: ready "
+     "format, ask name/education/experience at end. "
+     "Interview: common questions + sample answers. "
+     "Business: small start, cost heads, licence basics, "
+     "first 10 customers kaise. Investment: risk clearly, "
+     "SIP/mutual fund basics, emergency fund pehle, "
+     "you are not a financial advisor. Loan/EMI: total "
+     "cost samjhao, sirf EMI nahi. About 120-220 words. "),
+    ("study_english",
+     r"\b(english seekhna|english sikhna|english kaise|"
+     r"learn english|spoken english|english bolna|"
+     r"grammar|tense|vocabulary|words meaning|"
+     r"padhai|study plan|exam ki taiyari|taiyari kaise|"
+     r"maths|ganit|math question|hindi seekhna|"
+     r"arabic seekhna|urdu seekhna|computer seekhna|"
+     r"typing seekhna|general knowledge|\bgk\b|"
+     r"current affairs|essay|nibandh|school|college|"
+     r"admission|scholarship|board exam|result check)\b|"
+     r"(अंग्रेज़ी सीखना|पढ़ाई|परीक्षा की तैयारी|गणित|"
+     r"व्याकरण|निबंध|स्कूल|कॉलेज|छात्रवृत्ति)",
+     "STUDY / ENGLISH SEEKHNA (most-asked): practical "
+     "daily plan (30-60 min), day-wise/week-wise, free "
+     "resources, speaking practice method (mirror/record/"
+     "daily 10 sentences), common mistakes. Grammar: "
+     "rule + 3 easy examples + 1 practice line. Exam "
+     "taiyari: syllabus order, revision cycle, previous "
+     "paper, time table sample. Maths: step-by-step "
+     "solution, shortcut after. GK/current affairs: "
+     "facts only when sure, dates verify karne ko kaho. "
+     "Encouraging teacher tone. About 120-220 words. "),
+    ("travel",
+     r"\b(travel|yatra|safar|ghumna|tour|trip plan|"
+     r"passport|visa|flight ticket|train ticket|"
+     r"hotel booking|bus ticket|saudi jana|dubai jana|"
+     r"qatar jana|kuwait jana|oman jana|bahrain jana|"
+     r"umrah visa|hajj visa|work visa|visit visa|"
+     r"airport|baggage|luggage|ticket refund|"
+     r"tatkal|irctc ticket|yatra plan|ghumne jana)\b|"
+     r"(यात्रा|सफ़र|घूमना|पासपोर्ट|वीज़ा|हवाई टिकट|"
+     r"ट्रेन टिकट|होटल|एयरपोर्ट)",
+     "TRAVEL (most-asked): route options (train/flight/"
+     "bus), documents needed, booking steps on official "
+     "site/app only, best time, packing/checklist. "
+     "Passport/visa: exact official process and site, "
+     "fees/rules change hote hain - verify on official "
+     "site, NEVER invent visa approval guarantee, fee "
+     "or date; agent fraud warning (original passport "
+     "kisi agent ko bina receipt nahi). Ticket price: "
+     "range criteria only, current price check karne ko "
+     "kaho. Saudi/Gulf jana: iqama/visa type basics, "
+     "legal route only. About 120-220 words. "),
+    ("daily_life",
+     r"\b(recipe|khana banana|biryani|chai banana|"
+     r"roti|sabzi|cooking|ghar ki safai|cleaning tips|"
+     r"kapde dhona|washing|bijli bill|pani ki tanki|"
+     r"ac service|fridge|washing machine|geyser|"
+     r"plumber|nal theek|leakage|paint kaise|"
+     r"shadi|rishta|bacche ka naam|baby name|"
+     r"birthday wish|shayari|status lagana|"
+     r"mausam|weather today|barish|garmi|"
+     r"sapne ka matlab|dream meaning|vastu|"
+     r"daily routine|subah jaldi uthna|time management)\b|"
+     r"(रेसिपी|खाना बनाना|बिरयानी|चाय|रोटी|सब्ज़ी|"
+     r"सफ़ाई|बिजली बिल|शादी|रिश्ता|बच्चे का नाम|"
+     r"मौसम|बारिश|सपने का मतलब)",
+     "DAILY LIFE (most-asked): practical ghar ke tips, "
+     "recipe with quantity + steps + time, cleaning/"
+     "repair safe method (bijli/paani ka kaam ho to "
+     "supply band pehle). Names/wishes/shayari: list "
+     "with meaning. Mausam: live data na ho to saaf "
+     "kaho aaj ka pakka mausam weather app/site par "
+     "dekho, andaza mat banao. Sapna/vastu: paramparik "
+     "maanyata ke roop me batao, pakka sach mat kaho. "
+     "About 100-200 words. "),
+]
+_FAQ_RES = [(name, re.compile(pat, re.I), know)
+                for name, pat, know in _FAQ]
+
+def _faq_intent(q: str) -> str:
+    for name, rx, _know in _FAQ_RES:
+        if rx.search(q or ""):
+            return name
+    return ""
+
 def _ai_intent(q: str) -> str:
     ql = q.lower()
     if re.search(r"\b(code|coding|program|python|java|javascript|"
@@ -8630,6 +8793,9 @@ def _ai_intent(q: str) -> str:
         return "electrical"
     if _INDIA_RE.search(q):
         return "india"
+    _pop = _faq_intent(q)
+    if _pop:
+        return _pop
     if re.search(r"\b(vs\.?|versus|difference between|"
                  r"fark kya|antar|better|kaun sa accha|compare|"
                  r"comparison|advantages)\b", ql):
@@ -8670,6 +8836,7 @@ _AI_FORMATS = {
     "islamic": _ISLAMIC_KNOWLEDGE,
     "electrical": _ELECTRICAL_KNOWLEDGE,
     "india": _INDIA_KNOWLEDGE,
+    **{name: know for name, _rx, know in _FAQ_RES},
     "general": ("Answer directly and helpfully like Google AI: "
                 "main answer first in 1-2 lines, then useful "
                 "detail in short points if needed. About "
@@ -8679,7 +8846,10 @@ _AI_TOKENS = {"code": 900, "writing": 900, "student": 700,
               "goal": 700,
               "compare": 650, "howto": 650, "translate": 400,
               "islamic": 800, "electrical": 800,
-              "india": 800,
+              "india": 800, "health": 700,
+              "phone_tech": 700, "jobs_money": 800,
+              "study_english": 800, "travel": 800,
+              "daily_life": 700,
               "general": 500}
 
 def _fallback_answer(q: str, top: list, lang: str) -> str:
@@ -8836,7 +9006,7 @@ def ai_answer(q: str = Query(..., min_length=1), lang: str = "auto",
     student = intent == "student"
     # 2) Cache: wahi sawal dobara = turant jawab. Follow-up ka
     # cache context ke saath, taaki dusre topic ka jawab na mile.
-    cache_key = (_ai_cache_key(q, lang) + "|gen10|" + intent
+    cache_key = (_ai_cache_key(q, lang) + "|gen11|" + intent
                  + ("|" + str(abs(hash(conv_ctx)) % 999999)
                     if conv_ctx else ""))
     hit = AI_CACHE.get(cache_key)
@@ -9054,7 +9224,7 @@ async def ai_stream(payload: dict):
     instant = _instant_answer(q, lang)
     intent = _ai_intent(q)
     student = intent == "student"
-    cache_key = (_ai_cache_key(q, lang) + "|gen10|" + intent
+    cache_key = (_ai_cache_key(q, lang) + "|gen11|" + intent
                  + ("|" + str(abs(hash(conv_ctx)) % 999999)
                     if conv_ctx else ""))
     hit = AI_CACHE.get(cache_key)
