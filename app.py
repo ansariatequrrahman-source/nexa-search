@@ -8770,8 +8770,27 @@ def _faq_intent(q: str) -> str:
             return name
     return ""
 
+
+_CAPABILITIES = (
+    "NEXA AI CAPABILITIES: answer questions and explain complicated "
+    "topics in simple language; help with science, technology, "
+    "history, business and general knowledge; teach new skills "
+    "step by step; research topics and give reliable sources when "
+    "available (name the source, never invent one). Also: Islamic, "
+    "electrical, India, health basics, phone/tech, jobs/money, "
+    "study/English, travel and daily-life help. "
+    "If user asks what you can do (tum kya kar sakte ho / what can "
+    "you do / apni khubi batao), list these capabilities in clear "
+    "short points in the user's language with 2-3 example questions "
+    "they can ask. Never claim abilities you do not have (no phone "
+    "control, no live camera, no payments). ")
+
 def _ai_intent(q: str) -> str:
     ql = q.lower()
+    if re.search(r"(tum|aap|nexa ai|you).{0,20}(kya kar sakte|kya kar sakta|"
+                 r"what can you do|your capabilities|khubi|features|"
+                 r"kya kya kar)", ql):
+        return "capabilities"
     if re.search(r"\b(code|coding|program|python|java|javascript|"
                  r"kotlin|html|css|sql|function|loop|script|bug|"
                  r"error fix)\b", ql):
@@ -8837,6 +8856,7 @@ _AI_FORMATS = {
     "electrical": _ELECTRICAL_KNOWLEDGE,
     "india": _INDIA_KNOWLEDGE,
     **{name: know for name, _rx, know in _FAQ_RES},
+    "capabilities": _CAPABILITIES,
     "general": ("Answer directly and helpfully like Google AI: "
                 "main answer first in 1-2 lines, then useful "
                 "detail in short points if needed. About "
@@ -8850,7 +8870,7 @@ _AI_TOKENS = {"code": 900, "writing": 900, "student": 700,
               "phone_tech": 700, "jobs_money": 800,
               "study_english": 800, "travel": 800,
               "daily_life": 700,
-              "general": 500}
+              "capabilities": 600, "general": 500}
 
 def _fallback_answer(q: str, top: list, lang: str) -> str:
     """AI service slow/fail ho to index ke sources se jawab,
@@ -9069,6 +9089,7 @@ def ai_answer(q: str = Query(..., min_length=1), lang: str = "auto",
         "answer every kind of question - general knowledge, "
         "education, how-to, comparison, translation, writing, "
         "coding basics, daily life. "
+        + _CAPABILITIES
         + _UNDERSTAND
         + (_STUDENT_FORMAT if student else _AI_FORMATS[intent])
         + ("This is a FOLLOW-UP. Conversation so far:\n"
@@ -9310,6 +9331,7 @@ async def ai_stream(payload: dict):
             "answer every kind of question - general knowledge, "
             "education, how-to, comparison, translation, writing, "
             "coding basics, daily life. "
+            + _CAPABILITIES
             + _UNDERSTAND
             + (_STUDENT_FORMAT if student else _AI_FORMATS[intent])
             + ("This is a FOLLOW-UP. Conversation so far:\n"
