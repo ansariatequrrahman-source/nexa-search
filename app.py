@@ -3347,6 +3347,19 @@ _RECOMMEND += [
       ("SeekersGuidance", "https://seekersguidance.org/", "SeekersGuidance - Islamic course aur sawal jawab."),
       ("MyIslam", "https://myislam.org/", "MyIslam - dua aur Islamic jaankari."),
       ("IslamicFinder", "https://www.islamicfinder.org/", "IslamicFinder - namaz time Quran dua.")]),
+    ("electrical_knowledge", "bijli ka kaam",
+     ["bijli ka kaam", "electrician course", "electrical wiring",
+      "motor wiring", "house wiring", "bijli seekhna",
+      "electrical engineering", "wire size chart"],
+     ["bijli ka kaam seekhna", "electrical wiring"],
+     "electrical wiring motor electrician formula safety",
+     [("Electrical Technology", "https://www.electricaltechnology.org/", "Electrical Technology - wiring motor formula seekhna."),
+      ("Electrical4U", "https://www.electrical4u.com/", "Electrical4U - electrical engineering jankari."),
+      ("All About Circuits", "https://www.allaboutcircuits.com/", "All About Circuits - circuit seekhna free."),
+      ("Electronics Tutorials", "https://www.electronics-tutorials.ws/", "Electronics Tutorials - basic se advance."),
+      ("Engineering ToolBox", "https://www.engineeringtoolbox.com/", "Engineering ToolBox - formula aur chart."),
+      ("Schneider Electric", "https://www.se.com/", "Schneider Electric - MCB switchgear jankari."),
+      ("Havells", "https://havells.com/", "Havells - wire switch MCB India.")]),
     ("prayer_app", "namaz app",
      ["namaz app", "prayer app", "azaan app", "namaz time app",
       "salah app"],
@@ -8488,6 +8501,53 @@ _ISLAMIC_KNOWLEDGE = (
     "question -> Roman Hindi answer). About 120-250 words "
     "unless a full dua/method needs more. ")
 
+_ELECTRICAL_RE = re.compile(
+    r"\b(electrician|electrical|electric|wiring|wire|motor|"
+    r"generator|inverter|transformer|voltage|current|ampere|"
+    r"watt|kilowatt|\bkwh\b|unit bijli|bijli|mcb|rccb|elcb|"
+    r"fuse|switchboard|socket|plug|earthing|grounding|phase|"
+    r"neutral|three phase|single phase|star delta|contactor|"
+    r"relay|capacitor|resistor|circuit|short circuit|overload|"
+    r"multimeter|clamp meter|megger|insulation|conduit|cable size|"
+    r"load calculation|power factor|ohm|resistance|induction motor|"
+    r"starter|dolly starter|vfd|servo|plc|panel board|db box|"
+    r"distribution board|house wiring|fan regulator|ceiling fan|"
+    r"tubelight|led bulb|battery|ups|solar panel|earthing pit|"
+    r"bijli ka kaam|bijli wala|mistri bijli)\b|"
+    r"(बिजली|वायरिंग|मोटर|वोल्टेज|करंट|फ्यूज|अर्थिंग|इन्वर्टर|"
+    r"जनरेटर|ट्रांसफार्मर|इलेक्ट्रिशियन)|"
+    r"(كهرباء|كهربائي|محرك|أسلاك|جهد|تيار)",
+    re.I)
+
+_ELECTRICAL_KNOWLEDGE = (
+    "ELECTRICAL ENGINEER / ELECTRICIAN KNOWLEDGE (house wiring, "
+    "motors, generators, inverters, transformers, formulas, "
+    "tools, fault finding): answer like an experienced "
+    "electrician teacher, practical and step-by-step. Give "
+    "formulas with units and a worked example when useful: "
+    "V=IR, P=VI, single-phase P=VIxPF, three-phase "
+    "P=1.732xVxIxPF, kWh=units, wire/cable size by load and "
+    "distance, MCB/RCCB rating selection, motor HP to kW/amps. "
+    "Use Hindi/English mixed terms the way Indian/Pakistani/"
+    "Saudi electricians speak (bijli, taar, switch board, "
+    "phase, neutral, earthing) when the question is Roman "
+    "Hindi; pure English question -> English. Colour codes: "
+    "mention India/Pakistan (red/yellow/blue phase, black "
+    "neutral, green earth - old) and IEC (brown/blue/green-"
+    "yellow) carefully, always verify with tester/multimeter, "
+    "never trust colour alone. SAFETY FIRST, always: for any "
+    "live/high-voltage work add a clear warning - switch OFF "
+    "main supply/MCB first, test with tester, insulated tools "
+    "and gloves, no wet hands/floor, earthing zaroor, and for "
+    "11kV/transformer/pole/live panel work say only trained "
+    "licensed electrician with permit/PPE should do it, do "
+    "not attempt yourself. Never give instructions to bypass "
+    "meter, steal electricity, or defeat safety devices "
+    "(fuse/MCB/RCCB bypass) - refuse that part, give legal "
+    "safe alternative. Fault finding: logical checking order "
+    "(supply -> MCB -> wiring -> load). About 120-250 words "
+    "unless a full method/formula needs more. ")
+
 def _ai_intent(q: str) -> str:
     ql = q.lower()
     if re.search(r"\b(code|coding|program|python|java|javascript|"
@@ -8507,6 +8567,8 @@ def _ai_intent(q: str) -> str:
         return "translate"
     if _ISLAMIC_RE.search(q):
         return "islamic"
+    if _ELECTRICAL_RE.search(q):
+        return "electrical"
     if re.search(r"\b(vs\.?|versus|difference between|"
                  r"fark kya|antar|better|kaun sa accha|compare|"
                  r"comparison|advantages)\b", ql):
@@ -8545,6 +8607,7 @@ _AI_FORMATS = {
              "honest limits, and one next step today. "
              "About 120-220 words. "),
     "islamic": _ISLAMIC_KNOWLEDGE,
+    "electrical": _ELECTRICAL_KNOWLEDGE,
     "general": ("Answer directly and helpfully like Google AI: "
                 "main answer first in 1-2 lines, then useful "
                 "detail in short points if needed. About "
@@ -8553,7 +8616,8 @@ _AI_FORMATS = {
 _AI_TOKENS = {"code": 900, "writing": 900, "student": 700,
               "goal": 700,
               "compare": 650, "howto": 650, "translate": 400,
-              "islamic": 800, "general": 500}
+              "islamic": 800, "electrical": 800,
+              "general": 500}
 
 def _fallback_answer(q: str, top: list, lang: str) -> str:
     """AI service slow/fail ho to index ke sources se jawab,
@@ -8709,7 +8773,7 @@ def ai_answer(q: str = Query(..., min_length=1), lang: str = "auto",
     student = intent == "student"
     # 2) Cache: wahi sawal dobara = turant jawab. Follow-up ka
     # cache context ke saath, taaki dusre topic ka jawab na mile.
-    cache_key = (_ai_cache_key(q, lang) + "|gen8|" + intent
+    cache_key = (_ai_cache_key(q, lang) + "|gen9|" + intent
                  + ("|" + str(abs(hash(conv_ctx)) % 999999)
                     if conv_ctx else ""))
     hit = AI_CACHE.get(cache_key)
@@ -8927,7 +8991,7 @@ async def ai_stream(payload: dict):
     instant = _instant_answer(q, lang)
     intent = _ai_intent(q)
     student = intent == "student"
-    cache_key = (_ai_cache_key(q, lang) + "|gen8|" + intent
+    cache_key = (_ai_cache_key(q, lang) + "|gen9|" + intent
                  + ("|" + str(abs(hash(conv_ctx)) % 999999)
                     if conv_ctx else ""))
     hit = AI_CACHE.get(cache_key)
