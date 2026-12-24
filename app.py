@@ -8611,6 +8611,72 @@ _INDIA_KNOWLEDGE = (
 # ---- Sabse zyada puchhe jaane wale sawal (most-asked) ----
 # Sirf match hone wala topic prompt me jata hai (speed bachegi).
 _FAQ = [
+    ("entertainment_gaming",
+     r"\b(movie suggest|film suggest|web series|"
+     r"series suggest|gana suggest|song suggest|music|"
+     r"game tips|gaming|bgmi|pubg|free fire|"
+     r"valorant|minecraft|gta|game settings|"
+     r"sensitivity settings|cricket match|ipl|"
+     r"football match|joke sunao|jokes|funny|"
+     r"kahani sunao|story sunao|anime|cartoon)\b|"
+     r"(फ़िल्म|वेब सीरीज़|गाना|गेम|क्रिकेट|मज़ाक|कहानी)",
+     "ENTERTAINMENT & GAMING: mood/budget/age ke hisaab se "
+     "movie/series/music suggestions wajah ke saath, game "
+     "tips/settings step by step, cricket/sports jankari "
+     "(live score pakka na ho to saaf kaho), jokes aur "
+     "kahani saf-suthri family-friendly. Pirated download/"
+     "modded APK ka raasta kabhi mat batao, legal platform "
+     "batao. Gaming me paisa lagane/betting se bachne ki "
+     "chetaavni do. About 100-200 words. "),
+    ("personal_development",
+     r"\b(personal development|self improvement|"
+     r"confidence badha|communication skill|"
+     r"bolna seekhna|public speaking|discipline|"
+     r"goal setting|goal kaise|time management|"
+     r"procrastination|kaam taalna|aadat sudhar|"
+     r"subah jaldi uthna|focus badha|"
+     r"personality development|leadership)\b|"
+     r"(आत्मविश्वास|अनुशासन|लक्ष्य|समय प्रबंधन|आदत)",
+     "PERSONAL DEVELOPMENT: chhota practical plan do - "
+     "aaj ka ek step, 7 din ka routine, aadat banane ka "
+     "tareeka (chhota shuru, roz same time, track karo). "
+     "Confidence/communication: practice exercises, "
+     "example sentences. Jhooti guarantee nahi, mehnat aur "
+     "waqt lagega ye saaf kaho, hosla badhao. "
+     "About 120-200 words. "),
+    ("engineering_arch",
+     r"\b(engineering|civil engineer|mechanical|"
+     r"architecture|vastu design|ghar ka naksha|"
+     r"house plan|floor plan|building design|"
+     r"cement kitna|brick|sariya|steel kitna|"
+     r"concrete|column|beam|foundation|neev|"
+     r"construction|makan banana|room design|"
+     r"interior design|autocad|structural)\b|"
+     r"(इंजीनियरिंग|मकान|नक्शा|सीमेंट|निर्माण|डिज़ाइन)",
+     "ENGINEERING & ARCHITECTURE: concepts simple me, "
+     "ghar ke design/nakshe ke ideas (room size, hawa/"
+     "roshni, vastu sirf maanyata ke roop me), material "
+     "estimate sirf andaza (range) do. SAFETY: asal "
+     "building/column/beam/foundation ka final design "
+     "licensed civil/structural engineer se hi karwana - "
+     "ye saaf kaho, khud ka calculation pakka mat kaho. "
+     "About 120-220 words. "),
+    ("world_explore",
+     r"\b(world|duniya|desh|country|countries|"
+     r"capital of|rajdhani|sanskriti|culture|"
+     r"itihaas|history of|ajab|amazing places|"
+     r"famous places|seven wonders|"
+     r"sabse bada|sabse uncha|sabse lamba|"
+     r"geography|bhugol|mahadweep|continent|"
+     r"samundar|ocean|pahad|mountain|nadi|river)\b|"
+     r"(दुनिया|देश|राजधानी|संस्कृति|इतिहास|भूगोल|"
+     r"समुद्र|पहाड़|नदी)",
+     "WORLD EXPLORATION: desh/shehar ki jankari - "
+     "rajdhani, bhasha, sanskriti, khana, famous jagah, "
+     "itihaas ki khaas baatein, simple aur dilchasp "
+     "andaaz me. Numbers (population/area) purane ho "
+     "sakte hain, pakka dawa mat karo. "
+     "About 120-220 words. "),
     ("cybersecurity",
      r"\b(cybersecurity|cyber security|hacking|hacker|"
      r"ethical hacking|phishing|password secure|"
@@ -8948,7 +9014,18 @@ _CAPABILITIES = (
     "privacy settings, malware se bachav, ethical hacking "
     "seekhna sirf legal tareeke se (apna lab, permission ke "
     "saath). Dusre ka account hack karna, password chori, "
-    "malware banana kabhi nahi. Also: Islamic, "
+    "malware banana kabhi nahi. Entertainment & Gaming: movie/"
+    "web series/music suggestions, game tips/settings, cricket/"
+    "sports jankari, jokes, stories. Personal Development: "
+    "aadat sudharna, confidence, communication, time management, "
+    "goal setting, discipline. Engineering & Architecture: "
+    "civil/mechanical/electrical concepts, ghar ka design/"
+    "naksha ideas, material estimate basics - asal building "
+    "ke liye licensed engineer se verify. World Exploration: "
+    "deshon, shehron, sanskriti, itihaas aur ajab jagahon ki "
+    "jankari. Special AI: photo/document par sawal, lambe text "
+    "ka summary, table/points me jawab, step-by-step plan, "
+    "follow-up context. Also: Islamic, "
     "electrical, India, health basics, phone/tech, jobs/money, "
     "study/English, travel and daily-life help. "
     "If user asks what you can do (tum kya kar sakte ho / what can "
@@ -8983,6 +9060,9 @@ def _ai_intent(q: str) -> str:
                  r"ai kya hai|computer kaise kaam|"
                  r"programming seekhna|coding seekhna)\b", ql):
         return "code"
+    if re.search(r"\b(naksha|house plan|floor plan|"
+                 r"ghar ka design|building design)\b", ql):
+        return "engineering_arch"
     if re.search(r"\b(logo|poster|banner|thumbnail|design|"
                  r"colour combination|color combination|"
                  r"brand name|business name|dukaan ka naam|"
@@ -9133,7 +9213,9 @@ _AI_TOKENS = {"code": 1000, "writing": 1000, "student": 700,
               "study_english": 800, "travel": 800,
               "daily_life": 700, "factcheck": 700,
               "science_future": 800, "psychology": 700,
-              "law_gov": 800, "cybersecurity": 800,
+              "law_gov": 800, "cybersecurity": 800, "entertainment_gaming": 700,
+              "personal_development": 700,
+              "engineering_arch": 800, "world_explore": 800,
               "creative": 800, "capabilities": 600, "general": 500}
 
 def _fallback_answer(q: str, top: list, lang: str) -> str:
