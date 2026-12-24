@@ -9931,11 +9931,22 @@ def _gen_photo_thumb(image_b64: str) -> str:
             return ""
         im = _Img.open(_io.BytesIO(raw)).convert("RGB")
         w, h = im.size
-        side = min(w, h)
-        # Face aam taur par upar hota hai: square crop upar ki taraf
-        x0 = (w - side) // 2
-        y0 = max(0, (h - side) // 4)
-        im = im.crop((x0, y0, x0 + side, y0 + side))
+        # CV screenshot (upar kaala hissa + lambi photo) ho to
+        # left sidebar wali gol photo wala hissa crop karo
+        top = im.crop((0, 0, w, max(1, h // 20))).convert("L")
+        dark_top = sum(top.getdata()) / max(1, len(top.getdata())) < 35
+        if h > 1.5 * w and dark_top:
+            side = int(w * 0.255)
+            cx, cy = int(w * 0.16), int(h * 0.242)
+            x0 = max(0, min(w - side, cx - side // 2))
+            y0 = max(0, min(h - side, cy - side // 2))
+            im = im.crop((x0, y0, x0 + side, y0 + side))
+        else:
+            side = min(w, h)
+            # Face aam taur par upar: square crop upar ki taraf
+            x0 = (w - side) // 2
+            y0 = max(0, (h - side) // 4)
+            im = im.crop((x0, y0, x0 + side, y0 + side))
         im = im.resize((180, 180))
         buf = _io.BytesIO()
         im.save(buf, "JPEG", quality=55)
