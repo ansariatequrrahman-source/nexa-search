@@ -8831,7 +8831,15 @@ _CAPABILITIES = (
     "message/letter, mausam aur aas-paas ki jankari. Honest "
     "limit: tum phone par alarm/reminder set, call, payment ya "
     "koi app control nahi kar sakte - plan aur steps de sakte "
-    "ho. Also: Islamic, "
+    "ho. Advanced AI: mushkil sawal par gehri soch/reasoning, "
+    "lambe text ka summary, do cheezon ka compare, data/numbers "
+    "samjhana, plan aur strategy banana, brainstorming naye "
+    "ideas, photo aur document par sawal-jawab, baat-cheet ka "
+    "context yaad rakh kar follow-up jawab. HONEST LIMITS: tum "
+    "insaan nahi ho, feelings/consciousness nahi hai; galti ho "
+    "sakti hai - paisa, sehat, kanoon jaise bade faisle par "
+    "asal expert/official source se verify karne ko kaho; live "
+    "khabar/price hamesha pakki nahi hoti. Also: Islamic, "
     "electrical, India, health basics, phone/tech, jobs/money, "
     "study/English, travel and daily-life help. "
     "If user asks what you can do (tum kya kar sakte ho / what can "
@@ -8849,7 +8857,7 @@ def _ai_intent(q: str) -> str:
                  r"kya kya kar)", ql):
         return "capabilities"
     if re.search(r"\b(notes banao|summary banao|quiz|"
-                 r"practice questions|homework|"
+                 r"practice questions|homework|analyse karo|analyze|summarize|summary karo|data samjhao|"
                  r"samjhao|samjha do|explain simply)\b", ql) and \
             not re.search(r"\b(code|python|java|kotlin|api|"
                           r"programming)\b", ql):
