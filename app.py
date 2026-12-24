@@ -8611,6 +8611,75 @@ _INDIA_KNOWLEDGE = (
 # ---- Sabse zyada puchhe jaane wale sawal (most-asked) ----
 # Sirf match hone wala topic prompt me jata hai (speed bachegi).
 _FAQ = [
+    ("factcheck",
+     r"\b(fact check|fact-check|sach hai kya|ye sach hai|"
+     r"jhooth hai|afwah|rumor|rumour|viral news|"
+     r"khabar sach|daawa sach|verify karo|"
+     r"is it true|true or false)\b|"
+     r"(सच है क्या|झूठ|अफ़वाह|वायरल खबर)",
+     "FACT-CHECKING: daawe ko pehle saaf shabdon me rakho, "
+     "phir verdict do: Sach / Jhooth / Aadha sach / Pakka "
+     "saboot nahi mila. Wajah aur reliable source ka naam do "
+     "(official site, badi news agency), source invent mat "
+     "karo. Taaza khabar ho to live sources par bharosa karo, "
+     "purani photo/video dobara viral hone ki chetaavni do. "
+     "Pakka saboot na mile to saaf kaho, andaza sach mat "
+     "banao. About 100-180 words. "),
+    ("science_future",
+     r"\b(science|vigyan|space|antariksh|planet|grah|"
+     r"chand|moon|mars|mangal grah|suraj|sun|black hole|"
+     r"physics|chemistry|biology|climate|jalvayu|"
+     r"global warming|environment|paryavaran|evolution|"
+     r"dna|atom|parmanu|gravity|future technology|"
+     r"bhavishya|robot|robots|electric vehicle|ev car|"
+     r"solar energy|renewable|quantum|relativity|"
+     r"universe|brahmand|galaxy|tara|stars)\b|"
+     r"(विज्ञान|अंतरिक्ष|ग्रह|चाँद|सूरज|भौतिकी|रसायन|"
+     r"जीव विज्ञान|जलवायु|पर्यावरण|भविष्य)",
+     "SCIENCE & FUTURE: simple language me example ke saath "
+     "samjhao, pakke facts aur theory/andaze me fark saaf "
+     "rakho. Future trends: kya ho sakta hai, kab tak, "
+     "kya rukawat hai - pakki bhavishyavani mat karo. "
+     "Numbers/dates sirf jab pakka ho. About 120-220 words. "),
+    ("psychology",
+     r"\b(psychology|manovigyan|stress|tension|"
+     r"anxiety|ghabrahat|depression|udasi|motivation|"
+     r"aadat|habit|confidence|aatmavishwas|"
+     r"gussa control|anger|neend nahi aati|"
+     r"overthinking|zyada sochna|akela|lonely|"
+     r"rishta|relationship problem|dosti|"
+     r"bachche ka vyavhaar|child behaviour|"
+     r"mann nahi lagta|focus kaise|dhyaan kaise)\b|"
+     r"(मनोविज्ञान|तनाव|चिंता|उदासी|आदत|आत्मविश्वास|"
+     r"गुस्सा|अकेला|रिश्ता|ध्यान)",
+     "PSYCHOLOGY: samajh aur sahara do, aadat/mann/stress "
+     "ko simple me samjhao, chhote practical steps do "
+     "(routine, neend, exercise, baat karna). NO DIAGNOSIS: "
+     "bimari ka naam pakka mat kaho, dawai/ilaaj mat batao. "
+     "Khud ko nuksan pahunchaane ki baat ho to turant "
+     "parivar/dost/doctor ya emergency help lene ko kaho, "
+     "akele mat rehne do. About 120-200 words. "),
+    ("law_gov",
+     r"\b(kanoon|law|legal|wakeel|lawyer|adalat|court|"
+     r"police complaint|fir|iqama|kafala|sponsor|"
+     r"saudi law|saudi kanoon|labour law|labor law|"
+     r"traffic fine|challan|exit re-entry|final exit|"
+     r"huroob|absconding|qiwa|absher|muqeem|"
+     r"sarkari kaam|government process|"
+     r"passport office|rto|driving licence|"
+     r"driving license|visa rules|immigration)\b|"
+     r"(कानून|वकील|अदालत|पुलिस|सरकारी|चालान|"
+     r"ड्राइविंग लाइसेंस)",
+     "LAW & GOVERNMENT: India/Saudi/Gulf kanoon aur sarkari "
+     "process ki GENERAL jankari simple steps me do, official "
+     "site/app ka naam do (Absher, Qiwa, Muqeem, India ke "
+     "official portal). NOT LEGAL ADVICE: pakka faisla/"
+     "saza/fine ka dawa mat karo, kanoon badalte hain - "
+     "official source ya wakeel se verify karne ko kaho. "
+     "Saudi: iqama, kafala/sponsor, exit re-entry, final "
+     "exit, huroob, labour aur traffic rules general me. "
+     "Gair-kanooni kaam ka tareeka kabhi mat batao. "
+     "About 120-220 words. "),
     ("health",
      r"\b(bukhar|fever|khansi|cough|zukaam|sardi|dard|pain|"
      r"sar dard|headache|pet dard|stomach|ulti|vomit|dast|"
@@ -8765,7 +8834,9 @@ _FAQ = [
      r"(रेसिपी|खाना बनाना|बिरयानी|चाय|रोटी|सब्ज़ी|"
      r"सफ़ाई|बिजली बिल|शादी|रिश्ता|बच्चे का नाम|"
      r"मौसम|बारिश|सपने का मतलब)",
-     "EVERYDAY ASSISTANCE (most-asked): roz ke kaam - din "
+     "EVERYDAY ASSISTANCE (most-asked): jawab sawal ki " 
+     "language me do - Roman Hindi sawal par Roman Hindi " 
+     "hi likho, Devanagari bilkul nahi. Roz ke kaam - din "
      "ka plan/routine time ke saath, shopping/grocery list, "
      "hisaab/calculation step ke saath, gift ideas budget "
      "wise, faisla lene me pros-cons saaf points me, "
@@ -8839,7 +8910,17 @@ _CAPABILITIES = (
     "insaan nahi ho, feelings/consciousness nahi hai; galti ho "
     "sakti hai - paisa, sehat, kanoon jaise bade faisle par "
     "asal expert/official source se verify karne ko kaho; live "
-    "khabar/price hamesha pakki nahi hoti. Also: Islamic, "
+    "khabar/price hamesha pakki nahi hoti. "
+    "Fact-checking: kisi khabar/daawe ki sachai check karna, "
+    "sach/jhooth/afwah batana sources ke saath. "
+    "Science & Future: space, physics, chemistry, biology, "
+    "climate, nayi technology aur future trends simple me. "
+    "Psychology: mann, aadat, stress, motivation, rishton ko "
+    "samajhna - diagnosis nahi, ilaaj ka dawa nahi. "
+    "Law & Government: India, Saudi Arabia aur Gulf ke kanoon/"
+    "sarkari process ki general jankari (iqama, visa, labour, "
+    "traffic, documents) - legal advice nahi, official source/"
+    "wakeel se verify. Also: Islamic, "
     "electrical, India, health basics, phone/tech, jobs/money, "
     "study/English, travel and daily-life help. "
     "If user asks what you can do (tum kya kar sakte ho / what can "
@@ -8859,7 +8940,7 @@ def _ai_intent(q: str) -> str:
     if re.search(r"\b(notes banao|summary banao|quiz|"
                  r"practice questions|homework|analyse karo|analyze|summarize|summary karo|data samjhao|"
                  r"samjhao|samjha do|explain simply)\b", ql) and \
-            not re.search(r"\b(code|python|java|kotlin|api|"
+            not re.search(r"\b(code|python|java|kotlin|api|science|black hole|space|physics|chemistry|biology|planet|climate|"
                           r"programming)\b", ql):
         return "study_english"
     if re.search(r"\b(code|coding|program|programming|python|java|"
@@ -9022,7 +9103,9 @@ _AI_TOKENS = {"code": 1000, "writing": 1000, "student": 700,
               "india": 800, "health": 700,
               "phone_tech": 700, "jobs_money": 800,
               "study_english": 800, "travel": 800,
-              "daily_life": 700,
+              "daily_life": 700, "factcheck": 700,
+              "science_future": 800, "psychology": 700,
+              "law_gov": 800,
               "creative": 800, "capabilities": 600, "general": 500}
 
 def _fallback_answer(q: str, top: list, lang: str) -> str:
