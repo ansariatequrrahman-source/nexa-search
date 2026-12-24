@@ -8781,7 +8781,15 @@ _CAPABILITIES = (
     "messages; correct grammar and improve English; translate "
     "between languages; create CVs, cover letters, reports and "
     "presentation outlines; write social media posts and captions. "
-    "Also: Islamic, "
+    "Creativity & Design: stories, poems, songs, scripts, slogans, "
+    "brand/business names, logo and poster design concepts, colour "
+    "combinations and ready prompts for image/design tools. "
+    "IMPORTANT HONEST LIMIT: you are a text AI - you cannot "
+    "generate or draw an actual image/logo file yourself; give the "
+    "concept, colours, layout and a ready-to-paste prompt, and "
+    "suggest free tools (Canva, Ideogram, Leonardo, Bing Image "
+    "Creator) where the user can make it. Never claim you made an "
+    "image. Also: Islamic, "
     "electrical, India, health basics, phone/tech, jobs/money, "
     "study/English, travel and daily-life help. "
     "If user asks what you can do (tum kya kar sakte ho / what can "
@@ -8802,6 +8810,19 @@ def _ai_intent(q: str) -> str:
                  r"kotlin|html|css|sql|function|loop|script|bug|"
                  r"error fix)\b", ql):
         return "code"
+    if re.search(r"\b(logo|poster|banner|thumbnail|design|"
+                 r"colour combination|color combination|"
+                 r"brand name|business name|dukaan ka naam|"
+                 r"shop name|slogan|tagline|song|gaana|lyrics|"
+                 r"script|video idea|reel idea|creative idea|"
+                 r"design idea|logo idea)\b.{0,40}"
+                 r"(banao|likho|do|chahiye|idea|concept|design|"
+                 r"suggest|batao)|"
+                 r"\b(banao|likho|do|suggest)\b.{0,40}"
+                 r"(logo|poster|banner|thumbnail|slogan|tagline|"
+                 r"brand name|business name|song|gaana|lyrics|"
+                 r"script|design)", ql):
+        return "creative"
     if re.search(r"(essay|letter|application|story|poem|paragraph|resume|cv|"
                  r"cover letter|email|e-mail|message|msg|report|"
                  r"presentation|ppt|slides?|caption|social media post|"
@@ -8898,6 +8919,20 @@ _AI_FORMATS = {
     "electrical": _ELECTRICAL_KNOWLEDGE,
     "india": _INDIA_KNOWLEDGE,
     **{name: know for name, _rx, know in _FAQ_RES},
+    "creative": ("CREATIVITY & DESIGN: give original ideas ready "
+                "to use in the user's language. Logo/poster/banner/"
+                "thumbnail: 3 concepts with layout, symbol idea, "
+                "font style, exact colour combination (name + hex "
+                "code) and one ready-to-paste English prompt for an "
+                "image/design tool. HONEST LIMIT: you are text AI, "
+                "you cannot generate/draw the actual image or logo "
+                "file - say this in one short line and suggest free "
+                "tools: Canva, Ideogram, Leonardo AI, Bing Image "
+                "Creator. Never claim you made an image. Brand/"
+                "business name: 10 names with meaning, slogan/"
+                "tagline: 5 options. Song/script/video idea: title, "
+                "hook, structure/lyrics or scene-wise outline. "
+                "About 150-250 words. "),
     "capabilities": _CAPABILITIES,
     "general": ("Answer directly and helpfully like Google AI: "
                 "main answer first in 1-2 lines, then useful "
@@ -8912,7 +8947,7 @@ _AI_TOKENS = {"code": 900, "writing": 1000, "student": 700,
               "phone_tech": 700, "jobs_money": 800,
               "study_english": 800, "travel": 800,
               "daily_life": 700,
-              "capabilities": 600, "general": 500}
+              "creative": 800, "capabilities": 600, "general": 500}
 
 def _fallback_answer(q: str, top: list, lang: str) -> str:
     """AI service slow/fail ho to index ke sources se jawab,
@@ -8963,7 +8998,7 @@ _AI_FACTUAL_RE = re.compile(
 
 def _ai_live_kind(q: str, intent: str) -> str:
     """'' = live web nahi; 'news'/'fresh'/'factual' = live lao."""
-    if intent in ("writing", "code", "translate"):
+    if intent in ("writing", "code", "translate", "creative"):
         return ""
     if _AI_NEWS_RE.search(q or ""):
         return "news"
