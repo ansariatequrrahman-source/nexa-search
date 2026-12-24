@@ -3,3 +3,5 @@ uvicorn
 rank-bm25
 rapidfuzz
 numpy
+Pillow
+zxing-cpp
