@@ -8982,10 +8982,12 @@ def _ai_live_sources(q: str, search_q: str, own: list,
 
 @app.get("/ai")
 def ai_answer(q: str = Query(..., min_length=1), lang: str = "auto",
-              context: str = ""):
+              context: str = "", model: str = "auto"):
     # Follow-up: asal sawal alag, purani baat-cheet context.
     # Naya topic ho to context ignore (reset), repeat nahi hoga.
     q, conv_ctx = _split_conversation(q[:4000])
+    model = model if model in ("groq", "gemini",
+                                "openrouter") else "auto"
     if context and not conv_ctx:
         words = re.findall(r"[a-z0-9\u0900-\u097f\u0600-\u06ff]+",
                            q.lower())
@@ -9007,6 +9009,7 @@ def ai_answer(q: str = Query(..., min_length=1), lang: str = "auto",
     # 2) Cache: wahi sawal dobara = turant jawab. Follow-up ka
     # cache context ke saath, taaki dusre topic ka jawab na mile.
     cache_key = (_ai_cache_key(q, lang) + "|gen11|" + intent
+                 + "|" + model
                  + ("|" + str(abs(hash(conv_ctx)) % 999999)
                     if conv_ctx else ""))
     hit = AI_CACHE.get(cache_key)
@@ -9160,15 +9163,30 @@ def ai_answer(q: str = Query(..., min_length=1), lang: str = "auto",
         with urllib.request.urlopen(req, timeout=12) as res:
             data = json.loads(res.read().decode())
         return data["choices"][0]["message"]["content"].strip()
-    from concurrent.futures import ThreadPoolExecutor, as_completed
-    _jobs = []
+    _engines = {}
     if key:
-        _jobs.append(_call_groq)
+        _engines["groq"] = _call_groq
     if gemini_key:
-        _jobs.append(_call_gemini)
+        _engines["gemini"] = _call_gemini
     if or_key:
-        _jobs.append(_call_openrouter)
-    if _jobs:
+        _engines["openrouter"] = _call_openrouter
+    if model in _engines:
+        # Chuna hua model pehle; fail/short ho to baaki
+        # fallback, jawab khaali kabhi nahi.
+        _order = [model] + [m for m in _engines if m != model]
+        for _m in _order:
+            try:
+                _txt = _engines[_m]()
+                if _txt and len(_txt) >= 20:
+                    answer = _txt
+                    break
+            except Exception as e:
+                last_err += str(e)[:160] + " | "
+    elif _engines:
+        # Auto: purani 3-engine race, jo pehle sahi jawab de.
+        from concurrent.futures import (ThreadPoolExecutor,
+                                        as_completed)
+        _jobs = list(_engines.values())
         with ThreadPoolExecutor(max_workers=len(_jobs)) as _ex:
             _futs = [_ex.submit(j) for j in _jobs]
             try:
@@ -9214,6 +9232,9 @@ async def ai_stream(payload: dict):
     from fastapi.responses import StreamingResponse
     q_raw = str(payload.get("q", ""))[:4000]
     lang = str(payload.get("lang", "auto"))
+    model = str(payload.get("model", "auto"))
+    if model not in ("groq", "gemini", "openrouter"):
+        model = "auto"
     q, conv_ctx = _split_conversation(q_raw)
     if not q.strip():
         q = q_raw.strip()
@@ -9225,6 +9246,7 @@ async def ai_stream(payload: dict):
     intent = _ai_intent(q)
     student = intent == "student"
     cache_key = (_ai_cache_key(q, lang) + "|gen11|" + intent
+                 + "|" + model
                  + ("|" + str(abs(hash(conv_ctx)) % 999999)
                     if conv_ctx else ""))
     hit = AI_CACHE.get(cache_key)
@@ -9457,13 +9479,19 @@ async def ai_stream(payload: dict):
                 if full:
                     yield sse({"delta": full})
             else:
-                engines = []
+                _eng = {}
                 if key:
-                    engines.append(groq_chunks)
+                    _eng["groq"] = groq_chunks
                 if gemini_key:
-                    engines.append(gemini_chunks)
+                    _eng["gemini"] = gemini_chunks
                 if or_key:
-                    engines.append(openrouter_chunks)
+                    _eng["openrouter"] = openrouter_chunks
+                # Auto = purana order; chuna model pehle,
+                # fail ho to baaki fallback.
+                _order = ([model] + [m for m in _eng
+                                      if m != model]
+                          if model in _eng else list(_eng))
+                engines = [_eng[m] for m in _order]
                 for eng in engines:
                     try:
                         for piece in eng():
