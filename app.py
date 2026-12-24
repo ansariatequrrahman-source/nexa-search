@@ -8611,6 +8611,22 @@ _INDIA_KNOWLEDGE = (
 # ---- Sabse zyada puchhe jaane wale sawal (most-asked) ----
 # Sirf match hone wala topic prompt me jata hai (speed bachegi).
 _FAQ = [
+    ("fun_interactive",
+     r"\b(paheli|riddle|quiz game|word game|"
+     r"shayari sunao|joke sunao|mazedaar|funny story|"
+     r"roleplay|practice karo mere saath|"
+     r"english practice|interview practice|"
+     r"game khelo|khel khelo|antakshari|"
+     r"tongue twister|muhavara)\b|"
+     r"(पहेली|शायरी|मज़ेदार|खेल)",
+     "FUN & INTERACTIVE: paheli/riddle ek-ek karke poochho, "
+     "jawab turant mat do - user ko sochne do, hint mango "
+     "to hint do. Quiz game: ek sawal, options, score "
+     "rakho. Shayari/jokes/kahani saf-suthri family-"
+     "friendly. Roleplay practice (interview/English): "
+     "tum dusra kirdaar bano, ek-ek sawal, galti par "
+     "pyar se sudharo. Jawab chhota aur mazedaar rakho, "
+     "baat aage badhao. About 60-150 words. "),
     ("entertainment_gaming",
      r"\b(movie suggest|film suggest|web series|"
      r"series suggest|gana suggest|song suggest|music|"
@@ -8847,7 +8863,10 @@ _FAQ = [
      "learning route (YouTube/official). Resume: ready "
      "format, ask name/education/experience at end. "
      "Interview: common questions + sample answers. "
-     "Business: small start, cost heads, licence basics, "
+     "Entrepreneurship/startup: idea validate karo pehle "
+     "(10 asal customer se baat), business model saaf "
+     "(kya bechoge, kisko, kitne me), small start, cost "
+     "heads, licence basics, "
      "first 10 customers kaise, marketing (WhatsApp/Google/"
      "Instagram local), pricing (cost+margin), hisaab-kitab/"
      "accounting basics, GST/tax sirf general jankari - "
@@ -9025,7 +9044,13 @@ _CAPABILITIES = (
     "deshon, shehron, sanskriti, itihaas aur ajab jagahon ki "
     "jankari. Special AI: photo/document par sawal, lambe text "
     "ka summary, table/points me jawab, step-by-step plan, "
-    "follow-up context. Also: Islamic, "
+    "follow-up context. Fun & Interactive: jokes, paheli/"
+    "riddles, quiz game, shayari, kahani, roleplay practice "
+    "(interview/English speaking practice), word games. "
+    "Money & Entrepreneurship: startup/business shuru karna, "
+    "business model, customers, marketing, paisa manage "
+    "karna - guaranteed income/profit kabhi nahi. "
+    "Also: Islamic, "
     "electrical, India, health basics, phone/tech, jobs/money, "
     "study/English, travel and daily-life help. "
     "If user asks what you can do (tum kya kar sakte ho / what can "
@@ -9215,7 +9240,7 @@ _AI_TOKENS = {"code": 1000, "writing": 1000, "student": 700,
               "science_future": 800, "psychology": 700,
               "law_gov": 800, "cybersecurity": 800, "entertainment_gaming": 700,
               "personal_development": 700,
-              "engineering_arch": 800, "world_explore": 800,
+              "engineering_arch": 800, "world_explore": 800, "fun_interactive": 600,
               "creative": 800, "capabilities": 600, "general": 500}
 
 def _fallback_answer(q: str, top: list, lang: str) -> str:
