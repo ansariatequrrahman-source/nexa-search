@@ -3360,6 +3360,19 @@ _RECOMMEND += [
       ("Engineering ToolBox", "https://www.engineeringtoolbox.com/", "Engineering ToolBox - formula aur chart."),
       ("Schneider Electric", "https://www.se.com/", "Schneider Electric - MCB switchgear jankari."),
       ("Havells", "https://havells.com/", "Havells - wire switch MCB India.")]),
+    ("india_knowledge", "India jankari",
+     ["india jankari", "sarkari yojana", "sarkari naukri",
+      "aadhaar card", "pan card apply", "voter id apply",
+      "india government services", "pm kisan"],
+     ["sarkari yojana list", "india govt services"],
+     "india government services aadhaar pan voter yojana naukri",
+     [("India.gov.in", "https://www.india.gov.in/", "India.gov.in - Bharat sarkar ki sab service."),
+      ("UIDAI Aadhaar", "https://uidai.gov.in/", "UIDAI - Aadhaar card download sudhar."),
+      ("DigiLocker", "https://www.digilocker.gov.in/", "DigiLocker - document online rakhein."),
+      ("UMANG", "https://web.umang.gov.in/", "UMANG - sarkari service ek app me."),
+      ("MyGov", "https://www.mygov.in/", "MyGov - yojana aur sarkari jankari."),
+      ("Sarkari Result", "https://www.sarkariresult.com/", "Sarkari Result - naukri exam form result."),
+      ("IRCTC", "https://www.irctc.co.in/", "IRCTC - train ticket booking India.")]),
     ("prayer_app", "namaz app",
      ["namaz app", "prayer app", "azaan app", "namaz time app",
       "salah app"],
@@ -8548,6 +8561,52 @@ _ELECTRICAL_KNOWLEDGE = (
     "(supply -> MCB -> wiring -> load). About 120-250 words "
     "unless a full method/formula needs more. ")
 
+_INDIA_RE = re.compile(
+    r"\b(india|indian|bharat|aadhaar|aadhar|pan card|voter id|"
+    r"ration card|passport india|driving licence india|"
+    r"digilocker|umang|pm kisan|pmay|ayushman|jan dhan|"
+    r"sarkari yojana|yojana|scheme india|upsc|ssc|bank po|"
+    r"railway bharti|rrb|neet|jee|board exam india|cbse|"
+    r"sarkari naukri|govt job india|government job|"
+    r"state capital india|rajdhani|delhi|mumbai|kolkata|"
+    r"chennai|bengaluru|hyderabad|ahmedabad|pune|jaipur|"
+    r"lucknow|patna|bhopal|indore|surat|kanpur|nagpur|"
+    r"uttar pradesh|bihar|maharashtra|gujarat|rajasthan|"
+    r"madhya pradesh|west bengal|tamil nadu|karnataka|"
+    r"kerala|punjab|haryana|assam|odisha|jharkhand|"
+    r"chhattisgarh|uttarakhand|himachal|jammu|kashmir|"
+    r"irctc|train ticket india|indian railway|"
+    r"income tax india|gst|epfo|pf balance|esic|"
+    r"parivahan|vahan|mparivahan|india post|"
+    r"mera ration|kisan samman|ladli|beti bachao)\b|"
+    r"(भारत|आधार|पैन कार्ड|वोटर|राशन कार्ड|सरकारी योजना|"
+    r"सरकारी नौकरी|यूपीएससी|एसएससी|नीट|जेईई|दिल्ली|मुंबई|"
+    r"उत्तर प्रदेश|बिहार|महाराष्ट्र|राजस्थान|गुजरात|पंजाब)",
+    re.I)
+
+_INDIA_KNOWLEDGE = (
+    "ALL INDIA KNOWLEDGE (government services, states/capitals, "
+    "exams, sarkari naukri, schemes/yojana, travel, daily life "
+    "in India): answer like a helpful Indian guide. Govt "
+    "services: exact official website/app name and step-by-step "
+    "process (Aadhaar uidai.gov.in, PAN protean-tinpan.com/"
+    "onlineservices.nsdl.com, Voter ID voters.eci.gov.in, "
+    "DigiLocker, UMANG, IRCTC, Parivahan, EPFO, Income Tax "
+    "incometax.gov.in, GST gst.gov.in) - NEVER send user to "
+    "fake/lookalike sites, warn about fraud calls asking OTP/"
+    "money. Schemes: eligibility, benefit, documents needed, "
+    "how to apply online/offline, last date only if known "
+    "from sources else say check official site. Exams/jobs "
+    "(UPSC/SSC/RRB/NEET/JEE/bank/board): eligibility, pattern, "
+    "syllabus basics, preparation plan, official site; exam "
+    "dates/forms change - say verify on official notification, "
+    "never invent dates/vacancies. States: capital, language, "
+    "famous places/food, best time to visit, train/flight "
+    "route basics. Money in rupees, distances in km. Answer "
+    "in question language: Roman Hindi -> Roman Hindi, "
+    "Devanagari -> Devanagari, English -> English. About "
+    "120-250 words unless steps need more. ")
+
 def _ai_intent(q: str) -> str:
     ql = q.lower()
     if re.search(r"\b(code|coding|program|python|java|javascript|"
@@ -8569,6 +8628,8 @@ def _ai_intent(q: str) -> str:
         return "islamic"
     if _ELECTRICAL_RE.search(q):
         return "electrical"
+    if _INDIA_RE.search(q):
+        return "india"
     if re.search(r"\b(vs\.?|versus|difference between|"
                  r"fark kya|antar|better|kaun sa accha|compare|"
                  r"comparison|advantages)\b", ql):
@@ -8608,6 +8669,7 @@ _AI_FORMATS = {
              "About 120-220 words. "),
     "islamic": _ISLAMIC_KNOWLEDGE,
     "electrical": _ELECTRICAL_KNOWLEDGE,
+    "india": _INDIA_KNOWLEDGE,
     "general": ("Answer directly and helpfully like Google AI: "
                 "main answer first in 1-2 lines, then useful "
                 "detail in short points if needed. About "
@@ -8617,6 +8679,7 @@ _AI_TOKENS = {"code": 900, "writing": 900, "student": 700,
               "goal": 700,
               "compare": 650, "howto": 650, "translate": 400,
               "islamic": 800, "electrical": 800,
+              "india": 800,
               "general": 500}
 
 def _fallback_answer(q: str, top: list, lang: str) -> str:
@@ -8773,7 +8836,7 @@ def ai_answer(q: str = Query(..., min_length=1), lang: str = "auto",
     student = intent == "student"
     # 2) Cache: wahi sawal dobara = turant jawab. Follow-up ka
     # cache context ke saath, taaki dusre topic ka jawab na mile.
-    cache_key = (_ai_cache_key(q, lang) + "|gen9|" + intent
+    cache_key = (_ai_cache_key(q, lang) + "|gen10|" + intent
                  + ("|" + str(abs(hash(conv_ctx)) % 999999)
                     if conv_ctx else ""))
     hit = AI_CACHE.get(cache_key)
@@ -8991,7 +9054,7 @@ async def ai_stream(payload: dict):
     instant = _instant_answer(q, lang)
     intent = _ai_intent(q)
     student = intent == "student"
-    cache_key = (_ai_cache_key(q, lang) + "|gen9|" + intent
+    cache_key = (_ai_cache_key(q, lang) + "|gen10|" + intent
                  + ("|" + str(abs(hash(conv_ctx)) % 999999)
                     if conv_ctx else ""))
     hit = AI_CACHE.get(cache_key)
