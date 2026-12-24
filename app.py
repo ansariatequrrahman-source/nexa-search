@@ -9427,7 +9427,8 @@ def _ai_live_sources(q: str, search_q: str, own: list,
 # se download hoti hai (koi storage/paid plan nahi chahiye).
 _GEN_BASE = "https://nexa-search-zeta.vercel.app"
 _GEN_VERB = (r"(banao|bana\s*do|bana\s*de|banaye|banayein|create|"
-             r"generate|make|download|export|convert|chahiye|"
+             r"generate|make|download|export|convert|badlo|"
+             r"badal\s*do|me\s*badal|chahiye|"
              r"de\s*do|do\b|बनाओ|बना\s*दो|बनाइए|चाहिए|"
              r"اصنع|أنشئ|ارسم)")
 
@@ -10904,6 +10905,31 @@ async def ai_image(payload: dict):
               "Roman Hindi me -> Roman Hindi. "
               "If the image is a textbook/book page or homework question, "
               + _STUDENT_FORMAT)
+    _file_kind = _gen_detect(question)
+    if _file_kind in ("pdf", "excel", "csv"):
+        # Photo -> PDF/Excel high quality conversion: poora data
+        # exact nikalo, server asal file ka link neeche jodega.
+        prompt += (
+            " PHOTO SE FILE CONVERSION (high quality): user is "
+            "photo se " + _file_kind.upper() + " file chahta hai. "
+            "Server tumhare jawab se asal file bana kar download "
+            "link neeche jod dega, kabhi mat bolo file nahi ban "
+            "sakti. Photo ka SARA text/data exact nikalo, kuch "
+            "chhodo mat, summary mat karo. Pehli line me '# ' ke "
+            "saath document ka title do. Naam, date, bill/invoice "
+            "number, address, phone jaise points alag lines me. "
+            + ("Excel ke liye saara tabular data markdown table "
+               "me do (| Item | Qty | Rate | Amount | type), "
+               "column photo jaise hi rakho, number bilkul exact "
+               "likho (comma/symbol bina, sirf number), total/"
+               "tax/discount ki row bhi table me rakho. "
+               if _file_kind in ("excel", "csv") else
+               "PDF ke liye poora text sahi order me, headings "
+               "ke saath saaf document ki tarah likho; table ho "
+               "to markdown table me do. ")
+            + "Jo saaf na padha jaye wahan [saaf nahi] likho, "
+              "number guess kabhi mat karo. Aakhir me 1-2 line "
+              "me batao file ready hai, link neeche hai.")
     codes = _decode_barcodes(image_b64, mime)
     if re.search(r"visual search|similar|dhoond|dhund|search karo|"
                  r"online|kharid|buy|price|daam|keemat|kahan milega|"
@@ -10920,8 +10946,9 @@ async def ai_image(payload: dict):
                 {"text": prompt},
                 {"inline_data": {"mime_type": mime,
                                  "data": image_b64}}]}],
-            "generationConfig": {"temperature": 0.4,
-                                 "maxOutputTokens": 500},
+            "generationConfig": {
+                "temperature": 0.1 if _file_kind else 0.4,
+                "maxOutputTokens": 1500 if _file_kind else 500},
         }).encode()
         req = urllib.request.Request(
             "https://generativelanguage.googleapis.com/v1beta/models/"
@@ -10942,7 +10969,8 @@ async def ai_image(payload: dict):
                 {"type": "text", "text": prompt},
                 {"type": "image_url", "image_url": {
                     "url": "data:" + mime + ";base64," + image_b64}}]}],
-            "temperature": 0.4, "max_tokens": 500}).encode()
+            "temperature": 0.1 if _file_kind else 0.4,
+            "max_tokens": 1500 if _file_kind else 500}).encode()
         req = urllib.request.Request(
             "https://api.groq.com/openai/v1/chat/completions",
             data=body,
@@ -10966,6 +10994,7 @@ async def ai_image(payload: dict):
                     if ans:
                         ans, visual = _photo_answer_finish(
                             ans, question, codes)
+                        ans = _gen_append(ans, question, "auto")
                         return {"answer": ans, "codes": codes,
                                 "visual_search": visual}
                 except Exception as e:
