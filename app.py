@@ -3334,6 +3334,19 @@ _RECOMMEND += [
       ("Al Quran Tafsir", "https://quran.ksu.edu.sa/", "Quran KSU - Saudi university Quran tafseer."),
       ("Sunnah.com", "https://sunnah.com/", "Sunnah.com - Hadith padhna English Arabic."),
       ("IslamicFinder", "https://www.islamicfinder.org/", "IslamicFinder - namaz time aur Quran.")]),
+    ("islamic_knowledge", "Islamic jankari",
+     ["hadith padhna", "hadith", "islamic jankari", "islamic knowledge",
+      "quran hadith", "deen ki baat", "dua seekhna", "fatwa",
+      "seerat", "islamic sawal jawab", "quran tarjuma tafseer"],
+     ["hadith padhna", "islamic jankari"],
+     "islamic knowledge quran hadith dua sunnah islamqa islamweb",
+     [("Quran.com", "https://quran.com/", "Quran.com - Quran tarjuma tafseer ke saath."),
+      ("Sunnah.com", "https://sunnah.com/", "Sunnah.com - Hadith ki kitab padhna."),
+      ("IslamQA", "https://islamqa.info/", "IslamQA - Islamic sawal jawab fatwa."),
+      ("IslamWeb", "https://www.islamweb.net/", "IslamWeb - Quran hadith fatwa jankari."),
+      ("SeekersGuidance", "https://seekersguidance.org/", "SeekersGuidance - Islamic course aur sawal jawab."),
+      ("MyIslam", "https://myislam.org/", "MyIslam - dua aur Islamic jaankari."),
+      ("IslamicFinder", "https://www.islamicfinder.org/", "IslamicFinder - namaz time Quran dua.")]),
     ("prayer_app", "namaz app",
      ["namaz app", "prayer app", "azaan app", "namaz time app",
       "salah app"],
@@ -8424,6 +8437,57 @@ _UNDERSTAND = (
     "this topic (not generic), each under 8 words, no numbering. "
     "This [NEXT] line is for buttons only. ")
 
+_ISLAMIC_RE = re.compile(
+    r"\b(islam|islamic|muslim|quran|qur'?an|hadith|hadees|sunnah|"
+    r"namaz|namaaz|salah|salat|dua|duaa|azaan|azan|adhan|ramadan|"
+    r"ramzan|roza|rozay|iftar|sehri|suhoor|eid|zakat|zakaat|sadqa|"
+    r"sadaqah|hajj|umrah|masjid|imam|mufti|fatwa|fiqh|madhab|"
+    r"seerat|seerah|prophet muhammad|rasool|rasul|nabi|allah|"
+    r"deen|iman|tawhid|shirk|halal|haram|wudu|ghusl|tayammum|"
+    r"jummah|jumu'?ah|taraweeh|laylatul|shab e|muharram|ashura|"
+    r"kalima|kalimah|shahada|surah|ayah|ayat|tafseer|tafsir|"
+    r"bukhari|muslim sharif|tirmidhi|abu dawud|ibn majah|"
+    r"nasai|riyad|hisnul|qibla|kaaba|makkah|madina|madinah)\b|"
+    r"(इस्लाम|कुरान|हदीस|नमाज़|नमाज|दुआ|रमज़ान|रोज़ा|ज़कात|हज|"
+    r"मस्जिद|अल्लाह|नबी|सूरह|आयत|फ़तवा|ईद)|"
+    r"(الإسلام|القرآن|الحديث|الصلاة|الدعاء|رمضان|الزكاة|الحج|"
+    r"المسجد|الله|النبي|سورة|آية|فتوى)|"
+    r"(اسلام|قرآن|حدیث|نماز|دعا|رمضان|زکوٰۃ|حج|مسجد|اللہ|نبی|سورہ|آیت|فتویٰ)",
+    re.I)
+
+_ISLAMIC_KNOWLEDGE = (
+    "ISLAMIC KNOWLEDGE (Quran, Hadith, namaz/salah, dua, "
+    "Ramadan/roza, zakat, Hajj/Umrah, seerah and Islamic history, "
+    "fiqh basics, akhlaq): answer respectfully and accurately "
+    "from mainstream Islamic sources. Always add peace/blessing "
+    "after Prophet Muhammad's name (\u0635\u0644\u0649 \u0627\u0644\u0644\u0647 \u0639\u0644\u064a\u0647 \u0648\u0633\u0644\u0645 or SAW in Roman text). "
+    "Cite the source when known: Quran as Surah name + chapter:verse "
+    "(e.g. Surah Al-Baqarah 2:183); Hadith as collection name + "
+    "number ONLY if you are confident of the exact number "
+    "(e.g. Sahih al-Bukhari 1) - if unsure of the number, name "
+    "only the collection/book, NEVER invent a verse, hadith "
+    "number, Arabic text or quotation. Quote Arabic only when "
+    "certain it is exact; otherwise give transliteration + "
+    "meaning and say check Quran.com/Sunnah.com for exact text. "
+    "For dua: give Arabic if certain, Roman transliteration, "
+    "meaning, and when/why it is read, with its source. For "
+    "namaz/wudu/roza/zakat: clear step-by-step practical method; "
+    "zakat nisab amounts change with gold/silver price - give "
+    "the method and say verify today's rate. Fiqh differences "
+    "between madhhabs (Hanafi/Shafi'i/Maliki/Hanbali) and "
+    "scholarly opinions: present them neutrally and respectfully, "
+    "no sectarian hate, no takfir, never declare a group "
+    "non-Muslim. For personal fatwa-type questions (talaq, "
+    "inheritance shares, halal/haram of a specific case, "
+    "medical/financial ruling): explain the general ruling with "
+    "evidence, then clearly advise confirming with a qualified "
+    "local scholar/mufti for their exact situation - you are "
+    "not a mufti. Islamic history/seerah: give dates/events "
+    "carefully, say 'approximately' when historians differ. "
+    "Answer in the question's language/script (Roman Hindi "
+    "question -> Roman Hindi answer). About 120-250 words "
+    "unless a full dua/method needs more. ")
+
 def _ai_intent(q: str) -> str:
     ql = q.lower()
     if re.search(r"\b(code|coding|program|python|java|javascript|"
@@ -8441,6 +8505,8 @@ def _ai_intent(q: str) -> str:
                  r"mein kya kehte|in english|in hindi|in arabic|"
                  r"in urdu)\b", ql):
         return "translate"
+    if _ISLAMIC_RE.search(q):
+        return "islamic"
     if re.search(r"\b(vs\.?|versus|difference between|"
                  r"fark kya|antar|better|kaun sa accha|compare|"
                  r"comparison|advantages)\b", ql):
@@ -8478,6 +8544,7 @@ _AI_FORMATS = {
              "plan: main answer first, 3-5 clear steps/options, "
              "honest limits, and one next step today. "
              "About 120-220 words. "),
+    "islamic": _ISLAMIC_KNOWLEDGE,
     "general": ("Answer directly and helpfully like Google AI: "
                 "main answer first in 1-2 lines, then useful "
                 "detail in short points if needed. About "
@@ -8486,7 +8553,7 @@ _AI_FORMATS = {
 _AI_TOKENS = {"code": 900, "writing": 900, "student": 700,
               "goal": 700,
               "compare": 650, "howto": 650, "translate": 400,
-              "general": 500}
+              "islamic": 800, "general": 500}
 
 def _fallback_answer(q: str, top: list, lang: str) -> str:
     """AI service slow/fail ho to index ke sources se jawab,
@@ -8642,7 +8709,7 @@ def ai_answer(q: str = Query(..., min_length=1), lang: str = "auto",
     student = intent == "student"
     # 2) Cache: wahi sawal dobara = turant jawab. Follow-up ka
     # cache context ke saath, taaki dusre topic ka jawab na mile.
-    cache_key = (_ai_cache_key(q, lang) + "|gen7|" + intent
+    cache_key = (_ai_cache_key(q, lang) + "|gen8|" + intent
                  + ("|" + str(abs(hash(conv_ctx)) % 999999)
                     if conv_ctx else ""))
     hit = AI_CACHE.get(cache_key)
@@ -8860,7 +8927,7 @@ async def ai_stream(payload: dict):
     instant = _instant_answer(q, lang)
     intent = _ai_intent(q)
     student = intent == "student"
-    cache_key = (_ai_cache_key(q, lang) + "|gen7|" + intent
+    cache_key = (_ai_cache_key(q, lang) + "|gen8|" + intent
                  + ("|" + str(abs(hash(conv_ctx)) % 999999)
                     if conv_ctx else ""))
     hit = AI_CACHE.get(cache_key)
