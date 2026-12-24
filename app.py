@@ -9531,28 +9531,68 @@ def _gen_image_answer(q: str, lang: str) -> str:
         nxt = "Make another photo | Make it in another style | Make a poster"
     return body + "\n\n[NEXT] " + nxt
 
+def _gen_design_hint(answer: str) -> str:
+    """Vision model ki DESIGN line se document type (cv/bill/...)."""
+    m = re.search(r"(?im)^\s*DESIGN\s*:\s*(.+)$", answer or "")
+    if not m:
+        return ""
+    t = re.search(r"type\s*=\s*([a-z]+)", m.group(1), re.I)
+    hint = (t.group(1).lower() if t else "")
+    return hint if hint in ("cv", "resume", "bill", "invoice",
+                            "letter", "table", "document",
+                            "certificate", "notice", "form") else ""
+
 def _gen_clean_content(answer: str) -> str:
     text = answer.split("[NEXT]")[0].strip()
+    # DESIGN line sirf server ke liye hai, file/chat me nahi jayegi
+    text = re.sub(r"(?im)^\s*DESIGN\s*:.*$", "", text)
+    # Model kabhi intro/outro jod deta hai - file me sirf document
+    text = re.sub(
+        r"(?im)^.*(file (taiyar|ready|taiyaar) hai|pdf ready hai|"
+        r"excel ready hai|download link neeche|link neeche hai|"
+        r"ye raha (aapka|tumhara)|here is (your|the) (pdf|excel|"
+        r"file|document)).*$", "", text)
     text = re.sub(r"\*\*(.+?)\*\*", r"\1", text)
     text = re.sub(r"`([^`]+)`", r"\1", text)
+    text = re.sub(r"\n{3,}", "\n\n", text).strip()
     return text[:12000]
 
 def _gen_title(q: str, content: str, kind: str) -> str:
     m = re.search(r"(?m)^#+\s*(.+)$", content)
     if m:
-        t = m.group(1).replace("✦", "").strip()
+        t = m.group(1).replace("\u2726", "").strip()
         if 3 <= len(t) <= 80:
             return t
     t = re.sub(r"\b(pdf|excel|xlsx|csv|banao|bana|do|create|"
-               r"make|download|chahiye|ki|ka|ke|ek|mere|liye)\b",
+               r"make|download|chahiye|ki|ka|ke|ek|mere|liye|"
+               r"photo|is|iss|wali|wala)\b",
                " ", (q or "").lower())
     t = " ".join(re.sub(r"[^\w\s\-]", " ", t).split())[:60].strip()
     return t.title() if len(t) >= 3 else (
         "NEXA AI Document" if kind == "pdf" else "NEXA AI Table")
 
+def _gen_is_cv(q: str, title: str, content: str, hint: str) -> bool:
+    if hint in ("cv", "resume"):
+        return True
+    if re.search(r"\b(resume|cv|curriculum vitae)\b",
+                 (q or "") + " " + (title or ""), re.I):
+        return True
+    heads = ("professional summary", "work experience", "skills",
+             "key strengths", "languages", "education",
+             "available for", "career objective")
+    low = (content or "").lower()
+    return sum(1 for h in heads if h in low) >= 3
+
 def _gen_section(answer: str, q: str, lang: str,
                  photo_b64: str = "") -> str:
-    """PDF/Excel download link wala hissa ('' agar nahi chahiye)."""
+    """PDF/Excel download link wala hissa ('' agar nahi chahiye).
+
+    Photo ho to: CV par gol portrait + (jagah ho to) original
+    photo page; bill/document par poori original photo ka page
+    (crop nahi) + photo ke asal rang (palette) taaki PDF photo
+    jaisi colour/design me bane. Link stateless hai isliye
+    photo ka size bache hue link-budget ke hisab se chhota
+    hota hai, content kabhi nahi katta."""
     kind = _gen_detect(q)
     if kind not in ("pdf", "excel", "csv") or "/gen/" in answer:
         return ""
@@ -9560,29 +9600,49 @@ def _gen_section(answer: str, q: str, lang: str,
     if len(content) < 20:
         return ""
     title = _gen_title(q, content, kind)
+    hint = _gen_design_hint(answer)
     payload = {"t": title, "c": content}
+    if hint:
+        payload["hint"] = hint
     if kind == "pdf" and photo_b64:
-        thumb = _gen_photo_thumb(photo_b64)
-        if thumb:
-            payload["ph"] = thumb
+        pal = _gen_photo_palette(photo_b64)
+        if pal:
+            payload["pal"] = pal
+        base_len = len(_gen_encode(payload))
+        budget = max(0, 27500 - base_len - 400)
+        if _gen_is_cv(q, title, content, hint):
+            thumb = _gen_photo_thumb(photo_b64)
+            if thumb and len(thumb) <= budget:
+                payload["ph"] = thumb
+                budget -= len(thumb)
+            if budget >= 6000:
+                page = _gen_photo_page(photo_b64, budget)
+                if page:
+                    payload["pg"] = page
+        elif budget >= 5000:
+            page = _gen_photo_page(photo_b64, budget)
+            if page:
+                payload["pg"] = page
     d = _gen_encode(payload)
-    if len(d) > 29000 and "ph" in payload:
-        payload.pop("ph")
-        d = _gen_encode(payload)
+    # Aakhri suraksha: link phir bhi bada ho to pehle photo page,
+    # phir portrait hatao - file/link kabhi toote nahi.
+    for drop in ("pg", "ph"):
+        if len(d) <= 28500:
+            break
+        if drop in payload:
+            payload.pop(drop)
+            d = _gen_encode(payload)
     L = _detect_ai_lang(q, lang)
     non_latin = bool(re.search(r"[\u0900-\u097F\u0600-\u06FF]",
                                content))
     if kind == "pdf":
         url = _GEN_BASE + "/gen/pdf?d=" + d
-        label = {"hinglish": "📄 PDF ready hai — link copy karke "
-                             "browser me kholo, PDF download ho "
-                             "jayegi:",
-                 "hi": "📄 PDF तैयार है — लिंक कॉपी करके ब्राउज़र "
-                       "में खोलो, PDF डाउनलोड हो जाएगी:",
-                 "ar": "📄 ملف PDF جاهز — انسخ الرابط وافتحه في "
-                       "المتصفح لتنزيله:"}.get(
-            L, "📄 Your PDF is ready — copy the link and open it "
-               "in the browser to download:")
+        label = {"hinglish": "\U0001F4C4 PDF ready hai \u2014 "
+                             "download karo:",
+                 "hi": "\U0001F4C4 PDF \u0924\u0948\u092f\u093e\u0930 "
+                       "\u0939\u0948 \u2014 \u0921\u093e\u0909\u0928\u0932\u094b\u0921 \u0915\u0930\u094b:",
+                 "ar": "\U0001F4C4 \u0645\u0644\u0641 PDF \u062c\u0627\u0647\u0632 \u2014 \u0642\u0645 \u0628\u062a\u0646\u0632\u064a\u0644\u0647:"}.get(
+            L, "\U0001F4C4 Your PDF is ready \u2014 download it:")
         section = "\n\n" + label + "\n" + url
         if non_latin:
             section += ("\nNote: PDF me English/Roman text sabse "
@@ -9590,44 +9650,111 @@ def _gen_section(answer: str, q: str, lang: str,
     else:
         url = _GEN_BASE + "/gen/xlsx?d=" + d
         csv_url = _GEN_BASE + "/gen/csv?d=" + d
-        label = {"hinglish": "📊 Excel file ready hai — link copy "
-                             "karke browser me kholo, download ho "
-                             "jayegi:",
-                 "hi": "📊 Excel फ़ाइल तैयार है — लिंक कॉपी करके "
-                       "ब्राउज़र में खोलो, डाउनलोड हो जाएगी:",
-                 "ar": "📊 ملف Excel جاهز — انسخ الرابط وافتحه في "
-                       "المتصفح لتنزيله:"}.get(
-            L, "📊 Your Excel file is ready — copy the link and "
-               "open it in the browser to download:")
+        label = {"hinglish": "\U0001F4CA Excel file ready hai "
+                             "\u2014 download karo:",
+                 "hi": "\U0001F4CA Excel \u092b\u093c\u093e\u0907\u0932 "
+                       "\u0924\u0948\u092f\u093e\u0930 \u0939\u0948 \u2014 "
+                       "\u0921\u093e\u0909\u0928\u0932\u094b\u0921 \u0915\u0930\u094b:",
+                 "ar": "\U0001F4CA \u0645\u0644\u0641 Excel \u062c\u0627\u0647\u0632 \u2014 \u0642\u0645 \u0628\u062a\u0646\u0632\u064a\u0644\u0647:"}.get(
+            L, "\U0001F4CA Your Excel file is ready \u2014 "
+               "download it:")
         section = ("\n\n" + label + "\n" + url +
-                   "\nCSV chahiye to ye link:\n" + csv_url)
+                   "\nCSV: " + csv_url)
     return section
 
 def _gen_append(answer: str, q: str, lang: str,
                 photo_b64: str = "") -> str:
+    """File banne par chat me SIRF short ready-message + download
+    link. Poora document/table chat me kabhi dump nahi hoga -
+    wo sirf PDF/Excel file ke andar hai. (Photo-to-file aur
+    text-to-file dono par yahi rule.)"""
+    kind = _gen_detect(q)
+    if kind not in ("pdf", "excel", "csv"):
+        return answer
     section = _gen_section(answer, q, lang, photo_b64)
     if not section:
-        return answer
-    if "[NEXT]" in answer:
-        head, _, tail = answer.partition("[NEXT]")
-        return head.rstrip() + section + "\n\n[NEXT]" + tail
-    return answer.rstrip() + section
+        # Model ne khud /gen/ link likh diya ho to bhi dump hatao,
+        # sirf wahi link short message ke saath rakho.
+        m = re.search(r"https?://\S*/gen/\S+", answer or "")
+        if not m:
+            return answer
+        section = "\n\n" + m.group(0)
+    L = _detect_ai_lang(q, lang)
+    from_photo = bool(photo_b64)
+    if kind == "pdf":
+        head = {
+            "hinglish": ("Photo waisi hi colour PDF ban gayi hai "
+                         "\u2014 design aur original photo page "
+                         "PDF ke andar hai."
+                         if from_photo else
+                         "Colour PDF ban gayi hai."),
+            "hi": ("\u092b\u094b\u091f\u094b \u091c\u0948\u0938\u0940 \u0939\u0940 "
+                   "\u0930\u0902\u0917\u0940\u0928 PDF \u092c\u0928 \u0917\u0908 \u0939\u0948 \u2014 "
+                   "\u0921\u093f\u091c\u093c\u093e\u0907\u0928 \u0914\u0930 \u0905\u0938\u0932\u0940 "
+                   "\u092b\u094b\u091f\u094b \u092a\u0947\u091c PDF \u0915\u0947 \u0905\u0902\u0926\u0930 \u0939\u0948\u0964"
+                   if from_photo else
+                   "\u0930\u0902\u0917\u0940\u0928 PDF \u092c\u0928 \u0917\u0908 \u0939\u0948\u0964"),
+            "ar": ("\u062a\u0645 \u0625\u0646\u0634\u0627\u0621 PDF \u0645\u0644\u0648\u0646 "
+                   "\u0645\u062b\u0644 \u0627\u0644\u0635\u0648\u0631\u0629 \u2014 \u0627\u0644\u062a\u0635\u0645\u064a\u0645 "
+                   "\u0648\u0635\u0641\u062d\u0629 \u0627\u0644\u0635\u0648\u0631\u0629 \u0627\u0644\u0623\u0635\u0644\u064a\u0629 "
+                   "\u062f\u0627\u062e\u0644 \u0627\u0644\u0645\u0644\u0641."
+                   if from_photo else
+                   "\u062a\u0645 \u0625\u0646\u0634\u0627\u0621 PDF \u0645\u0644\u0648\u0646."),
+        }.get(L, ("Your colour PDF is ready, matching the photo "
+                  "\u2014 the design and original photo page are "
+                  "inside the PDF." if from_photo else
+                  "Your colour PDF is ready."))
+        nxt = {"hinglish": "Dusri photo ki PDF banao | Excel banao",
+               "hi": "\u0926\u0942\u0938\u0930\u0940 \u092b\u094b\u091f\u094b \u0915\u0940 PDF "
+                     "\u092c\u0928\u093e\u0913 | Excel \u092c\u0928\u093e\u0913",
+               "ar": "\u0627\u0635\u0646\u0639 PDF \u0644\u0635\u0648\u0631\u0629 \u0623\u062e\u0631\u0649 | "
+                     "\u0627\u0635\u0646\u0639 Excel"}.get(
+            L, "Make a PDF from another photo | Make an Excel file")
+    else:
+        head = {
+            "hinglish": ("Photo ka saara data Excel file me daal "
+                         "diya hai." if from_photo else
+                         "Excel file ban gayi hai."),
+            "hi": ("\u092b\u094b\u091f\u094b \u0915\u093e \u0938\u093e\u0930\u093e \u0921\u0947\u091f\u093e "
+                   "Excel \u092b\u093c\u093e\u0907\u0932 \u092e\u0947\u0902 \u0921\u093e\u0932 \u0926\u093f\u092f\u093e "
+                   "\u0939\u0948\u0964" if from_photo else
+                   "Excel \u092b\u093c\u093e\u0907\u0932 \u092c\u0928 \u0917\u0908 \u0939\u0948\u0964"),
+            "ar": ("\u062a\u0645 \u0648\u0636\u0639 \u0643\u0644 \u0628\u064a\u0627\u0646\u0627\u062a "
+                   "\u0627\u0644\u0635\u0648\u0631\u0629 \u0641\u064a \u0645\u0644\u0641 Excel."
+                   if from_photo else
+                   "\u062a\u0645 \u0625\u0646\u0634\u0627\u0621 \u0645\u0644\u0641 Excel."),
+        }.get(L, ("All the photo data is in the Excel file."
+                  if from_photo else
+                  "Your Excel file is ready."))
+        nxt = {"hinglish": "PDF bhi banao | Dusri Excel banao",
+               "hi": "PDF \u092d\u0940 \u092c\u0928\u093e\u0913 | \u0926\u0942\u0938\u0930\u0940 "
+                     "Excel \u092c\u0928\u093e\u0913",
+               "ar": "\u0627\u0635\u0646\u0639 PDF \u0623\u064a\u0636\u0627\u064b | \u0627\u0635\u0646\u0639 Excel "
+                     "\u0622\u062e\u0631"}.get(
+            L, "Make a PDF too | Make another Excel file")
+    return head + section + "\n\n[NEXT] " + nxt
 
 _GEN_PROMPT = (
     "FILE GENERATION: user ne PDF/Excel file mangi hai. Server "
-    "tumhare jawab se asal PDF/Excel file bana kar download link "
-    "jawab ke neeche khud jod dega. Isliye kabhi mat bolo ke tum "
-    "file nahi bana sakte. Saaf document/table do: title heading, "
-    "phir saaf points; Excel ke liye markdown table (| Naam | "
-    "Amount | type) zaroor do taaki file me sahi column banein. "
-    "PDF ke liye English/Roman Hindi text rakho. PDF hamesha "
-    "colour premium design me banti hai (colour header, styled "
-    "table). CV/Resume ho to is structure me do taaki dark-blue "
-    "sidebar + gold heading wala professional design bane: pehle "
+    "tumhare jawab se asal PDF/Excel file bana kar chat me sirf "
+    "short ready-message aur download link/button dikhayega - "
+    "poora document chat me NAHI dikhega, wo sirf file ke andar "
+    "hoga. Isliye kabhi mat bolo ke tum file nahi bana sakte, "
+    "aur koi intro/outro/'file ready hai' line mat likho; sirf "
+    "document/table ka content do: title heading, phir saaf "
+    "points; Excel ke liye markdown table (| Naam | Amount | "
+    "type) zaroor do taaki file me sahi column banein. PDF ke "
+    "liye English/Roman Hindi text rakho. PDF hamesha colour "
+    "premium design me banti hai (colour header, styled table). "
+    "CV/Resume ho to is structure me do taaki dark-blue sidebar "
+    "+ gold heading wala professional design bane: pehle "
     "'# NAAM - RESUME', phir Name:/Profession:/Contact Number:/"
     "Email:/Location: lines, phir PROFESSIONAL SUMMARY, WORK "
     "EXPERIENCE, SKILLS, KEY STRENGTHS, LANGUAGES, EDUCATION, "
-    "AVAILABLE FOR headings ke neeche points. ")
+    "AVAILABLE FOR headings ke neeche points. Bill/invoice ho "
+    "to dukaan/company ka naam title, phir Bill No:/Date:/"
+    "Customer:/Phone:/Address: lines, phir items ki markdown "
+    "table, aakhir me Subtotal/Tax/Discount/Total ki rows. ")
 
 def _gen_rows(content: str) -> list:
     import csv as _csv
@@ -9941,6 +10068,15 @@ def _gen_photo_thumb(image_b64: str) -> str:
             x0 = max(0, min(w - side, cx - side // 2))
             y0 = max(0, min(h - side, cy - side // 2))
             im = im.crop((x0, y0, x0 + side, y0 + side))
+        elif h > 1.15 * w and sum(
+                im.crop((0, 0, max(1, w // 4), h)).convert("L")
+                .getdata()) / max(1, (w // 4) * h) < 95:
+            # CV page: dark sidebar baayein, gol photo usi me upar
+            side = int(w * 0.24)
+            cx, cy = int(w * 0.155), int(h * 0.145)
+            x0 = max(0, min(w - side, cx - side // 2))
+            y0 = max(0, min(h - side, cy - side // 2))
+            im = im.crop((x0, y0, x0 + side, y0 + side))
         else:
             side = min(w, h)
             # Face aam taur par upar: square crop upar ki taraf
@@ -9956,8 +10092,114 @@ def _gen_photo_thumb(image_b64: str) -> str:
         return ""
 
 
+def _gen_photo_palette(image_b64: str) -> list:
+    """Photo ke asal design rang: upar wali patti (header) aur
+    baayein hisse (CV sidebar) ko zyada weight, safed/kaala/
+    grey aur skin-tone chhod kar sabse bada saturated rang
+    primary, dusra alag rang accent. PDF inhi rangon me banti
+    hai taaki photo jaisi lage. Fail ho to [] (navy/gold)."""
+    try:
+        import base64 as _b64
+        import io as _io
+        from PIL import Image as _Img
+        raw = _b64.b64decode(image_b64)
+        if len(raw) > 6_000_000:
+            return []
+        im = _Img.open(_io.BytesIO(raw)).convert("RGB")
+        im.thumbnail((128, 128))
+        w, h = im.size
+        px = im.load()
+        buckets = {}
+        for y in range(h):
+            for x in range(w):
+                r, g, b = px[x, y]
+                mx, mn = max(r, g, b), min(r, g, b)
+                if mx < 28 or mn > 232 or mx - mn < 42:
+                    continue
+                # skin tone (chehra) design rang nahi hai
+                if r > g > b and r - b < 110 and g - b > 18 \
+                        and mx > 110:
+                    continue
+                weight = 1.0
+                if y < h * 0.20:
+                    weight += 2.0      # header band
+                if x < w * 0.34:
+                    weight += 1.6      # sidebar
+                key = (r // 36, g // 36, b // 36)
+                ent = buckets.setdefault(key, [0.0, 0, 0, 0])
+                ent[0] += weight
+                ent[1] += r * weight
+                ent[2] += g * weight
+                ent[3] += b * weight
+        ranked = []
+        for weight, sr, sg, sb in buckets.values():
+            if weight < max(6.0, w * h * 0.004):
+                continue
+            ranked.append((weight, (int(sr / weight),
+                                    int(sg / weight),
+                                    int(sb / weight))))
+        ranked.sort(reverse=True)
+        if not ranked:
+            return []
+        # Primary: upar ke rangon me se gehra wala (header/sidebar
+        # par safed text padha jaye), warna sabse bada rang.
+        primary = ranked[0][1]
+        for _w, col in ranked[:4]:
+            lum = (0.299 * col[0] + 0.587 * col[1]
+                   + 0.114 * col[2]) / 255
+            if lum <= 0.42:
+                primary = col
+                break
+        out = [list(primary)]
+        for _w, col in ranked:
+            dist = sum((a - b) ** 2 for a, b in zip(col, primary))
+            if dist > 9000 and max(col) - min(col) >= 72:
+                out.append(list(col))
+                break
+        return out
+    except Exception:
+        return []
+
+def _gen_photo_page(image_b64: str, max_b64: int) -> str:
+    """Poori original photo (crop bilkul nahi, aspect waisa hi)
+    PDF ke photo-page ke liye. Link-budget ke andar rehne ke
+    liye size/quality kadam-kadam kam hota hai; budget me na
+    aaye to '' (recreated colour document phir bhi banta hai)."""
+    try:
+        import base64 as _b64
+        import io as _io
+        from PIL import Image as _Img, ImageEnhance as _Enh
+        raw = _b64.b64decode(image_b64)
+        if len(raw) > 6_000_000 or max_b64 < 4000:
+            return ""
+        im = _Img.open(_io.BytesIO(raw))
+        if im.mode in ("RGBA", "LA", "P"):
+            bg = _Img.new("RGB", im.size, (255, 255, 255))
+            im = im.convert("RGBA")
+            bg.paste(im, mask=im.split()[-1])
+            im = bg
+        else:
+            im = im.convert("RGB")
+        im = _Enh.Contrast(im).enhance(1.06)
+        im = _Enh.Sharpness(im).enhance(1.25)
+        for max_dim, quality in ((760, 62), (660, 56), (570, 50),
+                                 (490, 46), (420, 43), (350, 40),
+                                 (290, 38)):
+            cand = im.copy()
+            cand.thumbnail((max_dim, max_dim))
+            buf = _io.BytesIO()
+            cand.save(buf, "JPEG", quality=quality, optimize=True)
+            out = _b64.b64encode(buf.getvalue()).decode()
+            if len(out) <= max_b64:
+                return out
+        return ""
+    except Exception:
+        return ""
+
+
 def _gen_pdf_bytes(title: str, content: str,
-                   photo_b64: str = "") -> bytes:
+                   photo_b64: str = "", page_photo_b64: str = "",
+                   palette=None, hint: str = "") -> bytes:
     """Colour premium PDF: CV/resume par dark-blue sidebar + gold
     headings (user ke CV design jaisa), baaki documents par colour
     header band, styled headings/tables, footer + page number.
@@ -9972,6 +10214,28 @@ def _gen_pdf_bytes(title: str, content: str,
     LINE = (0.851, 0.875, 0.910)
     WHITE = (1.0, 1.0, 1.0)
     PW, PH = 595.0, 842.0
+    # Photo ke asal rang milein to wahi design rang (header/
+    # sidebar primary, headings/lines accent); na milein to
+    # premium navy/gold. Primary gehra rakha jata hai taaki
+    # safed text hamesha padha jaye.
+    try:
+        _pal = [tuple(max(0, min(255, int(v))) / 255 for v in c)
+                for c in (palette or []) if len(c) == 3]
+    except Exception:
+        _pal = []
+    if _pal:
+        _p = _pal[0]
+        _lum = 0.299 * _p[0] + 0.587 * _p[1] + 0.114 * _p[2]
+        if _lum > 0.34:
+            _f = 0.34 / max(_lum, 0.01)
+            _p = tuple(v * _f for v in _p)
+        NAVY = _p
+        NAVY2 = tuple(min(1.0, v * 1.45 + 0.03) for v in _p)
+        if len(_pal) > 1:
+            _a = _pal[1]
+            _alum = 0.299 * _a[0] + 0.587 * _a[1] + 0.114 * _a[2]
+            if 0.12 <= _alum <= 0.82:
+                GOLD = _a
 
     def clean(s):
         s = (str(s).replace("₹", "Rs. ").replace("✦", "")
@@ -10135,7 +10399,7 @@ def _gen_pdf_bytes(title: str, content: str,
         blocks.append(("para", st2))
     flush_table()
 
-    is_cv = bool(re.search(
+    is_cv = hint in ("cv", "resume") or bool(re.search(
         r"\b(resume|cv|curriculum vitae)\b", title_clean, re.I)) or \
         sum(1 for k, d in blocks if k == "head" and
             str(d).lower() in known_heads) >= 3
@@ -10474,7 +10738,7 @@ def _gen_pdf_bytes(title: str, content: str,
                 flow.y -= 15
                 text(flow.page, flow.x, flow.y, data[0] + ":",
                      10.5, True, NAVY)
-                kw = twidth(data[0] + ": ", 10.5, True)
+                kw = twidth(data[0] + ": ", 10.5, True) + 5
                 vlines = wrap(data[1], flow.w - kw, 10.5)
                 text(flow.page, flow.x + kw, flow.y,
                      vlines[0], 10.5, False, INK)
@@ -10490,6 +10754,39 @@ def _gen_pdf_bytes(title: str, content: str,
                 flow.para(str(data), 10.5, color=GREY)
             else:
                 flow.para(str(data))
+
+    # ---- Original photo page: photo waisi ki waisi, poori ----
+    page_jpeg, page_w, page_h = b"", 0, 0
+    if page_photo_b64:
+        try:
+            import base64 as _b64
+            import io as _io
+            from PIL import Image as _Img
+            _raw = _b64.b64decode(page_photo_b64)
+            _im = _Img.open(_io.BytesIO(_raw)).convert("RGB")
+            page_w, page_h = _im.size
+            _buf = _io.BytesIO()
+            _im.save(_buf, "JPEG", quality=80)
+            page_jpeg = _buf.getvalue()
+        except Exception:
+            page_jpeg, page_w, page_h = b"", 0, 0
+    if page_jpeg and page_w and page_h:
+        pg = len(pages)
+        ops(pg)
+        rect(pg, 0, PH - 64, PW, 64, NAVY)
+        rect(pg, 0, PH - 68, PW, 4, GOLD)
+        text(pg, 48, PH - 42, "Original Photo", 17, True, WHITE)
+        text(pg, 48, PH - 58, title_clean[:70], 9.5, True, GOLD)
+        box_x, box_y = 42.0, 52.0
+        box_w, box_h = PW - 84, PH - 68 - 52 - 14
+        scale = min(box_w / page_w, box_h / page_h)
+        iw, ih = page_w * scale, page_h * scale
+        ix = box_x + (box_w - iw) / 2
+        iy = box_y + (box_h - ih) / 2
+        rect(pg, ix - 3, iy - 3, iw + 6, ih + 6, GOLD)
+        ops(pg).append(
+            f"q {iw:.1f} 0 0 {ih:.1f} {ix:.1f} {iy:.1f} cm "
+            f"/Im2 Do Q")
 
     # footer har page
     for i in range(len(pages)):
@@ -10525,12 +10822,27 @@ def _gen_pdf_bytes(title: str, content: str,
             b"/BitsPerComponent 8 /Filter /DCTDecode /Length " +
             str(len(photo_jpeg)).encode() + b" >>\nstream\n" +
             photo_jpeg + b"\nendstream")
+    page_img_id = 0
+    if page_jpeg:
+        page_img_id = add(
+            b"<< /Type /XObject /Subtype /Image /Width " +
+            str(page_w).encode() + b" /Height " +
+            str(page_h).encode() +
+            b" /ColorSpace /DeviceRGB /BitsPerComponent 8 "
+            b"/Filter /DCTDecode /Length " +
+            str(len(page_jpeg)).encode() + b" >>\nstream\n" +
+            page_jpeg + b"\nendstream")
     page_ids = []
     for lines in pages:
         stream = ("\n".join(lines)).encode("latin-1")
         cid = add(b"<< /Length " + str(len(stream)).encode() +
                   b" >>\nstream\n" + stream + b"\nendstream")
-        xobj = f" /XObject << /Im1 {img_id} 0 R >>" if img_id \
+        _xo = []
+        if img_id:
+            _xo.append(f"/Im1 {img_id} 0 R")
+        if page_img_id:
+            _xo.append(f"/Im2 {page_img_id} 0 R")
+        xobj = (" /XObject << " + " ".join(_xo) + " >>") if _xo \
             else ""
         pid = add(f"<< /Type /Page /Parent PAGES_ID 0 R "
                   f"/MediaBox [0 0 595 842] /Contents {cid} 0 R "
@@ -10615,7 +10927,10 @@ def gen_pdf(d: str = "", title: str = "NEXA AI Document",
                             status_code=400)
     return Response(
         content=_gen_pdf_bytes(title, text,
-                               str(data.get("ph") or "")),
+                               str(data.get("ph") or ""),
+                               str(data.get("pg") or ""),
+                               data.get("pal"),
+                               str(data.get("hint") or "")),
         media_type="application/pdf",
         headers={"Content-Disposition": "attachment; filename=\"" +
                  _gen_filename(title, "pdf") + "\"",
@@ -10689,7 +11004,7 @@ def ai_answer(q: str = Query(..., min_length=1), lang: str = "auto",
     student = intent == "student"
     # 2) Cache: wahi sawal dobara = turant jawab. Follow-up ka
     # cache context ke saath, taaki dusre topic ka jawab na mile.
-    cache_key = (_ai_cache_key(q, lang) + "|gen12|" + intent
+    cache_key = (_ai_cache_key(q, lang) + "|gen13|" + intent
                  + "|" + model
                  + ("|" + str(abs(hash(conv_ctx)) % 999999)
                     if conv_ctx else ""))
@@ -10931,7 +11246,7 @@ async def ai_stream(payload: dict):
     instant = _instant_answer(q, lang)
     intent = _ai_intent(q)
     student = intent == "student"
-    cache_key = (_ai_cache_key(q, lang) + "|gen12|" + intent
+    cache_key = (_ai_cache_key(q, lang) + "|gen13|" + intent
                  + "|" + model
                  + ("|" + str(abs(hash(conv_ctx)) % 999999)
                     if conv_ctx else ""))
@@ -11600,7 +11915,9 @@ async def ai_image(payload: dict):
         # Photo -> PDF/Excel high quality conversion: poora data
         # exact nikalo, server asal file ka link neeche jodega.
         prompt += (
-            " PHOTO SE FILE CONVERSION (high quality): user is "
+            " PHOTO SE FILE CONVERSION (high quality): upar "
+            "wale general OCR/matlab/explanation wale hisse is "
+            "file ke liye ignore karo. User is "
             "photo se " + _file_kind.upper() + " file chahta hai. "
             "Server tumhare jawab se asal file bana kar download "
             "link neeche jod dega, kabhi mat bolo file nahi ban "
@@ -11618,8 +11935,32 @@ async def ai_image(payload: dict):
                "ke saath saaf document ki tarah likho; table ho "
                "to markdown table me do. ")
             + "Jo saaf na padha jaye wahan [saaf nahi] likho, "
-              "number guess kabhi mat karo. Aakhir me 1-2 line "
-              "me batao file ready hai, link neeche hai.")
+              "number guess kabhi mat karo. "
+              "LAYOUT PHOTO JAISA HI RAKHO: headings ka order, "
+              "naam/pata upar, table ke column, total neeche - "
+              "jaisa photo me hai waisa hi. Sabse pehli line me "
+              "sirf ye design line likho (ye file me nahi "
+              "chhapegi, server isse photo jaisa colour/design "
+              "chunta hai): DESIGN: type=cv ya bill ya invoice "
+              "ya letter ya table ya document; header=<photo ke "
+              "upar/sidebar ka main colour, English me>; "
+              "accent=<dusra colour>; layout=sidebar-left ya "
+              "top-header ya plain. Uske baad SIRF document ka "
+              "content do - koi intro, matlab/explanation, "
+              "'file ready hai' ya chat wali line bilkul nahi; "
+              "chat me sirf short ready-message aur download "
+              "button aayega, poora text sirf file ke andar "
+              "hoga. CV/resume ho to: '# NAAM - RESUME', phir "
+              "Name:/Profession:/Contact Number:/Email:/"
+              "Location: lines, phir PROFESSIONAL SUMMARY, WORK "
+              "EXPERIENCE, SKILLS, KEY STRENGTHS, LANGUAGES, "
+              "EDUCATION, AVAILABLE FOR headings ke neeche photo "
+              "ke points exact. Bill/invoice ho to: dukaan/"
+              "company ka naam '# ' title, Bill No:/Date:/"
+              "Customer:/Phone:/Address: lines, items ki "
+              "markdown table photo ke column jaisi, aakhir me "
+              "Subtotal/Tax/Discount/Total rows aur payment/"
+              "thank-you line agar photo me ho.")
     codes = _decode_barcodes(image_b64, mime)
     if re.search(r"visual search|similar|dhoond|dhund|search karo|"
                  r"online|kharid|buy|price|daam|keemat|kahan milega|"
@@ -11852,6 +12193,8 @@ async def ai_text(payload: dict):
     text = text[:20000]
     question = str(question)[:500]
     prompt = ("File content:\n---\n" + text + "\n---\nSawal: " + question +
+              ("\n" + _GEN_PROMPT if _gen_detect(question) in
+               ("pdf", "excel", "csv") else "") +
               "\nJawab usi language me do jis me sawal hai. "
               "Roman Hindi sawal -> Roman Hindi jawab. English -> English. "
               "If user says Hindi me likho -> Devanagari Hindi; "
@@ -11881,7 +12224,8 @@ async def ai_text(payload: dict):
             parts = data["candidates"][0]["content"]["parts"]
             answer = "".join(x.get("text", "") for x in parts).strip()
             if answer:
-                return {"answer": answer}
+                return {"answer": _gen_append(answer, question,
+                                               "auto")}
         except Exception as e:
             last_err = str(e)[:160]
     return JSONResponse({"error": "File jawab nahi aaya: " + last_err},
