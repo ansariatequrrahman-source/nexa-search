@@ -278,6 +278,98 @@ TOPICS["ar"] += ["السعودية بلدية خدمات","السعودية مد
  "السعودية تأجير سيارات","السعودية فندق مكة المدينة",
  "السعودية صيدلية مستشفى","اسم طفل إسلامي معنى"]
 
+# Batch 2026-12-24: India sabse zyada, phir Pakistan, Saudi/Arab, World
+TOPICS["en"] += [
+ # India: sheher/jile naye angle, padhai, jobs, sarkari, health, paisa
+ "Lucknow Kanpur Agra Varanasi city","Jaipur Jodhpur Udaipur Kota city",
+ "Patna Gaya Bhagalpur Muzaffarpur city","Indore Bhopal Jabalpur Gwalior city",
+ "Surat Vadodara Rajkot Ahmedabad city","Pune Nagpur Nashik Aurangabad city",
+ "Bengaluru Mysuru Mangaluru Hubballi city","Chennai Madurai Coimbatore Tiruchirappalli city",
+ "Kolkata Howrah Durgapur Siliguri city","Hyderabad Warangal Vijayawada Visakhapatnam city",
+ "Kochi Thiruvananthapuram Kozhikode Thrissur city","Ludhiana Amritsar Jalandhar Patiala city",
+ "Dehradun Haridwar Rishikesh Nainital city","Shimla Manali Dharamshala Solan town",
+ "Guwahati Shillong Imphal Aizawl city","Bhubaneswar Cuttack Puri Rourkela city",
+ "Raipur Bilaspur Durg Bhilai city","Ranchi Jamshedpur Dhanbad Bokaro city",
+ "Indian school CBSE ICSE board","Indian kindergarten preschool education",
+ "Indian coaching institute JEE NEET","Indian distance education open university",
+ "Indian skill training ITI course","Indian apprenticeship training scheme",
+ "Indian government job vacancy recruitment","Indian Army Agniveer recruitment",
+ "Indian Navy Air Force recruitment","Indian paramilitary BSF CRPF recruitment",
+ "Indian teacher recruitment TET exam","Indian Anganwadi worker scheme",
+ "Indian ASHA health worker","Indian primary health centre hospital",
+ "Indian generic medicine Jan Aushadhi","Indian blood bank donation",
+ "Indian eye hospital cataract treatment","Indian dental college hospital",
+ "Indian Ayurveda Unani medicine","Indian yoga day wellness",
+ "Indian post office savings scheme","Indian provident fund EPF pension",
+ "Indian gratuity labour law","Indian minimum wage labour",
+ "Indian GST registration business","Indian MSME Udyam registration",
+ "Indian startup India scheme","Indian Mudra loan business",
+ "Indian self help group women","Indian cooperative society farming",
+ "Indian mandi agriculture market","Indian cold chain food storage",
+ "Indian rice wheat crop variety","Indian mango banana fruit farming",
+ "Indian vegetable farming onion potato","Indian spice turmeric chilli farming",
+ "Indian tea garden Assam Darjeeling","Indian coffee plantation Karnataka",
+ "Indian rubber coconut Kerala farming","Indian silk sericulture farming",
+ "Indian highway dhaba restaurant","Indian railway catering food train",
+ "Indian bus transport corporation","Indian auto rickshaw taxi service",
+ "Indian ferry boat river transport","Indian cable car ropeway tourism",
+ "Indian hill station tourism","Indian beach tourism Goa Kerala",
+ "Indian desert tourism Rajasthan","Indian palace fort tourism",
+ "Indian pilgrimage yatra temple","Indian Char Dham yatra",
+ "Indian Kumbh Mela festival","Indian Durga Puja Navratri festival",
+ "Indian Diwali Holi Eid festival India","Indian wedding marriage tradition",
+ "Indian bride groom wedding dress","Indian mehndi haldi ceremony",
+ "Indian baby name Hindu Muslim","Indian horoscope astrology panchang",
+ "Indian mobile recharge prepaid plan","Indian broadband internet provider",
+ "Indian DTH cable television","Indian OTT streaming platform",
+ "Indian news channel Hindi English","Indian newspaper Hindi Urdu English",
+ "Indian radio FM station","Indian podcast YouTube channel creator",
+ "Indian gaming BGMI Free Fire player","Indian esports tournament player",
+ "Indian chess grandmaster player","Indian tennis table tennis player",
+ "Indian shooting archery athlete","Indian weightlifting athletics athlete",
+ "Indian marathon running race","Indian cycling race tour",
+ # Pakistan
+ "Karachi Lahore Islamabad Rawalpindi city","Faisalabad Multan Peshawar Quetta city",
+ "Hyderabad Sukkur Larkana Sindh city","Gilgit Skardu Hunza valley Pakistan",
+ "Pakistan school college board exam","Pakistan government job vacancy",
+ "Pakistan Ehsaas Benazir income support","Pakistan Sehat Card health",
+ "Pakistan post office savings","Pakistan small business loan scheme",
+ "Pakistan mango kinnow fruit farming","Pakistan cotton textile industry",
+ "Pakistan bus transport Daewoo","Pakistan hill station Murree Swat tourism",
+ "Pakistan wedding mehndi tradition","Pakistan mobile package Jazz Zong Telenor",
+ "Pakistan news channel Urdu","Pakistan hockey squash player",
+ # Saudi / Arab / Islam
+ "Riyadh metro bus transport Saudi","Jeddah Corniche tourism Saudi",
+ "AlUla Diriyah heritage Saudi tourism","Taif Abha Jazan Saudi city",
+ "Dammam Khobar Dhahran Saudi city","Saudi Arabia school university education",
+ "Saudi Arabia health insurance hospital","Saudi Arabia driving licence test",
+ "Saudi Arabia rent apartment housing","Saudi Arabia remittance money transfer India Pakistan",
+ "Saudi Arabia mobile package STC Mobily Zain","Saudi Arabia Ramadan iftar food",
+ "Makkah Madinah hotel pilgrimage","Hajj Umrah dua guide Urdu Hindi",
+ "Islamic baby name meaning Urdu","Islamic dua morning evening azkar",
+ "Quran memorization children hifz","Arabic Urdu Hindi translation learning",
+ # World useful
+ "AI image generator photo tool","AI writing assistant tool",
+ "free video editor mobile app","photo background remover online tool",
+ "English speaking practice tips","interview job preparation tips",
+ "resume CV format job","online course certificate learning",
+ "healthy food diet chart","home workout exercise beginner",
+ "smartphone camera photography tips","laptop computer buying guide",
+ "electric vehicle charging station","solar inverter battery home",
+ "travel packing tips flight","hotel booking cheap tips",
+]
+TOPICS["hi"] += ["लखनऊ कानपुर आगरा वाराणसी शहर","जयपुर जोधपुर उदयपुर शहर",
+ "पटना इंदौर भोपाल सूरत शहर","भारत सरकारी नौकरी भर्ती परीक्षा",
+ "भारत किसान फसल खेती","भारत अस्पताल दवाई इलाज",
+ "भारत शादी मेहंदी त्योहार","भारत मोबाइल रिचार्ज इंटरनेट",
+ "भारत यात्रा पहाड़ समुद्र","भारत क्रिकेट फुटबॉल खिलाड़ी"]
+TOPICS["ur"] += ["کراچی لاہور اسلام آباد شہر","پاکستان سرکاری نوکری امتحان",
+ "پاکستان کسان فصل کھیتی","پاکستان ہسپتال دوائی علاج",
+ "پاکستان شادی مہندی تہوار","اسلامی دعا صبح شام اذکار"]
+TOPICS["ar"] += ["الرياض جدة الدمام السعودية مدينة","السعودية تعليم جامعة مدرسة",
+ "السعودية مستشفى تأمين صحي","السعودية سفر سياحة فندق",
+ "دعاء الصباح والمساء أذكار","أسماء أطفال إسلامية معنى"]
+
 def api(lang,params):
     params={**params,"format":"json","formatversion":"2"}
     url=f"https://{lang}.wikipedia.org/w/api.php?"+urllib.parse.urlencode(params)
@@ -302,6 +394,13 @@ docs=[];seen=set()
 with open("index.jsonl",encoding="utf-8") as f:
     for line in f:
         d=json.loads(line);docs.append(d);seen.add(d["url"])
+# Redis band ho to backup/live wale page dobara static me na judein
+import os
+if os.path.exists("backup/all-pages.jsonl"):
+    with open("backup/all-pages.jsonl",encoding="utf-8") as f:
+        for line in f:
+            try: seen.add(json.loads(line)["url"])
+            except Exception: pass
 jobs=[(lang,t) for lang,ts in TOPICS.items() for t in ts]
 added=0
 with ThreadPoolExecutor(max_workers=8) as ex:
