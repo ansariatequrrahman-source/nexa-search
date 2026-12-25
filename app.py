@@ -4937,6 +4937,15 @@ _TYPO_VOCAB = {
     "stop", "love", "live", "life", "good", "best", "new",
     "old", "big", "small", "day", "night", "time", "year",
     "people", "world", "india", "city", "food", "water",
+    # Sahi English shabd jo site vocab me kam hain: inhe typo
+    # mat samjho ("trekking" -> "tracking" ho jata tha, phir
+    # search hi galat disha me chali jati thi)
+    "trekking", "waterproof", "monsoon", "jacket", "shoes",
+    "quantum", "research", "papers", "ladakh", "hiking",
+    "camping", "backpack", "sneakers", "running", "fitness",
+    "recipe", "recipes", "tutorial", "course", "learn",
+    "history", "science", "physics", "chemistry", "biology",
+    "mathematics", "geography", "economics", "politics",
 }
 
 
@@ -5938,10 +5947,12 @@ def _web_tokens(q: str) -> list:
 
 
 def _result_hits(r: dict, tokens: list) -> int:
-    hay = (str(r.get("title", "")) + " " +
-           str(r.get("snippet", "")) + " " +
-           str(r.get("url", ""))).lower()
-    return sum(1 for t in tokens if t in hay)
+    # Shabd-poora match: "bigbasket" me "basket" ginne se
+    # kamzor result relevant lagta tha.
+    words = set(tokenize(str(r.get("title", "")) + " " +
+                         str(r.get("snippet", "")) + " " +
+                         str(r.get("url", ""))))
+    return sum(1 for t in tokens if t in words)
 
 
 def _web_blocked(title: str, url: str) -> bool:
@@ -6206,30 +6217,36 @@ def _maybe_web_fallback(q: str, result: dict, limit: int) -> dict:
     tokens = _web_tokens(web_q)
     if not tokens:
         return result
-    top = own[:10]
-    # Shabd-poora match: "bigbasket" me "basket" ginne se kamzor
-    # search mazboot lagti thi. Top-10 ke shabd set se milao.
-    top_words = set()
-    for r in top:
-        top_words.update(tokenize(
-            str(r.get("title", "")) + " " +
-            str(r.get("snippet", "")) + " " +
-            str(r.get("url", ""))))
-    covered = {t for t in tokens if t in top_words}
-    coverage = len(covered) / len(tokens)
-    # Dimag category (recommend) wali list apni taakat hai:
-    # aadhe shabd milein to web fetch ki zaroorat nahi.
-    # Curated list bhari ho (>=8) to bhi web merge nahi — warna
-    # "फोटो ai" jaisi query par web results curated photo-AI
-    # websites ko neeche dhakel dete the.
+    # Relevance HAR result par alag napo, top-10 ke shabd
+    # mila kar nahi: "best trekking shoes monsoon india" par
+    # ek result me "shoes", dusre me "monsoon", teesre me
+    # "india" tha — kul coverage poora, lekin ek bhi result
+    # asal me relevant nahi tha, aur web fallback ruk gaya.
+    # Mazboot result = query ke zyadaatar shabd EK hi result me.
+    if len(tokens) <= 1:
+        need_hits = 1
+    elif len(tokens) == 2:
+        need_hits = 2
+    elif len(tokens) == 3:
+        need_hits = 2
+    elif len(tokens) == 4:
+        need_hits = 3
+    else:
+        need_hits = -(-len(tokens) * 3 // 5)  # ceil(60%)
+    hits = [_result_hits(r, tokens) for r in own]
+    strong = [r for r, h in zip(own, hits) if h >= need_hits]
+    # Dimag category (recommend) wali curated list bhari ho
+    # (>=8) to web merge nahi — warna "फोटो ai" jaisi query
+    # par web results curated photo-AI websites ko neeche
+    # dhakel dete the.
     _intent = result.get("intent") or []
     if any(str(i).startswith("recommend:") for i in _intent) \
             and len(own) >= 8:
         return result
-    if _intent and coverage >= 0.5:
-        return result
-    weak = len(own) < 8 or coverage <= 0.75
-    if not weak:
+    # Kaafi mazboot own results hon to web fetch bilkul nahi
+    # (speed): chhoti query par 3, lambi par 5.
+    strong_need = 3 if len(tokens) <= 2 else 5
+    if len(strong) >= strong_need and len(own) >= 8:
         return result
     try:
         web = _fetch_web_results(web_q, tokens)
@@ -6244,8 +6261,11 @@ def _maybe_web_fallback(q: str, result: dict, limit: int) -> dict:
                                 str(r.get("url", "")))]
     if not web:
         return result
-    relevant_own = [r for r in own if _result_hits(r, tokens) >= 1]
-    head = relevant_own[:10] if relevant_own else own[:3]
+    # Order: mazboot own pehle, phir web, phir baaki own.
+    # Mazboot ek bhi na ho to web pehle — aadhe-relevant own
+    # ("Nike shoes India" trekking query par) web ko neeche
+    # nahi dhakelenge, wo web ke baad aayenge.
+    head = strong[:10]
     head_keys = {_norm_url_key(str(r.get("url", ""))) for r in head}
     rest_own = [r for r in own
                 if _norm_url_key(str(r.get("url", "")))
