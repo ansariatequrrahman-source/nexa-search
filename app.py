@@ -1828,6 +1828,55 @@ def home():
     }
 
 
+@app.get("/favicon")
+def favicon_route(host: str = Query(..., min_length=3, max_length=253)):
+    """Har website ka logo: site favicon -> www/parent domain ->
+    DuckDuckGo icon -> letter badge SVG. Hamesha image return,
+    kabhi khaali nahi (2026-12-25 user: her website ka logo dikhe)."""
+    import urllib.request as _ur
+    from fastapi.responses import Response as _Resp
+    h = host.strip().lower().split("/")[0].split(":")[0]
+    if not re.fullmatch(r"[a-z0-9.-]+", h) or "." not in h \
+            or h.startswith(".") or ".." in h:
+        h = "example.com"
+    bare = h[4:] if h.startswith("www.") else h
+    cands = []
+    for d in dict.fromkeys([h, "www." + bare, bare,
+                            _registrable_domain(h)]):
+        cands += [f"https://{d}/favicon.ico",
+                  f"https://{d}/favicon.png",
+                  f"https://{d}/apple-touch-icon.png"]
+    cands.append(f"https://icons.duckduckgo.com/ip3/{bare}.ico")
+    for url in cands:
+        try:
+            req = _ur.Request(url, headers={
+                "User-Agent": "Mozilla/5.0 (Linux; Android 13) "
+                              "AppleWebKit/537.36 Chrome/120 Safari/537.36"})
+            with _ur.urlopen(req, timeout=3) as r:
+                data = r.read(200_000)
+                ctype = (r.headers.get("Content-Type") or "").lower()
+            if len(data) > 100 and ("image" in ctype or
+                    data[:4] in (b"\x00\x00\x01\x00", b"\x89PNG",
+                                 b"\xff\xd8\xff\xe0", b"GIF8")):
+                return _Resp(content=data,
+                             media_type=ctype.split(";")[0]
+                             if "image" in ctype else "image/x-icon",
+                             headers={"Cache-Control":
+                                      "public, max-age=604800"})
+        except Exception:
+            continue
+    letter = (bare[0] if bare else "N").upper()
+    hue = sum(ord(c) for c in bare) % 360
+    svg = (f"<svg xmlns='http://www.w3.org/2000/svg' width='64' "
+           f"height='64'><rect width='64' height='64' rx='14' "
+           f"fill='hsl({hue},65%,45%)'/><text x='32' y='44' "
+           f"font-family='Arial,sans-serif' font-size='34' "
+           f"font-weight='bold' fill='#fff' text-anchor='middle'>"
+           f"{letter}</text></svg>")
+    return _Resp(content=svg, media_type="image/svg+xml",
+                 headers={"Cache-Control": "public, max-age=604800"})
+
+
 @app.get("/countries")
 def countries():
     counts = {"india": 0, "pakistan": 0, "saudi": 0, "world": 0}
