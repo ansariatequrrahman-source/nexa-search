@@ -1,10 +1,10 @@
 {
-  "generated_at_utc": "2026-12-24T03:17:30.111584+00:00",
-  "static_pages": 27187,
+  "generated_at_utc": "2026-12-25T03:20:57.971800+00:00",
+  "static_pages": 28975,
   "live_pages": 23668,
   "live_total_reported_by_server": 23668,
-  "total_unique_pages": 50334,
-  "health_indexed_pages": 50334,
+  "total_unique_pages": 52122,
+  "health_indexed_pages": 52122,
   "health_live_pages": 23668,
   "redis_ok": false,
   "files": [
