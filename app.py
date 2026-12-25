@@ -1967,12 +1967,10 @@ def favicon_route(host: str = Query(..., min_length=3, max_length=253)):
     got = _race(_homepage_icons(), timeout=5)
     if got:
         return _ok(got)
-    # Phase 3: icon.horse asal logo deta hai lekin ~10s leta
-    # hai — sirf aakhri koshish, phir CDN par 7 din cache,
-    # isliye ek baar ki der ke baad logo hamesha turant.
-    got = _fetch(f"https://icon.horse/icon/{bare}", timeout=13)
-    if got:
-        return _ok(got)
+    # NOTE: icon.horse test kiya — asal logo nahi, grey letter
+    # deta hai aur ~10s leta hai, isliye NAHI lagaya. Bot-block
+    # wali site (IRCTC jaisi) ka asal logo kahin se nahi milta,
+    # wahan apna rang wala letter badge hi sahi hai.
     letter = (bare[0] if bare else "N").upper()
     hue = sum(ord(c) for c in bare) % 360
     svg = (f"<svg xmlns='http://www.w3.org/2000/svg' width='64' "
