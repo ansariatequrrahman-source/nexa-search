@@ -5955,10 +5955,35 @@ def _result_hits(r: dict, tokens: list) -> int:
     return sum(1 for t in tokens if t in words)
 
 
+# v13.78: pirated movie sites kabhi result me nahi — own/live
+# index me purane ghus gaye the (bolly4u video), isliye ye
+# block har result par lagta hai, sirf web fallback par nahi.
+_PIRATED_TERMS = (
+    "bolly4u", "boly4u", "hdhub4u", "moviesflix", "vegamovies",
+    "mkvcinemas", "9xmovies", "filmyzilla", "extramovies",
+    "moviesmod", "katmovie", "123movies", "fmovies", "putlocker",
+    "rarbg", "torrentgalaxy", "thepiratebay", "piratebay",
+    "1337x", "limetorrents", "tamilrockers", "isaimini",
+    "movierulz", "worldfree4u", "desiremovies", "skymovies",
+    "downloadhub", "hdpopcorns", "moviescounter", "filmywap",
+    "jalshamoviez", "mp4moviez", "khatrimaza", "pagalmovies",
+    "bollyflix", "cinevood", "hdmovieshub", "movieswood",
+    "dailymovieshub", "300mbfilms", "yts.mx", "yts.am",
+    "torrentz", "kickasstorrents", "eztv", "nyaa.si",
+)
+
+
+def _pirated_blocked(title: str, url: str) -> bool:
+    hay = (str(title) + " " + str(url)).lower()
+    return any(term in hay for term in _PIRATED_TERMS)
+
+
 def _web_blocked(title: str, url: str) -> bool:
     host, _p = _host_path(url)
     if any(host == h or host.endswith("." + h)
            for h in _WEB_BLOCK_HOSTS):
+        return True
+    if _pirated_blocked(title, url):
         return True
     hay = (title + " " + url).lower()
     return any(term in hay for term in _WEB_BLOCK_TERMS)
@@ -7201,6 +7226,14 @@ def search(q: str = "", limit: int = 20, country: str = "",
         result["results"] = [_cur] + _rest
         result["count"] = len(result["results"])
         result["currency"] = _cur["currency"]
+    # v13.78: pirated site own/live/web kahin se bhi aaye,
+    # final result se hamesha bahar (bolly4u video fix).
+    _clean = [r for r in result.get("results", [])
+              if not _pirated_blocked(str(r.get("title", "")),
+                                      str(r.get("url", "")))]
+    if len(_clean) != len(result.get("results", [])):
+        result["results"] = _clean
+        result["count"] = len(_clean)
     # Ek hi round trip me render ka sab kuch: har result par
     # title/url/snippet/score/own pakka (purana app extra field
     # ignore karta hai, naya app own badge isi se lagata hai)
@@ -12532,7 +12565,9 @@ async def ingest(payload: dict):
     items = payload.get("items", [])
     if not isinstance(items, list):
         items = []
-    items = [it for it in items if isinstance(it, dict)][:50]
+    items = [it for it in items if isinstance(it, dict)
+             and not _pirated_blocked(str(it.get("title", "")),
+                                     str(it.get("url", "")))][:50]
     save_live_pages(items)
     # _static_url_set ko mutate mat karo; batch ke andar ke duplicate
     # alag seen set se pakdo.
@@ -12546,7 +12581,8 @@ async def ingest(payload: dict):
         title = str(it.get("title", "")).strip()[:200]
         snippet = str(it.get("snippet", "")).strip()[:500]
         if not url.startswith("http") or not title \
-                or url in seen or url in static_seen or url in _DEAD_URLS:
+                or url in seen or url in static_seen or url in _DEAD_URLS \
+                or _pirated_blocked(title, url):
             continue
         text = snippet or title
         doc_idx = len(docs)
