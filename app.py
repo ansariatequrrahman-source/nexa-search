@@ -5971,10 +5971,11 @@ def _strip_html(s: str) -> str:
     return _WS_RE.sub(" ", _html.unescape(s)).strip()
 
 
-def _web_fetch(url: str, timeout: float = 2.6) -> str:
+def _web_fetch(url: str, timeout: float = 2.6,
+               ua: str = "") -> str:
     import urllib.request
     req = urllib.request.Request(url, headers={
-        "User-Agent": ("Mozilla/5.0 (Linux; Android 14) "
+        "User-Agent": ua or ("Mozilla/5.0 (Linux; Android 14) "
                        "AppleWebKit/537.36 (KHTML, like Gecko) "
                        "Chrome/124.0 Mobile Safari/537.36"),
         "Accept-Language": "en-US,en;q=0.9,hi;q=0.8",
@@ -6097,10 +6098,13 @@ def _web_from_ddg_lite(q: str) -> list:
 def _web_from_wikipedia(q: str) -> list:
     import urllib.parse
     out = []
+    # Wikimedia robot policy: pehchan wala UA do, warna
+    # shared IP par 429 milta hai aur web khaali reh jata hai.
     data = json.loads(_web_fetch(
         "https://en.wikipedia.org/w/api.php?action=query"
         "&list=search&format=json&srlimit=10&srsearch=" +
-        urllib.parse.quote_plus(q)))
+        urllib.parse.quote_plus(q),
+        ua="NexaSearch/1.0 (https://nexa-search-zeta.vercel.app)"))
     for r in (data.get("query") or {}).get("search") or []:
         title = str(r.get("title", "")).strip()
         if title:
