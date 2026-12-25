@@ -13273,7 +13273,7 @@ def _fetch_single_feed(feed_info):
             req = _urlreq.Request(url, headers={"User-Agent": "Mozilla/5.0 (compatible; NexaSearch/1.0)"})
             xml_bytes = _urlreq.urlopen(req, timeout=4).read()
             root = _ET.fromstring(xml_bytes)
-            for item in root.findall(".//item")[:12]:
+            for item in root.findall(".//item")[:16]:
                 title = (item.findtext("title") or "").strip()
                 link = (item.findtext("link") or "").strip()
                 img = _news_image_fix(_extract_rss_image(item))
@@ -13469,7 +13469,32 @@ _NEWS_FEEDS = {
 _NEWS_CAT_ALIAS = {"for you": "all", "foryou": "all", "": "all",
                    "tech": "technology", "sports": "cricket",
                    "sport": "cricket"}
-_news_cache: dict = {}  # category -> (time, merged list)
+_news_cache: dict = {}  # category -> (time, articles pool, videos pool)
+_NEWS_POOL_TTL = 300    # taaza RSS har 5 minute (pehle 15 minute tha)
+_NEWS_ROTATE_SECS = 30  # har 30 second me card order automatic badle
+_NEWS_CC = ("public, max-age=0, s-maxage=30, "
+            "stale-while-revalidate=60")
+
+
+def _news_rotate(articles, videos):
+    """Wahi photo/video card, har 30 second me naya order:
+    Discover khud badalta rahe, refresh dabana na pade.
+    2 article + 1 video rhythm aur kul 30 card waisa hi."""
+    bucket = int(_time.time() // _NEWS_ROTATE_SECS)
+    if articles:
+        off = (bucket * 3) % len(articles)
+        articles = articles[off:] + articles[:off]
+    if videos:
+        off = bucket % len(videos)
+        videos = videos[off:] + videos[:off]
+    merged, ai, vi = [], 0, 0
+    while (ai < len(articles) or vi < len(videos)) and len(merged) < 30:
+        for _ in range(2):
+            if ai < len(articles) and len(merged) < 30:
+                merged.append(articles[ai]); ai += 1
+        if vi < len(videos) and len(merged) < 30:
+            merged.append(videos[vi]); vi += 1
+    return merged, bucket
 
 
 @app.get("/news")
@@ -13480,11 +13505,11 @@ def get_discover_news(request: Request = None, category: str = ""):
     if cat not in _NEWS_FEEDS:
         cat = "all"
     hit = _news_cache.get(cat)
-    if hit and _time.time() - hit[0] < 900:
+    if hit and _time.time() - hit[0] < _NEWS_POOL_TTL:
+        merged, bucket = _news_rotate(hit[1], hit[2])
         return _etag_json(
-            request, {"news": hit[1], "category": cat},
-            "public, max-age=0, s-maxage=900, "
-            "stale-while-revalidate=1800")
+            request, {"news": merged, "category": cat,
+                      "rotation": bucket}, _NEWS_CC)
     feeds = _NEWS_FEEDS[cat]
     vqueries = _NEWS_VIDEO_QUERIES.get(cat, [])
     with _ThreadPoolExecutor(
@@ -13499,11 +13524,11 @@ def get_discover_news(request: Request = None, category: str = ""):
     # All me India sabse bada hissa: pehle 2 bucket (HT/Indian
     # Express) har round me 2-2, baaki 1-1.
     articles, seen_urls, seen_titles = [], set(), set()
-    for i in range(12):
+    for i in range(16):
         for bi, b in enumerate(buckets):
             take = 2 if (cat == "all" and bi < 2) else 1
             for j in range(i * take, i * take + take):
-                if j < len(b) and len(articles) < 26 \
+                if j < len(b) and len(articles) < 40 \
                         and b[j]["url"] not in seen_urls \
                         and b[j]["title"].lower()[:60] not in seen_titles:
                     seen_urls.add(b[j]["url"])
@@ -13525,7 +13550,7 @@ def get_discover_news(request: Request = None, category: str = ""):
     # to article hata do (pool bada hai, feed phir bhi bhari
     # rahegi) — Chrome Discover me har card par photo hoti hai,
     # text-only card user ko bug lagta hai.
-    missing = [item for item in articles if not item["image"]][:20]
+    missing = [item for item in articles if not item["image"]][:30]
     if missing:
         with _ThreadPoolExecutor(max_workers=8) as pool:
             og_images = list(pool.map(
@@ -13536,19 +13561,10 @@ def get_discover_news(request: Request = None, category: str = ""):
                 item["image"] = og
     articles = [item for item in articles if item["image"]]
 
-    merged, ai, vi = [], 0, 0
-    while (ai < len(articles) or vi < len(videos)) and len(merged) < 30:
-        # 2 article, 1 video ka rhythm; ek khatm ho to dusra chale
-        for _ in range(2):
-            if ai < len(articles) and len(merged) < 30:
-                merged.append(articles[ai]); ai += 1
-        if vi < len(videos) and len(merged) < 30:
-            merged.append(videos[vi]); vi += 1
-
-
+    merged, bucket = _news_rotate(articles, videos)
     if merged:
-        _news_cache[cat] = (_time.time(), merged)
+        _news_cache[cat] = (_time.time(), articles, videos)
     return _etag_json(
-        request, {"news": merged, "category": cat},
-        ("public, max-age=0, s-maxage=900, "
-         "stale-while-revalidate=1800") if merged else "no-store")
+        request, {"news": merged, "category": cat,
+                  "rotation": bucket},
+        _NEWS_CC if merged else "no-store")
