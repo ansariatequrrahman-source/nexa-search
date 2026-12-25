@@ -827,6 +827,9 @@ def _build_bm25_fast() -> None:
 
 # Band (404/410/526 confirm) page - live/Redis se bhi na dikhein, dobara add na hon.
 _DEAD_URLS = {
+    'https://adon-web.awakast.com/en/recruiter/',
+    'https://adon-web.awakast.com/',
+    'https://adon-web.awakast.com',
     'https://galactica.org/',
     'https://inshot.com/youcut',
     'https://www.avg.com/en-us/avg-cleaner',
