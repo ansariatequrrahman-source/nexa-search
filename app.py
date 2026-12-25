@@ -5971,7 +5971,7 @@ def _strip_html(s: str) -> str:
     return _WS_RE.sub(" ", _html.unescape(s)).strip()
 
 
-def _web_fetch(url: str, timeout: float = 2.0) -> str:
+def _web_fetch(url: str, timeout: float = 2.6) -> str:
     import urllib.request
     req = urllib.request.Request(url, headers={
         "User-Agent": ("Mozilla/5.0 (Linux; Android 14) "
@@ -6135,10 +6135,10 @@ def _fetch_web_results(q: str, tokens: list) -> list:
                             ("wiki", _web_from_wikipedia))]
     for t in threads:
         t.start()
-    # Kul deadline 1.9s: pehle har thread ko alag 3.5s milta tha,
-    # sab slow hon to search 10s+ atak sakti thi. Jo source is
-    # samay me aa gaya wahi use hoga, baaki peeche chhod do.
-    _deadline = _time.time() + 1.9
+    # Kul deadline 2.7s: pehle 1.9s tha, slow source (Bing
+    # Vercel se) aksar usi ke baad aata tha aur web khaali
+    # reh jata tha. Ye sirf kamzor-own query par chalta hai.
+    _deadline = _time.time() + 2.7
     for t in threads:
         t.join(timeout=max(0.0, _deadline - _time.time()))
     need = min(2, len(tokens)) if tokens else 0
@@ -6163,9 +6163,13 @@ def _fetch_web_results(q: str, tokens: list) -> list:
             out.append(cand)
             if len(out) >= 20:
                 break
-    if len(_WEB_FB_CACHE) >= 500:
-        _WEB_FB_CACHE.pop(next(iter(_WEB_FB_CACHE)), None)
-    _WEB_FB_CACHE[key] = (_time.time(), [dict(r) for r in out])
+    # Khaali web cache mat karo: ek baar source slow/fail ho
+    # jaye to 30 minute tak har search bina web ke aati thi.
+    if out:
+        if len(_WEB_FB_CACHE) >= 500:
+            _WEB_FB_CACHE.pop(next(iter(_WEB_FB_CACHE)), None)
+        _WEB_FB_CACHE[key] = (_time.time(),
+                              [dict(r) for r in out])
     return out
 
 
@@ -6253,6 +6257,10 @@ def _maybe_web_fallback(q: str, result: dict, limit: int) -> dict:
     except Exception:
         web = []
     if not web:
+        # Kamzor result lambi cache me na atke: agli search
+        # par web dobara try ho.
+        result = dict(result)
+        result["weak_no_web"] = True
         return result
     own_keys = {_norm_url_key(str(r.get("url", ""))) for r in own}
     web = [r for r in web
@@ -7201,6 +7209,8 @@ def search(q: str = "", limit: int = 20, country: str = "",
     ttl, _cc = _search_cache_policy(q, result.get("count", -1))
     if result.get("click_boosted"):
         ttl = min(ttl, 60)  # click boost CDN/memory me na atke
+    if result.get("weak_no_web"):
+        ttl = min(ttl, 60)  # web fail hua tha, jaldi dobara try
     if result.get("currency"):
         ttl = min(ttl, 3600)  # rate roz badalta hai
     if result.get("location_cards"):
@@ -7522,7 +7532,7 @@ def search_route(request: Request, q: str = Query(..., min_length=1),
     else:
         result = search(q=q, limit=limit, country=country, lang=lang)
     _ttl, cc = _search_cache_policy(q, result.get("count", -1))
-    if result.get("click_boosted"):
+    if result.get("click_boosted") or result.get("weak_no_web"):
         cc = ("public, max-age=30, s-maxage=60, "
               "stale-while-revalidate=120")
     return _etag_json(request, result, cc)
