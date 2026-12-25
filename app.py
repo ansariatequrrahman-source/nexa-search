@@ -1853,28 +1853,72 @@ def favicon_route(host: str = Query(..., min_length=3, max_length=253)):
                             _registrable_domain(h)]):
         cands += [f"https://{d}/favicon.ico",
                   f"https://{d}/favicon.png",
-                  f"https://{d}/apple-touch-icon.png"]
+                  f"https://{d}/favicon.svg",
+                  f"https://{d}/apple-touch-icon.png",
+                  f"https://{d}/apple-touch-icon-precomposed.png",
+                  f"https://{d}/android-chrome-192x192.png"]
     cands.append(
         f"https://www.google.com/s2/favicons?domain={bare}&sz=64")
+    cands.append(
+        f"https://www.google.com/s2/favicons?domain=www.{bare}&sz=64")
     cands.append(f"https://icons.duckduckgo.com/ip3/{bare}.ico")
+    cands.append(f"https://icons.duckduckgo.com/ip3/www.{bare}.ico")
 
-    def _fetch(url):
+    def _fetch(url, timeout=3):
         try:
             req = _ur.Request(url, headers={
                 "User-Agent": "Mozilla/5.0 (Linux; Android 13) "
                               "AppleWebKit/537.36 Chrome/120 Safari/537.36"})
-            with _ur.urlopen(req, timeout=3) as r:
+            with _ur.urlopen(req, timeout=timeout) as r:
                 if r.status != 200:
                     return None
                 data = r.read(200_000)
                 ctype = (r.headers.get("Content-Type") or "").lower()
+            # 1x1 transparent (faviconkit/yandex) size<=100 se
+            # reject; SVG/WebP bhi asal logo ho sakta hai.
             if len(data) > 100 and ("image" in ctype or
                     data[:4] in (b"\x00\x00\x01\x00", b"\x89PNG",
-                                 b"\xff\xd8\xff\xe0", b"GIF8")):
+                                 b"\xff\xd8\xff\xe0", b"GIF8",
+                                 b"RIFF") or
+                    b"<svg" in data[:300].lower()):
+                if "image" not in ctype:
+                    ctype = ("image/svg+xml"
+                             if b"<svg" in data[:300].lower()
+                             else "image/x-icon")
                 return (data, ctype)
         except Exception:
             pass
         return None
+
+    def _homepage_icons():
+        # Kuch site (IRCTC, Archana Kitchen, WhereIsMyTrain)
+        # /favicon.ico par 403/HTML deti hain aur Google/DDG
+        # par bhi logo nahi — asal logo homepage ke
+        # <link rel="icon"> me hota hai, wahi nikalo.
+        from urllib.parse import urljoin as _join
+        found = []
+        for base in (f"https://www.{bare}/", f"https://{bare}/"):
+            try:
+                req = _ur.Request(base, headers={
+                    "User-Agent": "Mozilla/5.0 (Linux; Android 13) "
+                                  "AppleWebKit/537.36 Chrome/120 "
+                                  "Safari/537.36"})
+                with _ur.urlopen(req, timeout=4) as r:
+                    if r.status != 200:
+                        continue
+                    html = r.read(300_000).decode("utf-8", "ignore")
+                for tag in re.findall(r"<link[^>]+>", html, re.I):
+                    if "icon" not in tag.lower():
+                        continue
+                    m = re.search(r'href=["\']([^"\']+)["\']',
+                                  tag, re.I)
+                    if m:
+                        found.append(_join(base, m.group(1)))
+                if found:
+                    break
+            except Exception:
+                continue
+        return found[:6]
 
     # v13.70: memory cache (warm instance par 0ms) + race —
     # pehla sahi logo milte hi return, sabse dheeme candidate
@@ -1889,26 +1933,46 @@ def favicon_route(host: str = Query(..., min_length=3, max_length=253)):
                               "public, max-age=604800, "
                               "s-maxage=604800, "
                               "stale-while-revalidate=86400"})
-    pool = _Pool(max_workers=8)
-    try:
-        for fut in _done([pool.submit(_fetch, u) for u in cands],
-                         timeout=4):
-            got = fut.result()
-            if got:
-                data, ctype = got
-                if len(_FAVICON_CACHE) < 500:
-                    _FAVICON_CACHE[bare] = got
-                return _Resp(content=data,
-                             media_type=ctype.split(";")[0]
-                             if "image" in ctype else "image/x-icon",
-                             headers={"Cache-Control":
-                                      "public, max-age=604800, "
-                                      "s-maxage=604800, "
-                                      "stale-while-revalidate=86400"})
-    except Exception:
-        pass
-    finally:
-        pool.shutdown(wait=False, cancel_futures=True)
+    def _ok(got):
+        data, ctype = got
+        if len(_FAVICON_CACHE) < 500:
+            _FAVICON_CACHE[bare] = got
+        return _Resp(content=data,
+                     media_type=ctype.split(";")[0]
+                     if "image" in ctype else "image/x-icon",
+                     headers={"Cache-Control":
+                              "public, max-age=604800, "
+                              "s-maxage=604800, "
+                              "stale-while-revalidate=86400"})
+
+    def _race(urls, timeout, fetch_timeout=3):
+        pool = _Pool(max_workers=8)
+        try:
+            for fut in _done(
+                    [pool.submit(_fetch, u, fetch_timeout)
+                     for u in urls], timeout=timeout):
+                got = fut.result()
+                if got:
+                    return got
+        except Exception:
+            pass
+        finally:
+            pool.shutdown(wait=False, cancel_futures=True)
+        return None
+
+    got = _race(cands, timeout=4)
+    if got:
+        return _ok(got)
+    # Phase 2: homepage <link rel=icon> se asal logo path.
+    got = _race(_homepage_icons(), timeout=5)
+    if got:
+        return _ok(got)
+    # Phase 3: icon.horse asal logo deta hai lekin ~10s leta
+    # hai — sirf aakhri koshish, phir CDN par 7 din cache,
+    # isliye ek baar ki der ke baad logo hamesha turant.
+    got = _fetch(f"https://icon.horse/icon/{bare}", timeout=13)
+    if got:
+        return _ok(got)
     letter = (bare[0] if bare else "N").upper()
     hue = sum(ord(c) for c in bare) % 360
     svg = (f"<svg xmlns='http://www.w3.org/2000/svg' width='64' "
@@ -1917,8 +1981,12 @@ def favicon_route(host: str = Query(..., min_length=3, max_length=253)):
            f"font-family='Arial,sans-serif' font-size='34' "
            f"font-weight='bold' fill='#fff' text-anchor='middle'>"
            f"{letter}</text></svg>")
+    # Letter badge 7 din cache NAHI — warna ek baar fail hua
+    # logo hafte bhar letter hi dikhta tha. Chhota cache,
+    # agli baar asal logo phir try hoga.
     return _Resp(content=svg, media_type="image/svg+xml",
-                 headers={"Cache-Control": "public, max-age=604800"})
+                 headers={"Cache-Control":
+                          "public, max-age=1800, s-maxage=600"})
 
 
 @app.get("/countries")
