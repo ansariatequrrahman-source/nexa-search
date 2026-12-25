@@ -1828,6 +1828,9 @@ def home():
     }
 
 
+_FAVICON_CACHE = {}
+
+
 @app.get("/favicon")
 def favicon_route(host: str = Query(..., min_length=3, max_length=253)):
     """Har website ka logo: site favicon -> www/parent domain ->
@@ -1837,7 +1840,8 @@ def favicon_route(host: str = Query(..., min_length=3, max_length=253)):
     MX Player/JioTV ka /favicon.ico HTML deta hai, asal logo
     Google service se milta hai)."""
     import urllib.request as _ur
-    from concurrent.futures import ThreadPoolExecutor as _Pool
+    from concurrent.futures import (ThreadPoolExecutor as _Pool,
+                                    as_completed as _done)
     from fastapi.responses import Response as _Resp
     h = host.strip().lower().split("/")[0].split(":")[0]
     if not re.fullmatch(r"[a-z0-9.-]+", h) or "." not in h \
@@ -1872,16 +1876,39 @@ def favicon_route(host: str = Query(..., min_length=3, max_length=253)):
             pass
         return None
 
-    with _Pool(max_workers=8) as pool:
-        results = list(pool.map(_fetch, cands))
-    for got in results:  # priority order wahi, sirf tez
-        if got:
-            data, ctype = got
-            return _Resp(content=data,
-                         media_type=ctype.split(";")[0]
-                         if "image" in ctype else "image/x-icon",
-                         headers={"Cache-Control":
-                                  "public, max-age=604800"})
+    # v13.70: memory cache (warm instance par 0ms) + race —
+    # pehla sahi logo milte hi return, sabse dheeme candidate
+    # ka intezaar nahi (pool.map sab ka wait karta tha).
+    cached = _FAVICON_CACHE.get(bare)
+    if cached:
+        data, ctype = cached
+        return _Resp(content=data,
+                     media_type=ctype.split(";")[0]
+                     if "image" in ctype else "image/x-icon",
+                     headers={"Cache-Control":
+                              "public, max-age=604800, "
+                              "s-maxage=604800, "
+                              "stale-while-revalidate=86400"})
+    pool = _Pool(max_workers=8)
+    try:
+        for fut in _done([pool.submit(_fetch, u) for u in cands],
+                         timeout=4):
+            got = fut.result()
+            if got:
+                data, ctype = got
+                if len(_FAVICON_CACHE) < 500:
+                    _FAVICON_CACHE[bare] = got
+                return _Resp(content=data,
+                             media_type=ctype.split(";")[0]
+                             if "image" in ctype else "image/x-icon",
+                             headers={"Cache-Control":
+                                      "public, max-age=604800, "
+                                      "s-maxage=604800, "
+                                      "stale-while-revalidate=86400"})
+    except Exception:
+        pass
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
     letter = (bare[0] if bare else "N").upper()
     hue = sum(ord(c) for c in bare) % 360
     svg = (f"<svg xmlns='http://www.w3.org/2000/svg' width='64' "
