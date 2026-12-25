@@ -1831,9 +1831,13 @@ def home():
 @app.get("/favicon")
 def favicon_route(host: str = Query(..., min_length=3, max_length=253)):
     """Har website ka logo: site favicon -> www/parent domain ->
-    DuckDuckGo icon -> letter badge SVG. Hamesha image return,
-    kabhi khaali nahi (2026-12-25 user: her website ka logo dikhe)."""
+    Google favicon service -> letter badge SVG. Hamesha image
+    return, kabhi khaali nahi. v13.69: sab candidates parallel
+    (pehle ek-ek karke 15s+ lagta tha, logo gayab lagta tha;
+    MX Player/JioTV ka /favicon.ico HTML deta hai, asal logo
+    Google service se milta hai)."""
     import urllib.request as _ur
+    from concurrent.futures import ThreadPoolExecutor as _Pool
     from fastapi.responses import Response as _Resp
     h = host.strip().lower().split("/")[0].split(":")[0]
     if not re.fullmatch(r"[a-z0-9.-]+", h) or "." not in h \
@@ -1846,25 +1850,38 @@ def favicon_route(host: str = Query(..., min_length=3, max_length=253)):
         cands += [f"https://{d}/favicon.ico",
                   f"https://{d}/favicon.png",
                   f"https://{d}/apple-touch-icon.png"]
+    cands.append(
+        f"https://www.google.com/s2/favicons?domain={bare}&sz=64")
     cands.append(f"https://icons.duckduckgo.com/ip3/{bare}.ico")
-    for url in cands:
+
+    def _fetch(url):
         try:
             req = _ur.Request(url, headers={
                 "User-Agent": "Mozilla/5.0 (Linux; Android 13) "
                               "AppleWebKit/537.36 Chrome/120 Safari/537.36"})
             with _ur.urlopen(req, timeout=3) as r:
+                if r.status != 200:
+                    return None
                 data = r.read(200_000)
                 ctype = (r.headers.get("Content-Type") or "").lower()
             if len(data) > 100 and ("image" in ctype or
                     data[:4] in (b"\x00\x00\x01\x00", b"\x89PNG",
                                  b"\xff\xd8\xff\xe0", b"GIF8")):
-                return _Resp(content=data,
-                             media_type=ctype.split(";")[0]
-                             if "image" in ctype else "image/x-icon",
-                             headers={"Cache-Control":
-                                      "public, max-age=604800"})
+                return (data, ctype)
         except Exception:
-            continue
+            pass
+        return None
+
+    with _Pool(max_workers=8) as pool:
+        results = list(pool.map(_fetch, cands))
+    for got in results:  # priority order wahi, sirf tez
+        if got:
+            data, ctype = got
+            return _Resp(content=data,
+                         media_type=ctype.split(";")[0]
+                         if "image" in ctype else "image/x-icon",
+                         headers={"Cache-Control":
+                                  "public, max-age=604800"})
     letter = (bare[0] if bare else "N").upper()
     hue = sum(ord(c) for c in bare) % 360
     svg = (f"<svg xmlns='http://www.w3.org/2000/svg' width='64' "
