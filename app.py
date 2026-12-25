@@ -1890,6 +1890,50 @@ def favicon_route(host: str = Query(..., min_length=3, max_length=253)):
             pass
         return None
 
+    def _normalize(got):
+        # v13.90 logo fix (user video): kuch favicon safed/
+        # transparent hote hain (TechCrunch) — pale circle par
+        # blank dikhte the; kuch ICO kheenche hue dikhte the.
+        # Har logo 64x64 PNG: aspect sahi, safed logo ke peeche
+        # dark bg, baaki ke peeche safed bg — har website ka
+        # logo saaf dikhe. SVG waisa hi (vector saaf hai).
+        data, ctype = got
+        if "svg" in ctype or b"<svg" in data[:300].lower():
+            return got
+        try:
+            import io as _io
+            from PIL import Image as _Im
+            im = _Im.open(_io.BytesIO(data))
+            if getattr(im, "n_frames", 1) > 1:
+                im.seek(0)
+            im = im.convert("RGBA")
+            alpha = im.getchannel("A")
+            bbox = alpha.getbbox()
+            if not bbox:
+                return None
+            opaque = sum(1 for a in alpha.getdata() if a > 200)
+            if opaque < max(4, im.width * im.height * 0.003):
+                return None
+            px = [p for p in im.getdata() if p[3] > 200]
+            light = sum(1 for r, g, b, a in px
+                        if (0.299 * r + 0.587 * g + 0.114 * b) > 215)
+            dark_bg = px and light / len(px) > 0.8
+            bg = (17, 24, 39, 255) if dark_bg else (255, 255, 255, 255)
+            canvas = _Im.new("RGBA", (64, 64), bg)
+            full = (opaque > im.width * im.height * 0.95
+                    and abs(im.width - im.height) <= 2)
+            icon = im if full else im.crop(bbox)
+            box = 64 if full else 48
+            icon.thumbnail((box, box), _Im.LANCZOS)
+            canvas.alpha_composite(
+                icon, ((64 - icon.width) // 2,
+                       (64 - icon.height) // 2))
+            out = _io.BytesIO()
+            canvas.convert("RGB").save(out, "PNG")
+            return (out.getvalue(), "image/png")
+        except Exception:
+            return got
+
     def _homepage_icons():
         # Kuch site (IRCTC, Archana Kitchen, WhereIsMyTrain)
         # /favicon.ico par 403/HTML deti hain aur Google/DDG
@@ -1953,7 +1997,9 @@ def favicon_route(host: str = Query(..., min_length=3, max_length=253)):
                      for u in urls], timeout=timeout):
                 got = fut.result()
                 if got:
-                    return got
+                    got = _normalize(got)
+                    if got:
+                        return got
         except Exception:
             pass
         finally:
