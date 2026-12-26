@@ -6019,6 +6019,9 @@ _PIRATED_TERMS = (
     "bollyflix", "cinevood", "hdmovieshub", "movieswood",
     "dailymovieshub", "300mbfilms", "yts.mx", "yts.am",
     "torrentz", "kickasstorrents", "eztv", "nyaa.si",
+    # 2026-12-26 user screenshot: play4u.org free HD movie
+    # streaming (pirated), play4u.net slot demos (betting).
+    "play4u.org", "play4u.net",
 )
 
 
