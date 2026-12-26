@@ -6036,7 +6036,33 @@ _PIRATED_TERMS = (
 )
 
 
+# Dangerous/phishing site kabhi result me nahi — user video
+# 2026-12-26: pixelz.ai par Safe Browsing phishing warning
+# aaya, site survey-twist.com / anthe-qpp.com (cert galat)
+# par bhejti hai. Index se hatayi, yahan block taaki web
+# fallback/auto-add se dobara na jude.
+_DANGEROUS_HOSTS = (
+    "pixelz.ai",
+    "survey-twist.com",
+    "anthe-qpp.com",
+    # Audit 2026-12-26 (904 AI-tool hosts): band AI site ke
+    # domain ab gambling/spam par bhejte hain.
+    "genshare.io",          # -> prisminfracon.in (B52club)
+    "prisminfracon.in",
+    "scribblediffusion.com",  # -> xoilac football streaming
+    "xoilac-bongdatructiep.lol",
+    "dreamlike.art",        # -> meega188.com (gambling)
+    "meega188.com",
+    "chatarena.org",        # -> linkd5fire138.com (spam)
+    "linkd5fire138.com",
+)
+
+
 def _pirated_blocked(title: str, url: str) -> bool:
+    host, _p = _host_path(url)
+    if any(host == h or host.endswith("." + h)
+           for h in _DANGEROUS_HOSTS):
+        return True
     hay = (str(title) + " " + str(url)).lower()
     return any(term in hay for term in _PIRATED_TERMS)
 
