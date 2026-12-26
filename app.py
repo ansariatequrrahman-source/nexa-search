@@ -8695,7 +8695,10 @@ def _split_conversation(q: str):
 
 # ---- Samajh (Google AI/ChatGPT/Gemini jaisi): vague Hinglish,
 # spelling galti, adhoora sawal, user ka asal goal ----
-_SPELL_FIX = {
+# NOTE: naam _SPELL_FIX mat rakho - wo upar wali badi search alias
+# list (insta->instagram, fb->facebook) ko mita deta tha, isliye
+# "insta" par Instagram upar nahi aata tha (2026-12-26 fix).
+_AI_SPELL_FIX = {
     "englsh": "english", "englis": "english", "sikna": "sikhna",
     "seekna": "sikhna", "chaye": "chahiye", "chahye": "chahiye",
     "mujko": "mujhe", "kese": "kaise", "kaisa": "kaisa",
@@ -8719,7 +8722,7 @@ _GOAL_RULES = [
     ("photo_file", r"photo|image|pdf|file|document"),
 ]
 def _ai_goal(q: str) -> str:
-    ql = " ".join(_SPELL_FIX.get(w, w) for w in q.lower().split())
+    ql = " ".join(_AI_SPELL_FIX.get(w, w) for w in q.lower().split())
     for name, pat in _GOAL_RULES:
         if re.search(pat, ql):
             return name
