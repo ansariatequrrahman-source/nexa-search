@@ -5443,6 +5443,17 @@ def understand_query(q: str) -> dict:
             r = re.sub(r"\b(\w+)( \1\b)+", r"\1", r.strip())
             if r and r != base and r not in related:
                 related.append(r)
+    # Pirated naam (bolly4u/hdhub4u/play4u.org) result me block
+    # hai, lekin related chip "bolly4u login / app download"
+    # bol kar wahi pirated site ki taraf bhej raha tha
+    # (live saboot 2026-12-26). Aisi query par related sirf
+    # legal movie/streaming naam honge, pirated naam kabhi nahi.
+    _base_sq = re.sub(r"[^a-z0-9]", "", base.lower())
+    if any(re.sub(r"[^a-z0-9]", "", _t) in _base_sq
+           for _t in _PIRATED_TERMS):
+        related = ["legal movie apps", "official streaming apps",
+                   "youtube movies", "hotstar", "netflix",
+                   "amazon prime video", "zee5", "sony liv"]
     return {
         "corrected_query": corrected_q if corrected_q != " ".join(raw) else "",
         "corrected_tokens": corrected,
