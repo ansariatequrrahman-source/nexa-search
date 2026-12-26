@@ -827,6 +827,17 @@ def _build_bm25_fast() -> None:
 
 # Band (404/410/526 confirm) page - live/Redis se bhi na dikhein, dobara add na hon.
 _DEAD_URLS = {
+    # 2026-12-26 user screenshot: dono domain band hain -
+    # snapinsta.app Instagram LLC ko transfer (WIPO 2025),
+    # saveinsta.app connect hi nahi hota. Logo bhi isiliye
+    # letter wala aata tha. Working same-name site curated
+    # downloader list me laga di (snapinsta.to/savesinsta.net).
+    'https://saveinsta.app/',
+    'https://saveinsta.app',
+    'https://www.saveinsta.app/',
+    'https://snapinsta.app/',
+    'https://snapinsta.app',
+    'https://www.snapinsta.app/',
     'https://adon-web.awakast.com/en/recruiter/',
     'https://adon-web.awakast.com/',
     'https://adon-web.awakast.com',
@@ -2790,9 +2801,9 @@ _RECOMMEND = [
       "tiktok downloader", "reel download", "status download"],
      ["downloader"],
      "instagram reels downloader video download online free",
-     [("SnapInsta", "https://snapinsta.app/", "SnapInsta - Instagram reels, video aur photo downloader."),
+     [("SnapInsta", "https://snapinsta.to/", "SnapInsta - Instagram reels, video aur photo downloader."),
       ("iGram", "https://igram.world/", "iGram - Instagram video aur reels downloader."),
-      ("SaveInsta", "https://saveinsta.app/", "SaveInsta - Instagram reels downloader online."),
+      ("SaveInsta", "https://savesinsta.net/", "SaveInsta - Instagram reels downloader online."),
       ("SSSTik", "https://ssstik.io/", "SSSTik - TikTok video downloader bina watermark."),
       ("SnapTik", "https://snaptik.app/", "SnapTik - TikTok downloader online."),
       ("FastDL", "https://fastdl.app/", "FastDL - Instagram downloader reels aur story.")]),
