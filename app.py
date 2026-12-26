@@ -5184,6 +5184,84 @@ def smart_understand_query(q: str):
     }
 
 
+def _custom_related(base: str) -> list:
+    """Har search ke hisaab se chhote useful related chips.
+    Sirf related list ke liye hai — ranking/index ko nahi chhedta."""
+    q = " " + base.lower().strip() + " "
+    words = set(base.lower().split())
+    def has(*ws):
+        return bool(words & set(ws)) or any(w in q for w in ws if " " in w)
+    # Social / video
+    if has("instagram", "insta", "reels", "reel"):
+        return ["Instagram Reels", "insta video download",
+                "reels editor", "Instagram login", "video maker"]
+    if has("youtube", "yt"):
+        return ["YouTube video download", "youtube shorts",
+                "video editor", "youtube login", "youtube music"]
+    if has("whatsapp", "wa"):
+        return ["WhatsApp download", "whatsapp status",
+                "whatsapp web", "whatsapp business", "sticker maker"]
+    if has("facebook", "fb"):
+        return ["Facebook login", "facebook video download",
+                "facebook reels", "facebook lite", "messenger"]
+    # PDF / document
+    if has("pdf", "document", "doc", "docx", "word", "excel", "ppt"):
+        return ["PDF to Word", "merge PDF", "compress PDF",
+                "PDF editor", "Word to PDF"]
+    # Jagah / near me (hospital in Hail jaisi)
+    if has("hospital", "clinic", "doctor", "pharmacy", "medical",
+           "restaurant", "hotel", "masjid", "mosque", "petrol",
+           "school", "bank", "atm") or " near me " in q or " in " in q and has("hail", "riyadh", "jeddah", "delhi", "mumbai"):
+        place = base
+        for w in ("hospital", "clinic", "doctor", "pharmacy",
+                  "restaurant", "hotel", "near me", "in"):
+            place = re.sub(r"\b" + w + r"\b", "", place, flags=re.I)
+        place = " ".join(place.split()).title()
+        kind = ("hospital" if has("hospital", "clinic", "doctor")
+                else base.split()[0] if base.split() else "place")
+        out = [kind + " near me"]
+        if place:
+            out += [kind + " in " + place, place + " map"]
+        out += ["doctor appointment", "pharmacy near me",
+                "emergency number"]
+        return out[:6]
+    # Phone / product
+    if has("phone", "mobile", "smartphone", "laptop", "tv",
+           "earbuds", "watch", "shoes", "camera"):
+        core = base
+        for w in ("best", "price", "buy", "online", "offer"):
+            core = re.sub(r"\b" + w + r"\b", "", core, flags=re.I)
+        core = " ".join(core.split()) or base
+        brands = (["samsung " + core, "redmi " + core]
+                  if has("phone", "mobile", "smartphone", "laptop", "tv")
+                  else [core + " offer", core + " online"])
+        return ["best " + core, core + " under 15000",
+                core + " price in india", core + " review"] + brands
+    # Cricket / sports / news topic
+    if has("cricket", "ipl", "match", "score"):
+        return ["cricket live score", "cricket match today",
+                "ipl score", "cricket news", "india match"]
+    if has("news", "khabar", "samachar"):
+        return [base + " latest news", "aaj ki khabar",
+                "breaking news", "india news", "live news"]
+    # Website naam (ek shabd, jaana-pehchana)
+    if len(words) == 1:
+        w = base.strip()
+        return [w + " login", w + " official website",
+                w + " app download", w + " customer care",
+                w + " latest news"]
+    # Aam query: chhota saaf, lamba template repeat nahi
+    short = " ".join(base.split()[:3])
+    out = []
+    for cand in (short + " online", "best " + short,
+                 short + " free", short + " hindi me",
+                 short + " latest"):
+        cand = re.sub(r"\b(\w+)( \1\b)+", r"\1", cand.strip())
+        if cand.lower() != base.lower() and cand not in out:
+            out.append(cand)
+    return out[:5]
+
+
 def understand_query(q: str) -> dict:
     """Query ka matlab samjho: spelling, intent, sawal, trending."""
     raw = tokenize(q)
@@ -5300,9 +5378,11 @@ def understand_query(q: str) -> dict:
         boost_kw += ["treatment", "medicine", "doctor", "fever"]
         boost_hosts += ["practo", "apollo", "1mg", "pharmeasy",
                         "netmeds"]
-    # Related searches: intent ke hisab se kaam ke sujhav
-    related = []
+    # Related searches: pehle har search ke hisaab se customize,
+    # phir intent wale sujhav (ranking/index isse nahi badalta)
     base = corrected_q
+    related = [r for r in _custom_related(base)
+               if r.lower() != base.lower()]
     templates = {
         "download_app": [base + " download free", base + " latest version"],
         "watch": [base + " watch online", base + " trailer"],
