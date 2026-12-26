@@ -1862,23 +1862,32 @@ def favicon_route(host: str = Query(..., min_length=3, max_length=253)):
             or h.startswith(".") or ".." in h:
         h = "example.com"
     bare = h[4:] if h.startswith("www.") else h
+    reg = _registrable_domain(h)
+    domains = list(dict.fromkeys([h, "www." + bare, bare, reg]))
+    # Fast phase (2026-12-26, user: logo slow): pehle sirf 6
+    # sabse kaam ke address parallel — pehle 22+ address har
+    # logo par jaate the, phone par 15 logo = 300+ request.
+    # Google sz=128: bada saaf logo (YouTube jaisa chhota nahi).
+    fast = list(dict.fromkeys([
+        f"https://www.google.com/s2/favicons?domain={bare}&sz=128",
+        f"https://www.google.com/s2/favicons?domain=www.{bare}&sz=128",
+        f"https://{h}/favicon.ico",
+        f"https://{reg}/favicon.ico",
+        f"https://{reg}/apple-touch-icon.png",
+        f"https://{reg}/android-chrome-192x192.png"]))
     cands = []
-    for d in dict.fromkeys([h, "www." + bare, bare,
-                            _registrable_domain(h)]):
-        cands += [f"https://{d}/favicon.ico",
-                  f"https://{d}/favicon.png",
+    for d in domains:
+        cands += [f"https://{d}/favicon.png",
                   f"https://{d}/favicon.svg",
                   f"https://{d}/apple-touch-icon.png",
                   f"https://{d}/apple-touch-icon-precomposed.png",
-                  f"https://{d}/android-chrome-192x192.png"]
-    cands.append(
-        f"https://www.google.com/s2/favicons?domain={bare}&sz=64")
-    cands.append(
-        f"https://www.google.com/s2/favicons?domain=www.{bare}&sz=64")
+                  f"https://{d}/android-chrome-192x192.png",
+                  f"https://{d}/favicon.ico"]
     cands.append(f"https://icons.duckduckgo.com/ip3/{bare}.ico")
     cands.append(f"https://icons.duckduckgo.com/ip3/www.{bare}.ico")
+    cands = [c for c in dict.fromkeys(cands) if c not in fast]
 
-    def _fetch(url, timeout=3):
+    def _fetch(url, timeout=2):
         try:
             req = _ur.Request(url, headers={
                 "User-Agent": "Mozilla/5.0 (Linux; Android 13) "
@@ -1886,7 +1895,7 @@ def favicon_route(host: str = Query(..., min_length=3, max_length=253)):
             with _ur.urlopen(req, timeout=timeout) as r:
                 if r.status != 200:
                     return None
-                data = r.read(200_000)
+                data = r.read(120_000)
                 ctype = (r.headers.get("Content-Type") or "").lower()
             # 1x1 transparent (faviconkit/yandex) size<=100 se
             # reject; SVG/WebP bhi asal logo ho sakta hai.
@@ -1921,6 +1930,8 @@ def favicon_route(host: str = Query(..., min_length=3, max_length=253)):
             if getattr(im, "n_frames", 1) > 1:
                 im.seek(0)
             im = im.convert("RGBA")
+            if max(im.width, im.height) > 128:
+                im.thumbnail((128, 128), _Im.LANCZOS)
             alpha = im.getchannel("A")
             bbox = alpha.getbbox()
             if not bbox:
@@ -1937,8 +1948,15 @@ def favicon_route(host: str = Query(..., min_length=3, max_length=253)):
             full = (opaque > im.width * im.height * 0.95
                     and abs(im.width - im.height) <= 2)
             icon = im if full else im.crop(bbox)
-            box = 64 if full else 48
-            icon.thumbnail((box, box), _Im.LANCZOS)
+            box = 64 if full else 52
+            # thumbnail sirf chhota karta tha — 16px wala
+            # YouTube logo 64 ke canvas me tiny reh jata tha.
+            # Ab box tak bada bhi hoga, aspect sahi rakh kar.
+            scale = min(box / icon.width, box / icon.height)
+            icon = icon.resize(
+                (max(1, round(icon.width * scale)),
+                 max(1, round(icon.height * scale))),
+                _Im.LANCZOS)
             canvas.alpha_composite(
                 icon, ((64 - icon.width) // 2,
                        (64 - icon.height) // 2))
@@ -1961,7 +1979,7 @@ def favicon_route(host: str = Query(..., min_length=3, max_length=253)):
                     "User-Agent": "Mozilla/5.0 (Linux; Android 13) "
                                   "AppleWebKit/537.36 Chrome/120 "
                                   "Safari/537.36"})
-                with _ur.urlopen(req, timeout=4) as r:
+                with _ur.urlopen(req, timeout=2) as r:
                     if r.status != 200:
                         continue
                     html = r.read(300_000).decode("utf-8", "ignore")
@@ -1990,7 +2008,7 @@ def favicon_route(host: str = Query(..., min_length=3, max_length=253)):
                      headers={"Cache-Control":
                               "public, max-age=604800, "
                               "s-maxage=604800, "
-                              "stale-while-revalidate=86400"})
+                              "stale-while-revalidate=86400, immutable"})
     def _ok(got):
         data, ctype = got
         if len(_FAVICON_CACHE) < 500:
@@ -2001,9 +2019,9 @@ def favicon_route(host: str = Query(..., min_length=3, max_length=253)):
                      headers={"Cache-Control":
                               "public, max-age=604800, "
                               "s-maxage=604800, "
-                              "stale-while-revalidate=86400"})
+                              "stale-while-revalidate=86400, immutable"})
 
-    def _race(urls, timeout, fetch_timeout=3):
+    def _race(urls, timeout, fetch_timeout=2):
         pool = _Pool(max_workers=8)
         try:
             for fut in _done(
@@ -2020,11 +2038,14 @@ def favicon_route(host: str = Query(..., min_length=3, max_length=253)):
             pool.shutdown(wait=False, cancel_futures=True)
         return None
 
-    got = _race(cands, timeout=4)
+    got = _race(fast, timeout=3, fetch_timeout=2.5)
     if got:
         return _ok(got)
-    # Phase 2: homepage <link rel=icon> se asal logo path.
-    got = _race(_homepage_icons(), timeout=5)
+    got = _race(cands, timeout=3)
+    if got:
+        return _ok(got)
+    # Phase 3: homepage <link rel=icon> se asal logo path.
+    got = _race(_homepage_icons(), timeout=4, fetch_timeout=2.5)
     if got:
         return _ok(got)
     # NOTE: icon.horse test kiya — asal logo nahi, grey letter
