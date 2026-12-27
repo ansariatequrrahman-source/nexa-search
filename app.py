@@ -21,6 +21,7 @@ from datetime import date
 
 import numpy as np
 from fastapi import FastAPI, Query, Request
+from fastapi.responses import HTMLResponse
 from fastapi.middleware.cors import CORSMiddleware
 from rank_bm25 import BM25Okapi
 
@@ -1831,6 +1832,37 @@ def startup() -> None:
     except Exception:
         pass
 
+
+@app.get("/privacy", response_class=HTMLResponse)
+def privacy_policy():
+    """NEXA BROWSER / NEXA SEARCH public privacy policy (Play Store)."""
+    return """<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NEXA BROWSER Privacy Policy</title>
+<style>body{font-family:system-ui,Arial,sans-serif;max-width:760px;margin:0 auto;padding:24px 18px;line-height:1.6;color:#1a1a2e}h1{color:#6d28d9}h2{margin-top:28px}</style>
+</head><body>
+<h1>NEXA BROWSER Privacy Policy</h1>
+<p>Last updated: 27 December 2026. NEXA BROWSER and NEXA SEARCH are made by Zindagi. Contact: ansariatequrrahman@gmail.com</p>
+<h2>What stays on your phone</h2>
+<p>Browsing history, bookmarks, saved passwords, downloads and files made with the built-in PDF/photo tools stay on your phone. Passwords are stored encrypted on the device. Tool files are created offline and are not uploaded.</p>
+<h2>What is sent to the NEXA SEARCH server</h2>
+<p>Your search words are sent to the NEXA SEARCH server so it can return results; the server can also see your IP address and app version. While you type in normal mode, typed words are sent for suggestions. In normal mode, result clicks are counted so popular results can rank better. Site logos are requested from the NEXA server and may fall back to Google or the website itself.</p>
+<h2>Outside services</h2>
+<p>Some results and cards come from outside services such as DuckDuckGo, Bing and Wikipedia. Weather searches send the city name to Open-Meteo. Info cards may ask Wikipedia about the topic. If you use Translate, the page address is sent to Google Translate. Websites you open can see your visit and IP address, like in any browser.</p>
+<h2>Location</h2>
+<p>NEXA BROWSER asks only for approximate (coarse) location, never precise GPS location. It is used only when you allow it, for near-me and weather results, and is sent to the NEXA SEARCH server for that search.</p>
+<h2>Nexa AI</h2>
+<p>Questions, photos or files you choose to send to Nexa AI go to the NEXA server and are shared with its AI providers so they can answer. Do not send anything you do not want processed by those providers.</p>
+<h2>Incognito mode</h2>
+<p>In incognito mode, history and searches are not saved on the phone, typed suggestions and click learning are off, and incognito downloads are removed when the last incognito tab closes. Your search still goes to the NEXA SEARCH server and websites can still see your visit and IP address. First-party cookies are shared with normal tabs; closing the last incognito tab clears all cookies, which also signs out normal tabs.</p>
+<h2>Ads and tracking</h2>
+<p>NEXA BROWSER contains no advertising or analytics SDKs and does not sell your data.</p>
+<h2>Feedback</h2>
+<p>Feedback is sent only when you write and send the email yourself.</p>
+<h2>Changes</h2>
+<p>If this policy changes, the updated version will be published on this page.</p>
+</body></html>"""
 
 @app.get("/")
 def home():
