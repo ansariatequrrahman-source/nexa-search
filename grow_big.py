@@ -370,6 +370,71 @@ TOPICS["ar"] += ["الرياض جدة الدمام السعودية مدينة",
  "السعودية مستشفى تأمين صحي","السعودية سفر سياحة فندق",
  "دعاء الصباح والمساء أذكار","أسماء أطفال إسلامية معنى"]
 
+# Batch 2026-12-27: India sabse zyada, phir Pakistan, Saudi/Arab, World
+TOPICS["en"] += [
+ # India: sheher/ilaqa, sarkari, padhai, health, safar, kaam
+ "Lok Sabha constituency Uttar Pradesh","Lok Sabha constituency Maharashtra",
+ "Lok Sabha constituency Bihar","Lok Sabha constituency West Bengal",
+ "assembly constituency Uttar Pradesh","assembly constituency Rajasthan",
+ "assembly constituency Madhya Pradesh","assembly constituency Tamil Nadu",
+ "tehsil taluka Uttar Pradesh India","tehsil Maharashtra India district",
+ "subdivision Bihar India district","municipal corporation India city council",
+ "cantonment board India town","census town India population",
+ "district headquarters India town","block panchayat samiti India",
+ "Indian fort Rajasthan hill fort","Indian fort Maharashtra Sahyadri",
+ "Indian palace Rajasthan heritage","Indian temple Tamil Nadu gopuram",
+ "Indian temple Kerala festival","Indian mosque Uttar Pradesh history",
+ "Indian dargah shrine pilgrimage","Indian gurudwara Punjab history",
+ "university Uttar Pradesh Lucknow Kanpur","university Maharashtra Pune Mumbai",
+ "university Bihar Patna college","university Rajasthan Jaipur college",
+ "medical college Uttar Pradesh hospital","medical college Maharashtra hospital",
+ "engineering college Karnataka Bengaluru","polytechnic college India diploma",
+ "railway station Lucknow division India","railway station Mumbai division India",
+ "railway station Howrah division India","railway junction India station",
+ "national highway Uttar Pradesh India","expressway Maharashtra India project",
+ "dam reservoir Maharashtra India","dam reservoir Madhya Pradesh India",
+ "hydroelectric power plant India dam","thermal power plant India coal",
+ "solar park India Rajasthan Gujarat","wind farm India Tamil Nadu",
+ "iron ore mine India steel plant","coal mine India Jharkhand Chhattisgarh",
+ "textile mill India Gujarat Maharashtra","sugar mill India Uttar Pradesh",
+ "dairy cooperative India Gujarat milk","fishing harbour India Kerala coast",
+ "tea garden Assam India estate","coffee estate Karnataka India",
+ "spice plantation Kerala India","mango orchard India Uttar Pradesh",
+ "Indian wedding ceremony ritual region","Indian baby name meaning Hindu Muslim",
+ "Indian school board result exam","Indian competitive exam syllabus preparation",
+ "Indian government job vacancy recruitment","Indian bank exam clerk officer",
+ "Indian railway recruitment exam job","Indian police recruitment constable exam",
+ "Indian army recruitment rally job","Indian nursing exam admission",
+ # Pakistan
+ "tehsil Punjab Pakistan district","tehsil Sindh Pakistan district",
+ "union council Pakistan village","cantonment Pakistan city board",
+ "university Punjab Pakistan Lahore","medical college Pakistan hospital",
+ "railway station Pakistan junction","dam reservoir Pakistan river",
+ "textile mill Pakistan Faisalabad","sugar mill Pakistan Punjab",
+ "Pakistan government job vacancy exam","Pakistan board exam result",
+ "fort Pakistan Punjab Sindh heritage","mosque shrine Pakistan pilgrimage",
+ # Saudi / Arab / Islam
+ "governorate Saudi Arabia province city","municipality Saudi Arabia city services",
+ "university Saudi Arabia admission scholarship","hospital Saudi Arabia Riyadh Jeddah",
+ "airport Saudi Arabia domestic flight","port Saudi Arabia Red Sea Gulf",
+ "industrial city Saudi Arabia Jubail Yanbu","oasis Saudi Arabia Al Ahsa",
+ "heritage village Saudi Arabia tourism","Islamic history caliphate empire",
+ # World useful
+ "AI chatbot assistant tool comparison","free online PDF editor tool",
+ "video editing app Android creator","photo editor app portrait filter",
+ "English grammar tense exercise learning","spoken English conversation practice",
+ "job interview question answer preparation","freelance work online earning skill",
+ "mobile photography camera setting tips","healthy diet weight loss meal",
+ "home exercise workout beginner fitness","travel visa application guide country",
+]
+TOPICS["hi"] += ["उत्तर प्रदेश तहसील जिला शहर","महाराष्ट्र तालुका जिला शहर",
+ "भारत किला महल पर्यटन","भारत बांध जलाशय नदी","भारत विश्वविद्यालय प्रवेश परीक्षा",
+ "भारत सरकारी नौकरी भर्ती परीक्षा तैयारी"]
+TOPICS["ur"] += ["پنجاب پاکستان تحصیل ضلع","پاکستان قلعہ ورثہ شہر",
+ "پاکستان سرکاری نوکری امتحان تیاری"]
+TOPICS["ar"] += ["محافظة السعودية مدينة منطقة","جامعة السعودية قبول منحة",
+ "مستشفى السعودية الرياض جدة"]
+
 def api(lang,params):
     params={**params,"format":"json","formatversion":"2"}
     url=f"https://{lang}.wikipedia.org/w/api.php?"+urllib.parse.urlencode(params)
