@@ -1634,6 +1634,20 @@ _MOVED_OFFICIAL = {
         "https://bankofindia.bank.in/",
         "Bank of India official website - account, loan, "
         "card aur net banking."),
+    # 2026-12-28 dopahar check (subah ka wada): sbi.co.in bhi
+    # .bank.in par chala gaya, purana address 404/migration
+    # deta hai; soda-pdf.com asal site hai hi nahi (domain
+    # resolve nahi hota, logo timeout), asal Soda PDF
+    # sodapdf.com hai. Case Converter pehle se sahi tha.
+    "sbi.co.in": (
+        "State Bank of India",
+        "https://sbi.bank.in/",
+        "State Bank of India official website - account, "
+        "loan, card aur net banking."),
+    "soda-pdf.com": (
+        "Soda PDF",
+        "https://www.sodapdf.com/",
+        "Soda PDF - online PDF converter aur editor."),
 }
 
 
@@ -1646,7 +1660,13 @@ def _rewrite_moved_official(results: list) -> list:
     for r in results:
         host, path = _host_path(str(r.get("url", "")))
         moved = _MOVED_OFFICIAL.get(host.removeprefix("www."))
-        if moved and path.rstrip("/") in ("", "/en", "/english",
+        if moved and host.removeprefix("www.") == "sbi.co.in" \
+                and path.startswith("/web/"):
+            # SBI ke andar ke page (careers/loans) naye domain
+            # par wahi path par hain; purana path band hai.
+            r = dict(r)
+            r["url"] = "https://sbi.bank.in" + path
+        elif moved and path.rstrip("/") in ("", "/en", "/english",
                                            "/home", "/index.html",
                                            "/index.aspx"):
             title, url, snippet = moved
