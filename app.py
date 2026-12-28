@@ -1250,6 +1250,15 @@ def get_trending(limit: int = 10) -> list:
 _click_boost_cache: dict = {}
 
 
+def _is_private_flag(v) -> bool:
+    return str(v).strip().lower() in ("1", "true", "yes", "on")
+
+def _strip_url_credentials(url: str) -> str:
+    # Group C83: user:pass@host wala URL screen/click-learning/
+    # cache me kabhi na jaye — password hamesha hatao.
+    return re.sub(r"^(https?://)[^/@\s]+@", r"\1",
+                  str(url or "").strip(), flags=re.I)
+
 def _click_key(q: str) -> str:
     qn = re.sub(r"\s+", " ", (q or "").strip().lower())[:100]
     return "nexa_clicks:" + qn
@@ -1264,7 +1273,7 @@ def get_clicked_boosts(q: str) -> dict:
     # Khaali boost 5 minute yaad rakho (har nayi query par Upstash
     # round-trip search ko slow karta tha); asli boost 60s, aur
     # /click aate hi usi instance par cache saaf ho jata hai.
-    if hit and _time.time() - hit[0] < (300 if hit[1] else 900):
+    if hit and _time.time() - hit[0] < (60 if hit[1] else 60):
         return hit[1]
     boosts = {}
     url_base, token = _redis_env()
@@ -5216,6 +5225,46 @@ def smart_understand_query(q: str):
     }
 
 
+def _localize_related(items: list, base: str, lang: str) -> list:
+    # Group C75: Hinglish/Hindi/Arabic query par English chips nahi.
+    L = (lang or "").lower()
+    hing = L in ("hir", "ur", "hinglish") or bool(
+        set(base.lower().split()) & {"kya", "hai", "kaise", "mein",
+        "me", "wala", "wali", "chahiye", "batao", "khabar",
+        "mausam", "naukri", "paas", "nazdeek"})
+    if L == "hi" or any("\u0900" <= c <= "\u097f" for c in base):
+        return [base + " समाचार", base + " हिंदी में",
+                base + " वीडियो", base + " भारत में कीमत",
+                base + " ताज़ा जानकारी"]
+    if L == "ar" or any("\u0600" <= c <= "\u06ff" for c in base):
+        return [base + " أخبار", base + " فيديو",
+                base + " الموقع الرسمي", base + " آخر التحديثات"]
+    if hing:
+        out = []
+        for it in items:
+            t = it
+            for a, b in ((" latest news", " taaza khabar"),
+                         (" news", " khabar"), (" video", " video"),
+                         (" price in india", " ki keemat india me"),
+                         (" price", " ki keemat"),
+                         (" official website", " ki official website"),
+                         (" reviews", " ka review"),
+                         (" review", " ka review"),
+                         (" near me", " paas me"),
+                         (" download", " download"),
+                         (" online", " online"),
+                         (" latest", " taaza")):
+                if t.lower().endswith(a):
+                    t = t[:-len(a)] + b
+                    break
+            if t not in out:
+                out.append(t)
+        if (base + " hindi me" not in out
+                and not base.lower().endswith("hindi me")):
+            out.append(base + " hindi me")
+        return out[:6]
+    return items
+
 def _custom_related(base: str) -> list:
     """Har search ke hisaab se chhote useful related chips.
     Sirf related list ke liye hai — ranking/index ko nahi chhedta."""
@@ -5226,15 +5275,15 @@ def _custom_related(base: str) -> list:
     # Social / video
     if has("instagram", "insta", "reels", "reel"):
         return ["Instagram Reels", "insta video download",
-                "reels editor", "Instagram login", "video maker"]
+                "reels editor", "insta photo editor", "video maker"]
     if has("youtube", "yt"):
         return ["YouTube video download", "youtube shorts",
-                "video editor", "youtube login", "youtube music"]
+                "video editor", "youtube shorts editor", "youtube music"]
     if has("whatsapp", "wa"):
         return ["WhatsApp download", "whatsapp status",
                 "whatsapp web", "whatsapp business", "sticker maker"]
     if has("facebook", "fb"):
-        return ["Facebook login", "facebook video download",
+        return ["Facebook watch", "facebook video download",
                 "facebook reels", "facebook lite", "messenger"]
     # PDF / document
     if has("pdf", "document", "doc", "docx", "word", "excel", "ppt"):
@@ -5279,9 +5328,11 @@ def _custom_related(base: str) -> list:
     # Website naam (ek shabd, jaana-pehchana)
     if len(words) == 1:
         w = base.strip()
-        return [w + " login", w + " official website",
-                w + " app download", w + " customer care",
-                w + " latest news"]
+        # Group C105: login/customer-care chip tabhi jab user
+        # khud maange; aam naam par kaam ke chip.
+        return [w + " official website", w + " reviews",
+                w + " latest news", w + " features",
+                w + " app download"]
     # Aam query: chhota saaf, lamba template repeat nahi
     short = " ".join(base.split()[:3])
     out = []
@@ -5294,7 +5345,7 @@ def _custom_related(base: str) -> list:
     return out[:5]
 
 
-def understand_query(q: str) -> dict:
+def understand_query(q: str, lang: str = "") -> dict:
     """Query ka matlab samjho: spelling, intent, sawal, trending."""
     raw = tokenize(q)
     corrected = []
@@ -5415,6 +5466,7 @@ def understand_query(q: str) -> dict:
     base = corrected_q
     related = [r for r in _custom_related(base)
                if r.lower() != base.lower()]
+    related = _localize_related(related, base, lang)
     templates = {
         "download_app": [base + " download free", base + " latest version"],
         "watch": [base + " watch online", base + " trailer"],
@@ -5599,7 +5651,10 @@ _FRESH_TOKENS = {
     "news", "latest", "today", "aaj", "khabar", "samachar", "taaza",
     "breaking", "headline", "headlines", "weather", "mausam",
     "score", "scores", "namaz", "azaan", "iftar", "sehri",
-    "sensex", "nifty", "bhav", "daam",
+    "sensex", "nifty", "bhav", "daam", "price", "prices",
+    "rate", "rates", "live", "cricket", "ipl", "match",
+    "stock", "share", "gold", "petrol", "diesel", "dollar",
+    "riyal", "currency", "result", "results",
 }
 _FRESH_PHRASES = (
     "live score", "live match", "live cricket", "live news",
@@ -5784,10 +5839,12 @@ _SUGGEST_TAILS = {
 }
 
 
-def suggest_queries(q: str, limit: int = 8) -> list:
+def suggest_queries(q: str, limit: int = 8, lang: str = "") -> list:
     # User code autocomplete max_length=50: 422 error ki jagah
     # chup-chaap 50 akshar tak kaato, lambi query par app na toote
-    qn = re.sub(r"\s+", " ", (q or "").strip().lower())[:50]
+    # Group C67: 50 par kaatne se aakhri shabd adhoora reh jata
+    # tha aur lambi typing par sujhav band ho jate the.
+    qn = re.sub(r"\s+", " ", (q or "").strip().lower())[:500]
     if not qn:
         merged = []
         for t in get_trending(10) + _POPULAR_SEARCHES:
@@ -5796,7 +5853,8 @@ def suggest_queries(q: str, limit: int = 8) -> list:
             if len(merged) >= limit:
                 break
         return merged[:limit]
-    _hit = _SUGGEST_CACHE.get(qn)
+    _skey = (qn, (lang or "").lower())
+    _hit = _SUGGEST_CACHE.get(_skey)
     if _hit and _time.time() - _hit[0] < _SUGGEST_CACHE_TTL:
         return _hit[1][:limit]
     tokens = qn.split()
@@ -5864,10 +5922,10 @@ def suggest_queries(q: str, limit: int = 8) -> list:
                       "banner", "thumbnail"}
         media_words = {"movie", "film", "gaana", "song", "cartoon",
                        "series", "serial"}
-        if roman_query and set(tokens) & tool_words:
+        if roman_query and len(tokens) <= 6 and set(tokens) & tool_words:
             offer(qn + " banana hai", 420)
             offer(qn + " online free", 410)
-        elif roman_query and set(tokens) & media_words:
+        elif roman_query and len(tokens) <= 6 and set(tokens) & media_words:
             offer(qn + " download", 420)
             offer(qn + " online dekho", 410)
         elif not roman_query and entity:
@@ -6008,7 +6066,7 @@ def suggest_queries(q: str, limit: int = 8) -> list:
     if top and " " not in qn and len(qn) >= 3:
         base = top[0][0].lower()
         if base in _KNOWN_SITE_SUGGEST:
-            for tail in ("download", "login", "online"):
+            for tail in ("download", "online", "official website"):
                 offer(base + " " + tail, 300)
     # 6) DuckDuckGo jaisa: ek shabd par sujhav kam hon to aam
     #    iraade wale tail do ("hindi" -> hindi news/song/movie,
@@ -6024,6 +6082,33 @@ def suggest_queries(q: str, limit: int = 8) -> list:
             "news", "video", "online", "download", "app", "website")
         for i, tail in enumerate(tails):
             offer(qn + " " + tail, 340 - i * 10)
+    # Group C66: browser language ka asar — Hindi/Arabic/Roman
+    # Hindi user ko usi bhasha ke tail sujhav, English ko English.
+    _L = (lang or "").lower()
+    if len(qn) >= 3 and " " not in qn:
+        _tails = {"hi": ["समाचार", "हिंदी में", "वीडियो", "कीमत"],
+                  "ar": ["أخبار", "فيديو", "السعر"],
+                  "hir": ["khabar", "hindi me", "video", "keemat"],
+                  "ur": ["khabar", "hindi me", "video", "keemat"]
+                  }.get(_L)
+        if _tails:
+            for i, tail in enumerate(_tails):
+                offer(qn + " " + tail, 360 - i * 10)
+    # Lambi query: aakhri shabd ke prefix sujhav head ke saath
+    if len(tokens) >= 2 and len(last) >= 2 and len(found) < 4:
+        for text, w in _prefix_matches(last):
+            if text.lower() != last:
+                offer((head + " " + text.lower()).strip(), w - 60)
+    # Group C67: lambi typing par sujhav band nahi — kuch na
+    # mile to bhasha ke hisab se aam tail do.
+    if not found and len(tokens) >= 3:
+        _lt = {"hi": ["हिंदी में", "वीडियो", "कीमत"],
+               "ar": ["فيديو", "السعر"],
+               "hir": ["hindi me", "video", "keemat"],
+               "ur": ["hindi me", "video", "keemat"]}.get(
+                   _L, ["video", "price", "online"])
+        for i, tail in enumerate(_lt):
+            offer(qn + " " + tail, 300 - i * 10)
     result = [t for t, _ in
               sorted(found.values(), key=lambda x: -x[1])]
     # Adhoori query khud sujhav na bane ("you" -> "you" nahi),
@@ -6035,13 +6120,13 @@ def suggest_queries(q: str, limit: int = 8) -> list:
     result = result[:20]
     while len(_SUGGEST_CACHE) >= _SUGGEST_CACHE_MAX:
         _SUGGEST_CACHE.pop(next(iter(_SUGGEST_CACHE)), None)
-    _SUGGEST_CACHE[qn] = (_time.time(), result)
+    _SUGGEST_CACHE[_skey] = (_time.time(), result)
     return result[:limit]
 
 
 @app.get("/suggest")
-def suggest(request: Request, q: str = Query("", max_length=100),
-            limit: int = 8):
+def suggest(request: Request, q: str = Query("", max_length=500),
+            limit: int = 8, lang: str = ""):
     limit = max(1, min(limit, 20))
     _maybe_prewarm_bg()
     # v12.98: sujhav fix ghante bhar CDN cache me na atke
@@ -6049,13 +6134,13 @@ def suggest(request: Request, q: str = Query("", max_length=100),
           "stale-while-revalidate=600")
     return _etag_json(
         request, {"query": q,
-                  "suggestions": suggest_queries(q, limit)}, cc)
+                  "suggestions": suggest_queries(q, limit, lang)}, cc)
 
 
 @app.get("/autocomplete")
 def autocomplete(request: Request,
-                 q: str = Query("", max_length=100),
-                 limit: int = 8):
+                 q: str = Query("", max_length=500),
+                 limit: int = 8, lang: str = ""):
     """Website search bar ke liye (user code): /autocomplete?q=ins
     -> {"query": "ins", "suggestions": [...]}. /suggest wali hi
     logic hai. Khaali q par error nahi, khaali list (app na toote).
@@ -6064,7 +6149,7 @@ def autocomplete(request: Request,
     _maybe_prewarm_bg()
     cc = ("public, max-age=60, s-maxage=300, "
           "stale-while-revalidate=600")
-    sugg = suggest_queries(q, limit) if q.strip() else []
+    sugg = suggest_queries(q, limit, lang) if q.strip() else []
     return _etag_json(
         request, {"query": q, "suggestions": sugg}, cc)
 
@@ -6084,7 +6169,7 @@ async def click_route(request: Request):
         except Exception:
             pass
     qn = re.sub(r"\s+", " ", (q or "").strip().lower())
-    url = (url or "").strip()[:500]
+    url = _strip_url_credentials(url)[:500]
     if len(qn) < 2 or len(qn) > 100 or not url.startswith("http") \
             or "@" in qn or re.search(r"\d{6,}", qn):
         return JSONResponse({"ok": False}, status_code=400)
@@ -6374,11 +6459,11 @@ def _web_from_wikipedia(q: str) -> list:
     return out
 
 
-def _fetch_web_results(q: str, tokens: list) -> list:
+def _fetch_web_results(q: str, tokens: list, private: bool = False) -> list:
     """Public web sources parallel; har source fail ho sakta hai,
     jo aaye wahi, relevance + blocklist + dedupe ke baad."""
     key = _WS_RE.sub(" ", q.strip().lower())
-    hit = _WEB_FB_CACHE.get(key)
+    hit = None if private else _WEB_FB_CACHE.get(key)
     if hit and _time.time() - hit[0] < _WEB_FB_TTL:
         return [dict(r) for r in hit[1]]
     import threading as _th
@@ -6408,7 +6493,7 @@ def _fetch_web_results(q: str, tokens: list) -> list:
     for name in ("ddg", "lite", "bing", "wiki"):
         for r in buckets.get(name) or []:
             title = str(r.get("title", "")).strip()[:200]
-            url = str(r.get("url", "")).strip()
+            url = _strip_url_credentials(r.get("url", ""))
             snippet = str(r.get("snippet", "")).strip()[:300]
             if len(title) < 3 or not url.startswith("http"):
                 continue
@@ -6427,7 +6512,7 @@ def _fetch_web_results(q: str, tokens: list) -> list:
                 break
     # Khaali web cache mat karo: ek baar source slow/fail ho
     # jaye to 30 minute tak har search bina web ke aati thi.
-    if out:
+    if out and not private:
         if len(_WEB_FB_CACHE) >= 500:
             _WEB_FB_CACHE.pop(next(iter(_WEB_FB_CACHE)), None)
         _WEB_FB_CACHE[key] = (_time.time(),
@@ -6468,7 +6553,7 @@ def _auto_add_web_pages(web: list, own: list) -> None:
     _th.Thread(target=_save, daemon=True).start()
 
 
-def _maybe_web_fallback(q: str, result: dict, limit: int) -> dict:
+def _maybe_web_fallback(q: str, result: dict, limit: int, private: bool = False) -> dict:
     """Own results kamzor hon to web results merge karo.
     Order hamesha: apne (relevant) pehle, phir web, phir baaki
     apne. Mazboot own search par web fetch bilkul nahi (speed)."""
@@ -6515,7 +6600,7 @@ def _maybe_web_fallback(q: str, result: dict, limit: int) -> dict:
     if len(strong) >= strong_need and len(own) >= 8:
         return result
     try:
-        web = _fetch_web_results(web_q, tokens)
+        web = _fetch_web_results(web_q, tokens, private=private)
     except Exception:
         web = []
     if not web:
@@ -6546,7 +6631,8 @@ def _maybe_web_fallback(q: str, result: dict, limit: int) -> dict:
     result["count"] = len(merged)
     result["web_fallback"] = True
     result["own_count"] = sum(1 for r in merged if r.get("own"))
-    _auto_add_web_pages(web, own)
+    if not private:
+        _auto_add_web_pages(web, own)
     return result
 
 
@@ -7316,6 +7402,61 @@ def _saudi_geocode_area(area, city_name="", lat=0.0, lon=0.0):
     return _gres
 
 
+_NAMED_PLACE_CATS = ("hospital", "clinic", "doctor", "pharmacy",
+    "restaurant", "hotel", "bank", "atm", "school", "mall",
+    "mosque", "masjid", "petrol", "gym", "salon", "cafe",
+    "supermarket", "market", "shop", "store", "station",
+    "airport", "park", "bakery", "dentist")
+def _named_place_query(q: str):
+    """Group C60: 'hospital in Delhi' / 'Delhi me hospital' ->
+    (place, category). Named city ho to GPS kabhi nahi."""
+    ql = re.sub(r"\s+", " ", (q or "").strip().lower())
+    ql = re.sub(r"\bnear me\b|\bnearby\b|\bnazdeek\b|\bpaas\b",
+                " ", ql).strip()
+    cat = next((c for c in _NAMED_PLACE_CATS
+                if re.search(r"\b" + c + r"s?\b", ql)), "")
+    if not cat:
+        return None
+    m = re.search(r"\b(?:in|at)\s+([a-z][a-z .'-]{1,40})$", ql)
+    if m:
+        place = m.group(1).strip(" .")
+        place = re.sub(r"\b(india|pakistan|saudi arabia|uae)$",
+                       "", place).strip(" ,") or m.group(1).strip()
+        if place and place not in ("me", "my area"):
+            return (place.title(), cat)
+    m = re.search(r"^([a-z][a-z .'-]{1,40}?)\s+(?:me|mein|mai)\s+",
+                  ql)
+    if m and cat in ql[m.end():]:
+        return (m.group(1).strip().title(), cat)
+    return None
+
+def _geocode_place(place: str):
+    """Sheher ka center: Open-Meteo geocoding, cache ke saath."""
+    key = ("place:", place.strip().lower())
+    hit = _GEO_CACHE.get(key)
+    if hit and _time.time() - hit[0] < (86400 if hit[1] else 300):
+        return hit[1]
+    import urllib.request, urllib.parse, json as _json
+    res = None
+    try:
+        url = ("https://geocoding-api.open-meteo.com/v1/search?"
+               + urllib.parse.urlencode(
+                   {"name": place, "count": 1, "language": "en"}))
+        data = _json.loads(urllib.request.urlopen(
+            urllib.request.Request(
+                url, headers={"User-Agent": "NexaBrowser/6.8"}),
+            timeout=2.5).read())
+        r0 = (data.get("results") or [None])[0]
+        if r0:
+            res = (float(r0["latitude"]), float(r0["longitude"]),
+                   str(r0.get("name") or place))
+    except Exception:
+        res = None
+    if len(_GEO_CACHE) >= 1000:
+        _GEO_CACHE.clear()
+    _GEO_CACHE[key] = (_time.time(), res)
+    return res
+
 def _saudi_location_cards(q: str):
     """Location card list ya []. Har card tap = Google Maps."""
     parsed = _saudi_parse(q)
@@ -7395,7 +7536,7 @@ def _saudi_location_cards(q: str):
 
 
 def search(q: str = "", limit: int = 20, country: str = "",
-           lang: str = ""):
+           lang: str = "", private: bool = False):
     """Internal + route dono ke liye: dict return karta hai.
     Cache key me normalized query + limit + country + version hai,
     isliye ek query ka jawab doosri par kabhi nahi chipakta."""
@@ -7405,7 +7546,7 @@ def search(q: str = "", limit: int = 20, country: str = "",
     cache_key = (_SEARCH_CACHE_VERSION[0],
                  _WS_RE.sub(" ", q.strip().lower()),
                  limit, country.lower(), lang.lower())
-    hit = SEARCH_CACHE.get(cache_key)
+    hit = None if private else SEARCH_CACHE.get(cache_key)
     if hit and _time.time() - hit[0] < hit[1]:
         # LRU: hit wali entry peeche le jao taaki popular na ude
         SEARCH_CACHE[cache_key] = SEARCH_CACHE.pop(cache_key)
@@ -7425,13 +7566,13 @@ def search(q: str = "", limit: int = 20, country: str = "",
                 _loc_box["cards"] = []
         _loc_thread = _lth.Thread(target=_fetch_loc, daemon=True)
         _loc_thread.start()
-    result = _search_uncached(q, limit, country.lower())
+    result = _search_uncached(q, limit, country.lower(), lang, private)
     _calc = _calc_card(q)
     if not _calc:
         # Web-fallback location thread ke saath overlap hota hai,
         # isliye serial loading nahi badhti; kamzor city/category
         # (hospital Hail jaisi) par result bhi poore rehte hain.
-        result = _maybe_web_fallback(q, result, limit)
+        result = _maybe_web_fallback(q, result, limit, private=private)
     if _loc_thread is not None:
         _loc_thread.join(timeout=2.4)
         _loc_cards = _loc_box.get("cards") or []
@@ -7472,10 +7613,12 @@ def search(q: str = "", limit: int = 20, country: str = "",
     # ignore karta hai, naya app own badge isi se lagata hai)
     for r in result.get("results", []):
         r.setdefault("title", "")
-        r.setdefault("url", "")
+        r["url"] = _strip_url_credentials(r.get("url", ""))
         r.setdefault("snippet", "")
         r.setdefault("score", 0)
-        r.setdefault("own", True)
+        # Group C86/87: own flag na aaye to badge NAHI —
+        # bahar ki site NEXA INDEX nahi dikhegi.
+        r.setdefault("own", False)
     ttl, _cc = _search_cache_policy(q, result.get("count", -1))
     if result.get("click_boosted"):
         ttl = min(ttl, 60)  # click boost CDN/memory me na atke
@@ -7485,9 +7628,10 @@ def search(q: str = "", limit: int = 20, country: str = "",
         ttl = min(ttl, 3600)  # rate roz badalta hai
     if result.get("location_cards"):
         ttl = min(ttl, 3600)  # jagah list ghante bhar taaza
-    while len(SEARCH_CACHE) >= _SEARCH_CACHE_MAX:
-        SEARCH_CACHE.pop(next(iter(SEARCH_CACHE)), None)
-    SEARCH_CACHE[cache_key] = (_time.time(), ttl, result)
+    if not private:
+        while len(SEARCH_CACHE) >= _SEARCH_CACHE_MAX:
+            SEARCH_CACHE.pop(next(iter(SEARCH_CACHE)), None)
+        SEARCH_CACHE[cache_key] = (_time.time(), ttl, result)
     return result
 
 
@@ -7544,13 +7688,13 @@ def _prewarm_run():
                 break
         for qn in queries:
             try:
-                # Browser limit=40 maangta hai: wahi garam karo,
+                # Browser limit=99 maangta hai: wahi garam karo,
                 # warna prewarm ka cache browser ko kabhi nahi
                 # milta tha (cache key me limit hai). Lang bhi
                 # cache key me hai, isliye en + hi dono garam karo
                 # taaki dono bhasha ke user ko cache hit mile.
-                for _lng in ("en", "hi"):
-                    search(q=qn, limit=40, country="", lang=_lng)
+                for _lng in ("en", "hi", "hir"):
+                    search(q=qn, limit=99, country="", lang=_lng)
                 suggest_queries(qn, 8)
             except Exception:
                 pass
@@ -7577,7 +7721,10 @@ def _prewarm_run():
 # bhi, apne result pehle, kam hon to web se supplement.
 _TAB_STRIP = {"news", "khabar", "price", "buy", "online",
               "shopping", "near", "me", "maps", "map", "location",
-              "video", "videos", "images", "image", "photo"}
+              "video", "videos", "images", "image", "photo",
+              "samachar", "keemat", "kharid", "kharido", "paas",
+              "nazdeek", "समाचार", "खबर", "कीमत", "खरीदारी",
+              "मानचित्र", "أخبار", "تسوق", "خرائط", "سعر"}
 _NEWS_HOSTS = ("ndtv.com", "aajtak.in", "bbc.com", "bbc.co.uk",
                "indianexpress.com", "hindustantimes.com",
                "timesofindia.indiatimes.com", "news18.com",
@@ -7662,7 +7809,7 @@ def _tab_filter(results: list, base_tokens: list, tab: str,
 
 
 
-def _bing_news_search(base: str) -> list:
+def _bing_news_search(base: str, lang: str = "en") -> list:
     """Asli khabar articles: Bing News RSS. Generic news home
     page ki jagah query wali khabar (Bike news -> bike khabar)."""
     import urllib.parse as _up
@@ -7670,8 +7817,10 @@ def _bing_news_search(base: str) -> list:
     out = []
     try:
         _req = _ur.Request(
-            "https://www.bing.com/news/search?format=rss&mkt=en-IN&q="
-            + _up.quote_plus(base + " news"),
+            "https://www.bing.com/news/search?format=rss&mkt="
+            + {"hi": "hi-IN", "hir": "hi-IN", "ur": "hi-IN",
+               "ar": "ar-SA"}.get((lang or "en").lower(), "en-IN")
+            + "&q=" + _up.quote_plus(base + " news"),
             headers={"User-Agent": "Mozilla/5.0"})
         with _ur.urlopen(_req, timeout=2.2) as _res:
             xml = _res.read(900_000).decode("utf-8", "replace")
@@ -7706,16 +7855,23 @@ def _bing_news_search(base: str) -> list:
 
 
 def _tab_search(q: str, tab: str, limit: int, country: str,
-                lang: str) -> dict:
+                lang: str, private: bool = False) -> dict:
     base = _tab_base_query(q)
     base_tokens = [t for t in _web_tokens(base) if t not in _TAB_STRIP]
     if not base_tokens:
-        return search(q=q, limit=limit, country=country, lang=lang)
-    mod_q = {"news": base + " news",
-             "shopping": base + " price buy online",
+        return search(q=q, limit=limit, country=country,
+                      lang=lang, private=private)
+    _news_w = {"hi": " समाचार", "ar": " أخبار",
+               "hir": " khabar", "ur": " khabar"}.get(lang, " news")
+    _shop_w = {"hi": " कीमत", "ar": " السعر",
+               "hir": " keemat", "ur": " keemat"}.get(
+                   lang, " price buy online")
+    mod_q = {"news": base + _news_w,
+             "shopping": base + _shop_w,
              "maps": base}[tab]
     own_all = list(search(q=mod_q, limit=40, country=country,
-                          lang=lang).get("results") or [])
+                          lang=lang,
+                          private=private).get("results") or [])
     own = _tab_filter(own_all, base_tokens, tab, strict=True)
     if tab != "maps" and len(own) < 8:
         # Signal sakht ho to query-relevant baaki apne result bhi,
@@ -7726,15 +7882,18 @@ def _tab_search(q: str, tab: str, limit: int, country: str,
                 own.append(r)
     web = []
     if tab == "news" and len(own) < 10:
-        web = _tab_filter(_bing_news_search(base), base_tokens,
+        web = _tab_filter(_bing_news_search(base, lang), base_tokens,
                           tab, strict=False)
     if tab != "maps" and len(own) + len(web) < 10:
         try:
-            web_q = mod_q + (" india" if tab == "shopping" else "")
+            _ctry = {"in": " india", "pk": " pakistan",
+                     "sa": " saudi arabia"}.get(
+                         (country or "").lower(), "")
+            web_q = mod_q + (_ctry if tab == "shopping" else "")
             _wt = base_tokens + (["news"] if tab == "news" else [])
-            web_all = _fetch_web_results(web_q, _wt)
+            web_all = _fetch_web_results(web_q, _wt, private=private)
             if not web_all and tab == "shopping":
-                web_all = _fetch_web_results(mod_q, _wt)
+                web_all = _fetch_web_results(mod_q, _wt, private=private)
             _extra = _tab_filter(web_all, base_tokens, tab, strict=True)
             if len(_extra) < 5:
                 seen = {_norm_url_key(str(r.get("url", ""))) for r in _extra}
@@ -7752,28 +7911,34 @@ def _tab_search(q: str, tab: str, limit: int, country: str,
             continue
         seen.add(k)
         merged.append(r)
-    if web:
+    if web and not private:
         try:
             _auto_add_web_pages(web, own)
         except Exception:
             pass
     if tab == "maps":
         import urllib.parse as _up
+        _named = _named_place_query(q)
+        _mq = base if _named else base + " near me"
         maps_card = {
-            "title": base + " near me - Google Maps",
+            "title": _mq + " - Google Maps",
             "url": ("https://www.google.com/maps/search/?api=1&query="
-                    + _up.quote_plus(base + " near me")),
-            "snippet": ("Tap karke Google Maps me paas ke " + base
-                        + " places, distance aur directions dekho."),
+                    + _up.quote_plus(_mq)),
+            "snippet": (("Google Maps me " + _mq +
+                         " ki list, distance aur directions dekho.")
+                        if _named else
+                        ("Tap karke Google Maps me paas ke " + base
+                         + " places, distance aur directions dekho.")),
             "score": 999.0, "own": False}
         merged = [maps_card] + [r for r in merged
                                 if "google.com/maps" not in
                                 str(r.get("url", ""))]
     merged = merged[:max(1, min(limit, 100))]
     for r in merged:
-        r.setdefault("title", ""); r.setdefault("url", "")
+        r.setdefault("title", "")
+        r["url"] = _strip_url_credentials(r.get("url", ""))
         r.setdefault("snippet", ""); r.setdefault("score", 0)
-        r.setdefault("own", True)
+        r.setdefault("own", False)
     return {"query": q, "tab": tab, "count": len(merged),
             "results": merged, "corrected_query": "",
             "intent": ["tab:" + tab], "fresh": tab == "news"}
@@ -7798,16 +7963,22 @@ def search_route(request: Request, q: str = Query(..., min_length=1),
     _maybe_prewarm_bg()
     _tab = tab.strip().lower()
     if _tab in ("news", "shopping", "maps"):
-        result = _tab_search(q, _tab, limit, country, lang)
+        result = _tab_search(q, _tab, limit, country, lang,
+                             private=_priv)
     else:
-        result = search(q=q, limit=limit, country=country, lang=lang)
+        result = search(q=q, limit=limit, country=country,
+                        lang=lang, private=_priv)
     _ttl, cc = _search_cache_policy(q, result.get("count", -1))
     if result.get("click_boosted") or result.get("weak_no_web"):
         cc = ("public, max-age=30, s-maxage=60, "
               "stale-while-revalidate=120")
+    if _priv:
+        # Private sabse aakhir me: koi public policy
+        # incognito jawab ko cacheable na banaye (61).
+        cc = "private, no-store"
     return _etag_json(request, result, cc)
 
-def _search_uncached(q: str, limit: int = 20, country: str = ""):
+def _search_uncached(q: str, limit: int = 20, country: str = "", lang: str = "", private: bool = False):
     # Click boost ka Upstash round-trip ranking hisaab ke saath
     # parallel chalao: pehle ye search ke aakhir me serial rukta
     # tha. Apply ke samay max 300ms intezaar, warna bina boost
@@ -7815,7 +7986,8 @@ def _search_uncached(q: str, limit: int = 20, country: str = ""):
     _boost_box: dict = {}
     def _fetch_boosts():
         try:
-            _boost_box["boosts"] = get_clicked_boosts(q)
+            _boost_box["boosts"] = ({} if private
+                                    else get_clicked_boosts(q))
         except Exception:
             _boost_box["boosts"] = {}
     import threading as _bth
@@ -7827,7 +7999,7 @@ def _search_uncached(q: str, limit: int = 20, country: str = ""):
         return _boost_box.get("boosts") or {}
 
     # NEXA Brain: spelling + intent samjho, phir search karo
-    brain = understand_query(q)
+    brain = understand_query(q, lang)
     search_q = brain["corrected_query"] or q
     tokens = tokenize(search_q)
     stop = {"kya", "hai", "hain", "kaise", "kon", "kaun", "kab",
@@ -8275,10 +8447,14 @@ def _gemini_post(model: str, body: bytes, key: str, timeout: int = 7):
 
 
 def _ai_cache_key(q: str, lang: str) -> str:
-    norm = re.sub(r"[^a-z0-9\u0600-\u06ff\u0900-\u097f ]+", " ",
-                  q.lower())
+    # Group C84: + # . matlab badalte hain (C++ aur C alag
+    # sawal) — key me rakho, warna purana jawab chipak jata tha.
+    norm = q.lower().replace("c++", " cplusplus ").replace(
+        "c#", " csharp ").replace(".net", " dotnet ")
+    norm = re.sub(r"[^a-z0-9\u0600-\u06ff\u0900-\u097f+#. ]+", " ",
+                  norm)
     norm = re.sub(r"\s+", " ", norm).strip()
-    return norm + "|" + lang + "|next1"
+    return norm + "|" + lang + "|next2"
 
 
 _HINGLISH_WORDS = {
@@ -8602,7 +8778,17 @@ def _weather_answer(q: str, lang: str):
     city = _WS_RE.sub(" ", re.sub(r"[^a-z\u0900-\u097f\u0600-\u06ff ]",
                                   " ", city)).strip()
     if not city or len(city.split()) > 3:
-        city = "Al Khafji"
+        # Group C71: sheher na likha ho to andaza wala sheher
+        # (Riyadh/Khafji) mat dikhao — sheher poochho.
+        L0 = _detect_ai_lang(q, lang)
+        return {"hinglish": "Kis sheher ka mausam bataun? "
+                            "Sheher ka naam likho, jaise: "
+                            "Delhi ka mausam.",
+                "hi": "किस शहर का मौसम बताऊं? शहर का नाम "
+                      "लिखें, जैसे: दिल्ली का मौसम।",
+                "ar": "طقس أي مدينة؟ اكتب اسم المدينة."
+                }.get(L0, "Which city's weather? Write the "
+                          "city name, e.g. weather in Delhi.")
     _ck = (city, _detect_ai_lang(q, lang))
     hit = _WEATHER_CACHE.get(_ck)
     if hit and _time.time() - hit[0] < 600:
@@ -9815,6 +10001,38 @@ _AI_TOKENS = {"code": 1000, "writing": 1000, "student": 700,
               "engineering_arch": 800, "world_explore": 800, "fun_interactive": 600,
               "creative": 800, "capabilities": 600, "general": 500}
 
+def _ai_topic_sources(q: str, lang: str, private: bool = False):
+    """Group C78: news sawal par khabar, TV channel par live TV,
+    shopping/price par shopping sources — galat aam search nahi.
+    None = aam raasta chalega."""
+    ql = (q or "").lower()
+    try:
+        if _AI_NEWS_RE.search(q or ""):
+            topic = re.sub(
+                r"\b(aaj|ki|ka|ke|badi|khabar|samachar|news|kya|"
+                r"hai|hain|taaza|latest|today|breaking|headline|"
+                r"headlines|batao|do|channel|tv)\b", " ", ql)
+            topic = _WS_RE.sub(" ", topic).strip(" ?") or "India"
+            rows = _bing_news_search(topic, lang)
+            if len(rows) < 3:
+                rows += _tab_search(topic + " news", "news", 10,
+                                    "", lang,
+                                    private=private)["results"]
+            return rows[:6]
+        if re.search(r"\b(live tv|tv channel|news channel|"
+                     r"channel dekho|tv dekho|tv par)\b", ql):
+            return search(q=q + " live tv channel watch online",
+                          limit=6, lang=lang,
+                          private=private)["results"]
+        if re.search(r"\b(price|keemat|daam|bhav|buy|kharid|"
+                     r"khareed|shopping|under \d|budget|sasta|"
+                     r"best (tv|phone|mobile|laptop))\b", ql):
+            return _tab_search(q, "shopping", 10, "", lang,
+                               private=private)["results"][:6]
+    except Exception:
+        return None
+    return None
+
 def _fallback_answer(q: str, top: list, lang: str) -> str:
     """AI service slow/fail ho to index ke sources se jawab,
     khaali ya error kabhi nahi."""
@@ -9879,7 +10097,7 @@ def _ai_live_kind(q: str, intent: str) -> str:
     return ""
 
 def _ai_live_sources(q: str, search_q: str, own: list,
-                     kind: str) -> list:
+                     kind: str, private: bool = False) -> list:
     """Own results + live web/news merge (dedupe, blocklist).
     News/fresh par live pehle (taaza), factual par own pehle
     phir live. Dono fetch parallel, fail ho to own hi rahega."""
@@ -9906,7 +10124,7 @@ def _ai_live_sources(q: str, search_q: str, own: list,
     jobs = {}
     with ThreadPoolExecutor(max_workers=2) as ex:
         jobs["web"] = ex.submit(_fetch_web_results,
-                                search_q, tokens)
+                                search_q, tokens, private)
         if kind == "news":
             jobs["news"] = ex.submit(_bing_news_search, news_q)
         got = {}
@@ -11499,7 +11717,9 @@ def gen_csv(d: str = "", title: str = "NEXA AI Table",
 
 @app.get("/ai")
 def ai_answer(q: str = Query(..., min_length=1), lang: str = "auto",
-              context: str = "", model: str = "auto"):
+              context: str = "", model: str = "auto",
+              incognito: str = ""):
+    _priv = _is_private_flag(incognito)
     # Follow-up: asal sawal alag, purani baat-cheet context.
     # Naya topic ho to context ignore (reset), repeat nahi hoga.
     q, conv_ctx = _split_conversation(q[:4000])
@@ -11529,7 +11749,7 @@ def ai_answer(q: str = Query(..., min_length=1), lang: str = "auto",
                  + "|" + model
                  + ("|" + str(abs(hash(conv_ctx)) % 999999)
                     if conv_ctx else ""))
-    hit = AI_CACHE.get(cache_key)
+    hit = None if _priv else AI_CACHE.get(cache_key)
     _ttl = 600 if _ai_live_kind(q, intent) in ("news", "fresh") \
         else _AI_CACHE_TTL
     if hit and _time.time() - hit[0] < _ttl:
@@ -11556,12 +11776,15 @@ def ai_answer(q: str = Query(..., min_length=1), lang: str = "auto",
         prev = re.findall(r"User: (.+)", conv_ctx)
         if prev:
             search_q = (prev[-1][:80] + " " + q)[:160]
-    top = search(q=search_q, limit=10 if student else 3)["results"]
+    top = _ai_topic_sources(q, lang, _priv)
+    if top is None:
+        top = search(q=search_q, limit=10 if student else 3,
+                     private=_priv)["results"]
     if student:
         top = _education_sources(q, top)
         if len(top) < 2:
             extra = _education_sources(
-                q, search(q=q + " wikipedia NCERT", limit=10)["results"])
+                q, search(q=q + " wikipedia NCERT", limit=10, private=_priv)["results"])
             seen = {r["url"] for r in top}
             top += [r for r in extra if r["url"] not in seen]
             top = top[:3]
@@ -11571,7 +11794,7 @@ def ai_answer(q: str = Query(..., min_length=1), lang: str = "auto",
     live_kind = _ai_live_kind(q, intent)
     if live_kind:
         try:
-            top = _ai_live_sources(q, search_q, top, live_kind)
+            top = _ai_live_sources(q, search_q, top, live_kind, _priv)
         except Exception:
             pass
     context = "\n".join(
@@ -11735,13 +11958,15 @@ def ai_answer(q: str = Query(..., min_length=1), lang: str = "auto",
     result = {"query": q, "answer": answer,
               "sources": [{"title": r["title"], "url": r["url"]}
                           for r in shown[:3]]}
-    while len(AI_CACHE) >= _AI_CACHE_MAX:
-        AI_CACHE.pop(next(iter(AI_CACHE)), None)
-    AI_CACHE[cache_key] = (_time.time(), result)
+    if not _priv:
+        while len(AI_CACHE) >= _AI_CACHE_MAX:
+            AI_CACHE.pop(next(iter(AI_CACHE)), None)
+        AI_CACHE[cache_key] = (_time.time(), result)
     return JSONResponse(
         result,
-        headers={"Cache-Control": "public, max-age=300, "
-                 "s-maxage=3600, stale-while-revalidate=86400"})
+        headers={"Cache-Control": ("private, no-store" if _priv
+                 else "public, max-age=300, "
+                 "s-maxage=3600, stale-while-revalidate=86400")})
 
 
 @app.post("/ai-stream")
@@ -11753,6 +11978,7 @@ async def ai_stream(payload: dict):
     import urllib.request
     from fastapi.responses import StreamingResponse
     q_raw = str(payload.get("q", ""))[:4000]
+    _priv = _is_private_flag(payload.get("incognito", ""))
     lang = str(payload.get("lang", "auto"))
     model = str(payload.get("model", "auto"))
     if model not in ("groq", "gemini", "openrouter"):
@@ -11771,7 +11997,7 @@ async def ai_stream(payload: dict):
                  + "|" + model
                  + ("|" + str(abs(hash(conv_ctx)) % 999999)
                     if conv_ctx else ""))
-    hit = AI_CACHE.get(cache_key)
+    hit = None if _priv else AI_CACHE.get(cache_key)
     cached = None
     _ttl = 600 if _ai_live_kind(q, intent) in ("news", "fresh") \
         else _AI_CACHE_TTL
@@ -11805,9 +12031,13 @@ async def ai_stream(payload: dict):
                        intent in ("general", "writing",
                                   "code", "translate"))
         try:
+            _topic_top = (None if skip_search else
+                          _ai_topic_sources(q, lang, _priv))
             top = ([] if skip_search else
+                   _topic_top if _topic_top is not None else
                    search(q=search_q,
-                          limit=10 if student else 3)["results"])
+                          limit=10 if student else 3,
+                          private=_priv)["results"])
         except Exception:
             top = []
         if student:
@@ -11817,7 +12047,7 @@ async def ai_stream(payload: dict):
             # own results ke saath prompt me jayega.
             try:
                 top = _ai_live_sources(q, search_q, top,
-                                       live_kind)
+                                       live_kind, _priv)
             except Exception:
                 pass
         context = "\n".join(
@@ -11886,6 +12116,7 @@ async def ai_stream(payload: dict):
             headers={"Authorization": "Bearer " + key,
                      "Content-Type": "application/json",
                      "User-Agent": "NexaSearch/1.0"})
+        _done = False
         with urllib.request.urlopen(req, timeout=20) as res:
             for raw in res:
                 line = raw.decode("utf-8", "ignore").strip()
@@ -11893,6 +12124,7 @@ async def ai_stream(payload: dict):
                     continue
                 data = line[5:].strip()
                 if data == "[DONE]":
+                    _done = True
                     break
                 try:
                     obj = json.loads(data)
@@ -11902,6 +12134,8 @@ async def ai_stream(payload: dict):
                     piece = ""
                 if piece:
                     yield piece
+        if not _done:
+            raise RuntimeError("stream incomplete")
 
     def gemini_chunks():
         models = [os.environ.get("GEMINI_MODEL",
@@ -12020,29 +12254,44 @@ async def ai_stream(payload: dict):
                 # PDF/Excel: link [NEXT] se pehle jodna hai, isliye
                 # jawab pehle poora jama karke ek saath bhejo
                 _gen_kind = _gen_detect(q)
+                _complete = False
                 for eng in engines:
+                    _eng_full = ""
                     try:
                         for piece in eng():
-                            full += piece
+                            _eng_full += piece
                             if _gen_kind not in ("pdf", "excel",
                                                  "csv"):
                                 yield sse({"delta": piece})
+                        _complete = True
                     except Exception:
-                        pass
-                    if len(full.strip()) >= 20:
+                        _complete = False
+                    if _eng_full.strip():
+                        full = _eng_full
+                        # Aadha jawab screen par ja chuka: dusra
+                        # engine chalaya to jawab duplicate hoga.
+                        # Yahi roko, cache bhi mat karo (64).
                         break
                     full = ""
                 if len(full.strip()) < 20:
+                    _already = bool(full.strip())
                     full = _fallback_answer(q, top, lang)
+                    _complete = False
+                    if (not _already and _gen_kind not in
+                            ("pdf", "excel", "csv")):
+                        yield sse({"delta": full})
                 if _gen_kind in ("pdf", "excel", "csv"):
                     full = _gen_append(full, q, lang)
                     yield sse({"delta": full})
-                elif full.strip():
+                elif full.strip() and _complete and not _priv:
                     result = {"query": q, "answer": full.strip(),
                               "sources": shown_sources}
                     while len(AI_CACHE) >= _AI_CACHE_MAX:
                         AI_CACHE.pop(next(iter(AI_CACHE)), None)
                     AI_CACHE[cache_key] = (_time.time(), result)
+                elif full.strip() and not _complete:
+                    yield sse({"delta":
+                               "\n\n[Jawab beech me ruk gaya]"})
         except Exception:
             if not full.strip():
                 try:
@@ -12061,7 +12310,8 @@ async def ai_stream(payload: dict):
 
     return StreamingResponse(
         generate(), media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache",
+        headers={"Cache-Control": ("private, no-store" if _priv
+                                   else "no-cache"),
                  "X-Accel-Buffering": "no"})
 
 
@@ -12952,13 +13202,27 @@ def _normalize_place_query(q: str):
 
 
 @app.get("/places")
-def places(q: str = Query(..., min_length=1), lat: float = 0, lon: float = 0):
+def places(q: str = Query(..., min_length=1), lat: float = 0, lon: float = 0,
+           lang: str = ""):
     """Paas ki jagah list: Photon + Nominatim free data, distance ke saath.
     Dono ek saath (parallel) chalte hain, jawab cache hota hai."""
     import urllib.request, urllib.parse, json as _json, math
     import threading as _th
     from fastapi.responses import JSONResponse
     _search, _osm_filter, _cat = _normalize_place_query(q)
+    # Group C60: sheher ka naam likha ho to GPS ignore — wahi
+    # sheher center hoga (hospital in Delhi -> Delhi, phone
+    # jahan bhi ho wahan ke hospital nahi).
+    _named = _named_place_query(q)
+    if _named:
+        _geo = _geocode_place(_named[0])
+        if _geo:
+            lat, lon = _geo[0], _geo[1]
+            _search = _named[1]
+            _cat = _named[1]
+            _osm_filter = next(
+                (f for _t, f in _PLACE_CATEGORIES.values()
+                 if _t == _cat), _osm_filter)
     if (lat == 0 and lon == 0):
         # City/area naam ho to wahi ka center use karo:
         # /places?q=hospital in Jeddah bina GPS ke bhi list de
@@ -12975,7 +13239,11 @@ def places(q: str = Query(..., min_length=1), lat: float = 0, lon: float = 0):
         import urllib.parse as _up
         return {"query": q, "count": 0, "places": [],
                 "need_location": True,
-                "message": "Location allow karo, paas ki list yahin aayegi.",
+                "message": {
+                    "hi": "स्थान की अनुमति दो, पास की सूची यहीं आएगी।",
+                    "ar": "اسمح بالموقع وستظهر القائمة القريبة هنا.",
+                    "en": "Allow location and the nearby list will appear here.",
+                }.get(lang, "Location allow karo, paas ki list yahin aayegi."),
                 "maps_url": "https://www.google.com/maps/search/" +
                 _up.quote_plus((_search or q) + " near me")}
     _ckey = (_search, round(lat, 3), round(lon, 3))
@@ -13144,19 +13412,21 @@ def places(q: str = Query(..., min_length=1), lat: float = 0, lon: float = 0):
 _MEDIA_CACHE: dict = {}
 
 
-def _media_cached(kind, q, producer):
+def _media_cached(kind, q, producer, private: bool = False):
     from fastapi.responses import JSONResponse
-    _headers = {"Cache-Control": "public, max-age=600, "
-                "s-maxage=3600, stale-while-revalidate=86400"}
+    _headers = ({"Cache-Control": "private, no-store"} if private
+                else {"Cache-Control": "public, max-age=600, "
+                      "s-maxage=3600, stale-while-revalidate=86400"})
     _key = (kind, q.strip().lower())
-    _hit = _MEDIA_CACHE.get(_key)
+    _hit = None if private else _MEDIA_CACHE.get(_key)
     if _hit and _time.time() - _hit[0] < 3600:
         return JSONResponse(_hit[1], headers=_headers)
     result = producer()
     if result.get("count"):
-        if len(_MEDIA_CACHE) >= 1000:
-            _MEDIA_CACHE.clear()
-        _MEDIA_CACHE[_key] = (_time.time(), result)
+        if not private:
+            if len(_MEDIA_CACHE) >= 1000:
+                _MEDIA_CACHE.clear()
+            _MEDIA_CACHE[_key] = (_time.time(), result)
         return JSONResponse(result, headers=_headers)
     # Khaali jawab CDN par cache ho jaye to Images/Videos ghante
     # bhar "kuch nahi mila"/Loading par atke rehte the (v12.96).
@@ -13165,11 +13435,15 @@ def _media_cached(kind, q, producer):
 
 
 @app.get("/images")
-def images(q: str = Query(..., min_length=1)):
-    return _media_cached("images", q, lambda: _images_uncached(q))
+def images(q: str = Query(..., min_length=1), limit: int = 24,
+           incognito: str = ""):
+    lim = max(1, min(limit, 72))
+    return _media_cached("images", q + "|" + str(lim),
+                         lambda: _images_uncached(q, lim),
+                         private=_is_private_flag(incognito))
 
 
-def _images_fetch(q: str):
+def _images_fetch(q: str, cap: int = 24):
     # v12.96: ek source slow/fail ho to Images tab Loading par
     # atka rehta tha. Openverse + Wikimedia parallel, dono ka
     # timeout chhota, jo pehle aaye wahi merge.
@@ -13181,7 +13455,7 @@ def _images_fetch(q: str):
         out = []
         try:
             url = "https://api.openverse.org/v1/images/?" + \
-                urllib.parse.urlencode({"q": q, "page_size": 20})
+                urllib.parse.urlencode({"q": q, "page_size": 40})
             req = urllib.request.Request(
                 url, headers={"User-Agent": "NexaBrowser/6.9 (nexa search)"})
             data = _j.loads(urllib.request.urlopen(req, timeout=4).read())
@@ -13203,7 +13477,7 @@ def _images_fetch(q: str):
         out = []
         try:
             url = ("https://commons.wikimedia.org/w/api.php?action=query"
-                   "&generator=search&gsrnamespace=6&gsrlimit=20"
+                   "&generator=search&gsrnamespace=6&gsrlimit=40"
                    "&prop=imageinfo&iiprop=url&iiurlwidth=400"
                    "&format=json&gsrsearch="
                    + urllib.parse.quote_plus(q + " filetype:bitmap"))
@@ -13244,15 +13518,15 @@ def _images_fetch(q: str):
                 if k not in seen:
                     seen.add(k)
                     out.append(src[i])
-    return out[:24]
+    return out[:cap]
 
-def _images_uncached(q: str):
+def _images_uncached(q: str, cap: int = 24):
     # v12.98: "jio recharge plan" par 0 photo aayi thi. Kam photo
     # hon to query chhoti karke (jio recharge -> jio) aur photo
     # jodo; bekaar shabd par kuch nahi banta, galat photo nahi.
-    out = _images_fetch(q)
-    if len(out) >= 12:
-        return {"query": q, "count": len(out[:24]), "images": out[:24]}
+    out = _images_fetch(q, cap)
+    if len(out) >= min(12, cap):
+        return {"query": q, "count": len(out[:cap]), "images": out[:cap]}
     toks = [t for t in re.split(r"[^\w]+", q.lower()) if len(t) >= 2]
     stop = {"plan", "plans", "price", "buy", "online", "best",
             "latest", "offer", "offers", "in", "india", "the", "for"}
@@ -13270,7 +13544,7 @@ def _images_uncached(q: str):
         buckets = {}
         def _run(v):
             try:
-                buckets[v] = _images_fetch(v)
+                buckets[v] = _images_fetch(v, cap)
             except Exception:
                 buckets[v] = []
         threads = [_th.Thread(target=_run, args=(v,), daemon=True)
@@ -13286,17 +13560,21 @@ def _images_uncached(q: str):
                 if k not in seen:
                     seen.add(k)
                     out.append(x)
-                if len(out) >= 24:
+                if len(out) >= cap:
                     break
-    return {"query": q, "count": len(out[:24]), "images": out[:24]}
+    return {"query": q, "count": len(out[:cap]), "images": out[:cap]}
 
 
 @app.get("/videos")
-def videos(q: str = Query(..., min_length=1)):
-    return _media_cached("videos", q, lambda: _videos_uncached(q))
+def videos(q: str = Query(..., min_length=1), limit: int = 24,
+           incognito: str = ""):
+    lim = max(1, min(limit, 72))
+    return _media_cached("videos", q + "|" + str(lim),
+                         lambda: _videos_uncached(q, lim),
+                         private=_is_private_flag(incognito))
 
 
-def _videos_uncached(q: str):
+def _videos_uncached(q: str, cap: int = 24):
     # v12.96: YouTube scrape kabhi consent/block page deta hai,
     # tab Videos sirf 2-3 ya khaali aata tha aur tab Loading
     # lagta tha. Do YouTube query + Bing web parallel.
@@ -13327,7 +13605,7 @@ def _videos_uncached(q: str):
                 out.append({"id": vid, "title": title,
                             "url": "https://www.youtube.com/watch?v=" + vid,
                             "thumb": "https://i.ytimg.com/vi/" + vid + "/hqdefault.jpg"})
-                if len(out) >= 24:
+                if len(out) >= cap:
                     break
             if len(out) < 8:
                 for m in re.finditer(r'"videoId":"([\w-]{11})"', page):
@@ -13388,7 +13666,7 @@ def _videos_uncached(q: str):
                 continue
             seen.add(v["id"])
             out.append(v)
-    return {"query": q, "count": len(out[:24]), "videos": out[:24]}
+    return {"query": q, "count": len(out[:cap]), "videos": out[:cap]}
 
 
 # Upstash env live
