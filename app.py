@@ -1629,6 +1629,11 @@ _MOVED_OFFICIAL = {
         "https://www.unionbankofindia.bank.in/",
         "Union Bank of India official website - account, "
         "loan, card aur net banking."),
+    "bankofindia.co.in": (
+        "Bank of India",
+        "https://bankofindia.bank.in/",
+        "Bank of India official website - account, loan, "
+        "card aur net banking."),
 }
 
 
