@@ -1610,8 +1610,53 @@ def _entity_phrase_tokens(q: str, brain: dict | None) -> list:
     return toks
 
 
+# ---- Band ho chuki official site -> nayi official site ----
+# 2026-12-28 user: "centralbankofindia.co.in logo kyun nhi
+# aata website khul nhi rahi", phir unionbankofindia.co.in.
+# Jad: RBI ke .bank.in migration ke baad purane .co.in domain
+# band/block hain (server se connection disconnect/timeout,
+# Google/DDG favicon 404) — index me purana address tha isliye
+# card khulta nahi tha aur logo letter badge aata tha. Nayi
+# official site .bank.in hai; purana result wahi bhej do.
+_MOVED_OFFICIAL = {
+    "centralbankofindia.co.in": (
+        "Central Bank of India",
+        "https://www.centralbankofindia.bank.in/",
+        "Central Bank of India official website - account, "
+        "loan, card aur net banking."),
+    "unionbankofindia.co.in": (
+        "Union Bank of India",
+        "https://www.unionbankofindia.bank.in/",
+        "Union Bank of India official website - account, "
+        "loan, card aur net banking."),
+}
+
+
+def _rewrite_moved_official(results: list) -> list:
+    if not results:
+        return results
+    out = []
+    seen_new = {str(r.get("url", "")).rstrip("/") + "/"
+                for r in results}
+    for r in results:
+        host, path = _host_path(str(r.get("url", "")))
+        moved = _MOVED_OFFICIAL.get(host.removeprefix("www."))
+        if moved and path.rstrip("/") in ("", "/en", "/english",
+                                           "/home", "/index.html",
+                                           "/index.aspx"):
+            title, url, snippet = moved
+            if url in seen_new:
+                continue
+            seen_new.add(url)
+            r = dict(r)
+            r["title"], r["url"], r["snippet"] = title, url, snippet
+        out.append(r)
+    return out
+
+
 def _apply_exact_entity_ranking(results: list, q: str,
                                 brain: dict | None = None) -> list:
+    results = _rewrite_moved_official(results)
     if not results or len(results) < 3:
         return results
     if brain:
@@ -2011,6 +2056,31 @@ def home():
 
 _FAVICON_CACHE = {}
 
+# Kuch bank site band/block hain: Google/DDG favicon 404,
+# site khud server ko disconnect/timeout karti hai, isliye
+# letter badge aata tha (Central/Union Bank, 2026-12-28).
+# Unka asal logo Wikimedia se; dusra number = chaudi logo
+# photo me left wala nishan kitna hissa hai (gole me wahi
+# bada dikhega, poora naam chhota pad jata hai).
+_LOGO_OVERRIDES = {
+    "centralbankofindia.co.in": (
+        "https://thumb.wikimedia.org/wikipedia/en/thumb/0/06/"
+        "Central_Bank_of_India.svg/"
+        "250px-Central_Bank_of_India.svg.png", 0.24),
+    "centralbankofindia.bank.in": (
+        "https://thumb.wikimedia.org/wikipedia/en/thumb/0/06/"
+        "Central_Bank_of_India.svg/"
+        "250px-Central_Bank_of_India.svg.png", 0.24),
+    "unionbankofindia.co.in": (
+        "https://thumb.wikimedia.org/wikipedia/commons/thumb/"
+        "d/d0/Union_Bank_of_India_Logo.svg/"
+        "250px-Union_Bank_of_India_Logo.svg.png", 0.25),
+    "unionbankofindia.bank.in": (
+        "https://thumb.wikimedia.org/wikipedia/commons/thumb/"
+        "d/d0/Union_Bank_of_India_Logo.svg/"
+        "250px-Union_Bank_of_India_Logo.svg.png", 0.25),
+}
+
 
 @app.get("/favicon")
 def favicon_route(host: str = Query(..., min_length=3, max_length=253)):
@@ -2054,11 +2124,12 @@ def favicon_route(host: str = Query(..., min_length=3, max_length=253)):
     cands.append(f"https://icons.duckduckgo.com/ip3/www.{bare}.ico")
     cands = [c for c in dict.fromkeys(cands) if c not in fast]
 
-    def _fetch(url, timeout=2):
+    def _fetch(url, timeout=2, ua=None):
         try:
             req = _ur.Request(url, headers={
-                "User-Agent": "Mozilla/5.0 (Linux; Android 13) "
-                              "AppleWebKit/537.36 Chrome/120 Safari/537.36"})
+                "User-Agent": ua or
+                "Mozilla/5.0 (Linux; Android 13) "
+                "AppleWebKit/537.36 Chrome/120 Safari/537.36"})
             with _ur.urlopen(req, timeout=timeout) as r:
                 if r.status != 200:
                     return None
@@ -2080,7 +2151,7 @@ def favicon_route(host: str = Query(..., min_length=3, max_length=253)):
             pass
         return None
 
-    def _normalize(got):
+    def _normalize(got, crop_left=0):
         # v13.90 logo fix (user video): kuch favicon safed/
         # transparent hote hain (TechCrunch) — pale circle par
         # blank dikhte the; kuch ICO kheenche hue dikhte the.
@@ -2097,6 +2168,9 @@ def favicon_route(host: str = Query(..., min_length=3, max_length=253)):
             if getattr(im, "n_frames", 1) > 1:
                 im.seek(0)
             im = im.convert("RGBA")
+            if crop_left:
+                im = im.crop((0, 0, max(8, int(
+                    im.width * crop_left)), im.height))
             if max(im.width, im.height) > 128:
                 im.thumbnail((128, 128), _Im.LANCZOS)
             alpha = im.getchannel("A")
@@ -2205,6 +2279,17 @@ def favicon_route(host: str = Query(..., min_length=3, max_length=253)):
             pool.shutdown(wait=False, cancel_futures=True)
         return None
 
+    override = _LOGO_OVERRIDES.get(bare)
+    if override:
+        # Wikimedia aam browser UA par 429 deta hai; apna naam
+        # wala UA uski robot policy ke hisab se sahi hai.
+        got = _fetch(override[0], timeout=4,
+                     ua="NexaSearch/1.0 "
+                        "(https://nexa-search-zeta.vercel.app)")
+        if got:
+            got = _normalize(got, crop_left=override[1])
+            if got:
+                return _ok(got)
     got = _race(fast, timeout=3, fetch_timeout=2.5)
     if got:
         return _ok(got)
