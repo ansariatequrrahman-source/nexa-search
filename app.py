@@ -105,6 +105,7 @@ def _norm_url_key(url: str) -> str:
 # Isliye final list me registrable domain par sirf pehla result.
 _TWO_LEVEL_SUFFIXES = {
     "co.in", "com.in", "gov.in", "ac.in", "nic.in", "org.in",
+    "bank.in",
     "net.in", "edu.in", "res.in", "co.uk", "org.uk", "gov.uk",
     "com.pk", "gov.pk", "edu.pk", "org.pk", "net.pk",
     "com.sa", "gov.sa", "edu.sa", "org.sa", "net.sa",
@@ -1563,6 +1564,131 @@ def _apply_official_topic_ranking(results: list, brain: dict) -> list:
     return results
 
 
+# ---- Exact-naam (entity) ranking, Chrome jaisa (2026-12-28) ----
+# User: "bank of india search karo to jitni bhi website sirf
+# bank of india ki, agar website na rahe dusre bank ki show ho"
+# aur "spelling miss ho phir bhi sahi list aaye".
+# Pehle phrase-boost substring par tha: "Central Bank of India",
+# "Imperial Bank of India", "Reserve Bank of India" ke title me
+# "bank of india" chhupa tha, isliye dusre bank upar aa jate the
+# aur asal Bank of India ki official site 9ve number par thi.
+# Ab tarteeb tier se hai:
+#   0 = official site (host ka naam hi query hai: bankofindia.*)
+#   1 = title bilkul wahi naam (Bank of India - Wikipedia)
+#   2 = title usi naam se shuru / About Bank of India
+#   3 = khabar/page usi ke baare me (title me poora naam)
+#   4 = baaki sab (dusre bank bhi) purani tarteeb me neeche
+# Naam ke aage ek aur naam jud kar bana lamba naam (Central/
+# Reserve/State Bank of India) tier 3 nahi, tier 4 hai.
+# Spelling galat ho to brain ka corrected_query hi naam hai
+# (bank of inda -> bank of india), isliye wahi list aati hai.
+# Sirf tab lagta hai jab asal exact naam wala result maujood ho;
+# na ho to list bilkul waisi ki waisi (dusre bank dikhenge).
+_ENTITY_STRIP = {"official", "website", "site", "online", "login",
+                 "app", "near", "me", "branch", "branches",
+                 "customer", "care", "contact", "number", "home",
+                 "page"}
+_ENTITY_GENERIC_PREFIX = {"about", "home", "online", "official",
+                          "website", "login", "internet",
+                          "personal", "the", "a", "an", "after",
+                          "before", "news", "latest", "welcome",
+                          "my", "our", "your"}
+
+
+def _entity_phrase_tokens(q: str, brain: dict | None) -> list:
+    src = ""
+    if brain:
+        src = brain.get("corrected_query") or ""
+    toks = tokenize(src or q)
+    # "bank of india login" / "official bank of india" me bhi
+    # asal naam wahi hai; kinare ke aam shabd hatao.
+    strip = _ENTITY_STRIP
+    while len(toks) > 2 and toks[0] in strip:
+        toks = toks[1:]
+    while len(toks) > 2 and toks[-1] in strip:
+        toks = toks[:-1]
+    return toks
+
+
+def _apply_exact_entity_ranking(results: list, q: str,
+                                brain: dict | None = None) -> list:
+    if not results or len(results) < 3:
+        return results
+    if brain:
+        if brain.get("recommend_sites") or brain.get("is_question"):
+            return results
+        if "near_me" in (brain.get("intents") or []):
+            return results
+    toks = _entity_phrase_tokens(q, brain)
+    if not (2 <= len(toks) <= 5):
+        return results
+    if toks[0] in ("best", "top", "how", "what", "why", "when",
+                   "where", "who", "near", "cheap", "free"):
+        return results
+    concat = "".join(toks)
+    if len(concat) < 6:
+        return results
+    n = len(toks)
+    tiered = []
+    exact_found = False
+    for pos, r in enumerate(results):
+        title = str(r.get("title", ""))
+        host, path = _host_path(str(r.get("url", "")))
+        label = _registrable_domain(host).split(".")[0]
+        host_flat = re.sub(r"[^a-z0-9]", "", host)
+        tier, sub = 4, 0
+        if label == concat or host_flat.startswith(concat):
+            tier = 0
+            # Official site ka home page pehle, andar ke page baad me
+            sub = 0 if path in ("", "/") else 1
+        else:
+            segments = [tokenize(s) for s in
+                        re.split(r"[|\-–—:;•/()\[\]]", title)]
+            segments = [s for s in segments if s]
+            ttoks = tokenize(title)
+            if ttoks == toks or any(s == toks for s in segments):
+                tier = 1
+                sub = 0 if "wikipedia.org" not in host else 1
+            elif any(s[:n] == toks for s in segments):
+                tier = 2
+            else:
+                # Poora naam title me kahan hai, aur usse pehle
+                # koi aur naam to nahi juda (Central Bank of India)
+                about = False
+                for s in segments:
+                    for i in range(len(s) - n + 1):
+                        if s[i:i + n] != toks:
+                            continue
+                        if i == 0:
+                            about = True
+                        elif s[i - 1] in _ENTITY_GENERIC_PREFIX \
+                                and i <= 2:
+                            # "About Bank of India" haan, lekin
+                            # "Chairpersons of the State Bank of
+                            # India" us bank ki apni site nahi hai
+                            about = True
+                        elif i + n < len(s):
+                            # Naam beech me hai, khabar usi ke
+                            # baare me hai (SBI, Axis, Bank Of
+                            # India Among Banks...)
+                            about = True
+                        # Naam segment ke aakhir me aur pehle ek
+                        # aur naam = doosri entity (tier 4)
+                if about:
+                    tier = 3
+                elif concat in host_flat:
+                    tier = 3
+                    sub = 1
+        if tier <= 1:
+            exact_found = True
+        tiered.append((tier, sub, pos, r))
+    if not exact_found:
+        return results
+    # Tier ke andar purani (score wali) tarteeb barkarar
+    tiered.sort(key=lambda x: (x[0], x[1], x[2]))
+    return [r for _t, _s, _p, r in tiered]
+
+
 def save_live_pages(items):
     url_base, token = _redis_env()
     valid = []
@@ -2485,6 +2611,12 @@ _SPELL_FIX = {
     "cricketscore": "cricket score", "namaztime": "namaz time",
     "goldprice": "gold price", "petrolprice": "petrol price",
     "rolando": "ronaldo", "ronaldoo": "ronaldo",
+    # Bank/naaam wali spelling miss (2026-12-28): chhota shabd
+    # "bnk" aam correction se bach jata tha (len < 4)
+    "bnk": "bank", "benk": "bank", "bnak": "bank", "bakn": "bank",
+    "maharastra": "maharashtra", "maharashra": "maharashtra",
+    "barodaa": "baroda", "indai": "india", "inda": "india",
+    "indiaa": "india", "indiya": "india",
 }
 # Aam shabd jinhe spelling-correction kabhi na chhede
 _COMMON_WORDS = {
@@ -5068,6 +5200,14 @@ _TYPO_VOCAB = {
     "recipe", "recipes", "tutorial", "course", "learn",
     "history", "science", "physics", "chemistry", "biology",
     "mathematics", "geography", "economics", "politics",
+    # Bank/state ke naam: spelling miss par sahi naam hi mile
+    # (maharastra -> maharashtra site vocab me na ho tab bhi)
+    "bank", "maharashtra", "baroda", "punjab", "national",
+    "central", "reserve", "union", "state", "gujarat",
+    "rajasthan", "karnataka", "kerala", "bengal", "assam",
+    "odisha", "bihar", "haryana", "himachal", "uttarakhand",
+    "jharkhand", "chhattisgarh", "andhra", "telangana",
+    "madhya", "pradesh", "uttar", "tamil", "nadu", "goa",
 }
 
 
@@ -6625,7 +6765,8 @@ def _maybe_web_fallback(q: str, result: dict, limit: int, private: bool = False)
     rest_own = [r for r in own
                 if _norm_url_key(str(r.get("url", "")))
                 not in head_keys]
-    merged = (head + web + rest_own)[:limit]
+    merged = _apply_exact_entity_ranking(
+        head + web + rest_own, web_q)[:limit]
     result = dict(result)
     result["results"] = merged
     result["count"] = len(merged)
@@ -8060,6 +8201,7 @@ def _search_uncached(q: str, limit: int = 20, country: str = "", lang: str = "",
                 deduped0.append(r)
         _boosted0 = _apply_click_boosts(deduped0, q, _boosts_ready())
         deduped0 = _apply_official_topic_ranking(deduped0, brain)
+        deduped0 = _apply_exact_entity_ranking(deduped0, q, brain)
         results0 = _apply_recommend(_domain_diversity(deduped0, q), brain, limit)
         return {"query": q, "count": len(results0), "results": results0,
                 "corrected_query": brain["corrected_query"],
@@ -8357,6 +8499,7 @@ def _search_uncached(q: str, limit: int = 20, country: str = "", lang: str = "",
         deduped.sort(key=lambda r: (-r["score"], r["url"]))
     _boosted = _apply_click_boosts(deduped, q, _boosts_ready())
     deduped = _apply_official_topic_ranking(deduped, brain)
+    deduped = _apply_exact_entity_ranking(deduped, q, brain)
     results = _apply_recommend(_domain_diversity(deduped, q), brain, limit)
     # Near-me: sabse upar Google Maps result — touch karte hi Maps
     # khule (app https maps link ko Maps/web me kholta hai, geo bhi
