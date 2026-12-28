@@ -2104,6 +2104,11 @@ _LOGO_OVERRIDES = {
         "https://thumb.wikimedia.org/wikipedia/commons/thumb/"
         "d/d0/Union_Bank_of_India_Logo.svg/"
         "250px-Union_Bank_of_India_Logo.svg.png", 0.25),
+    # IRCTC bot-block (Akamai 403), Google/DDG favicon nahi —
+    # letter badge aata tha (2026-12-28 user check).
+    "irctc.co.in": (
+        "https://thumb.wikimedia.org/wikipedia/en/thumb/4/45/"
+        "IRCTC_Logo.svg/250px-IRCTC_Logo.svg.png", 0),
 }
 
 
