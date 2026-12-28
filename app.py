@@ -8603,7 +8603,8 @@ def _weather_answer(q: str, lang: str):
                                   " ", city)).strip()
     if not city or len(city.split()) > 3:
         city = "Al Khafji"
-    hit = _WEATHER_CACHE.get(city)
+    _ck = (city, _detect_ai_lang(q, lang))
+    hit = _WEATHER_CACHE.get(_ck)
     if hit and _time.time() - hit[0] < 600:
         return hit[1]
     import urllib.parse, urllib.request
@@ -8683,7 +8684,7 @@ def _weather_answer(q: str, lang: str):
                          + (f", rain chance {rain}%."
                             if rain is not None else "."))
         ans = "\n".join(lines)
-        _WEATHER_CACHE[city] = (_time.time(), ans)
+        _WEATHER_CACHE[_ck] = (_time.time(), ans)
         return ans
     except Exception:
         pass
@@ -8718,7 +8719,7 @@ def _weather_answer(q: str, lang: str):
                    f"{cur.get('FeelsLikeC')}°C).\nHumidity "
                    f"{cur.get('humidity')}%, wind "
                    f"{cur.get('windspeedKmph')} km/h.")
-        _WEATHER_CACHE[city] = (_time.time(), ans)
+        _WEATHER_CACHE[_ck] = (_time.time(), ans)
         return ans
     except Exception:
         return None
@@ -8727,6 +8728,11 @@ def _instant_answer(q: str, lang: str):
     """Aam sawalon ka turant jawab, bina AI service ke (millisecond me)."""
     ql = q.strip().lower().strip("?.! ")
     L = _detect_ai_lang(q, lang)
+    # Lamba text (page summary jaisa) turant-jawab par nahi:
+    # page me "weather/temp" shabd aane se mausam jawab
+    # summary ki jagah aa jata tha. AI ko jane do.
+    if len(q.split()) > 40:
+        return None
     # Photo generation: free image model ka link turant
     if _gen_detect(q) == "image":
         return _gen_image_answer(q, lang)
