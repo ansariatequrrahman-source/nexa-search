@@ -1648,6 +1648,12 @@ _MOVED_OFFICIAL = {
         "Soda PDF",
         "https://www.sodapdf.com/",
         "Soda PDF - online PDF converter aur editor."),
+    # 2026-12-28 shaam check: NTES ka asal tool root par nahi,
+    # /mntes/ par hai; root khaali/band jaisa khulta tha.
+    "enquiry.indianrail.gov.in": (
+        "NTES Train Enquiry",
+        "https://enquiry.indianrail.gov.in/mntes/",
+        "NTES - train kahan hai live status sarkari."),
 }
 
 
@@ -2109,6 +2115,19 @@ _LOGO_OVERRIDES = {
     "irctc.co.in": (
         "https://thumb.wikimedia.org/wikipedia/en/thumb/4/45/"
         "IRCTC_Logo.svg/250px-IRCTC_Logo.svg.png", 0),
+    # 2026-12-28 shaam check: dono par letter badge aata tha
+    # (Google/DDG favicon 404). NTES ke liye Indian Railways
+    # sarkari nishan, WhereIsMyTrain ka asal logo uski apni
+    # site ke /static/img/wimt-logo.png par hai (homepage me
+    # <link rel=icon> hai hi nahi, isliye phase-3 miss karta tha).
+    "enquiry.indianrail.gov.in": (
+        "https://www.google.com/s2/favicons?"
+        "domain=indianrailways.gov.in&sz=128", 0),
+    "indianrail.gov.in": (
+        "https://www.google.com/s2/favicons?"
+        "domain=indianrailways.gov.in&sz=128", 0),
+    "whereismytrain.in": (
+        "https://whereismytrain.in/static/img/wimt-logo.png", 0),
 }
 
 
@@ -2683,6 +2702,8 @@ _SPELL_FIX = {
     "swigy": "swiggy", "swiggi": "swiggy", "olxapp": "olx",
     "quikr": "quikr", "naukari": "naukri", "nokri": "naukri",
     "irct": "irctc", "irtc": "irctc", "makemytripapp": "makemytrip",
+    "ntes": "ntes train enquiry", "mntes": "ntes train enquiry",
+    "whereismytrain": "where is my train",
     "oyorooms": "oyo", "redbusapp": "redbus", "chatgptapp": "chatgpt",
     "chatgtp": "chatgpt", "geminiapp": "gemini", "wikipidia": "wikipedia",
     "wikepedia": "wikipedia", "cricbuzzapp": "cricbuzz",
@@ -3567,7 +3588,7 @@ _EXTRA_SITES = {
                 ("CricTracker", "https://www.crictracker.com/", "CricTracker - cricket khabar aur score."),
                 ("PCB", "https://www.pcb.com.pk/", "PCB - Pakistan Cricket Board official."),
                 ("PSL", "https://psl-t20.com/", "PSL - Pakistan Super League official.")],
-    "train": [("NTES Train Enquiry", "https://enquiry.indianrail.gov.in/", "NTES - train kahan hai live status sarkari."),
+    "train": [("NTES Train Enquiry", "https://enquiry.indianrail.gov.in/mntes/", "NTES - train kahan hai live status sarkari."),
               ("Where is My Train", "https://whereismytrain.in/", "Where is My Train - train live status bina internet bhi."),
               ("Pakistan Railways", "https://www.pakrail.gov.pk/", "Pakistan Railways - train ticket aur timing."),
               ("Saudi Arabia Railways", "https://www.sar.com.sa/", "SAR - Saudi Arabia train booking.")],
