@@ -2820,11 +2820,17 @@ _INTENTS = [
      "weather forecast temperature today rain",
      ["weather", "forecast", "mausam"],
      ["weather.com", "accuweather", "imd", "mausam", "timeanddate"]),
+    # near_me par generic expansion/boost NAHI: "near/location/
+    # address/maps" shabd aur "maps/zomato" host-boost har maps
+    # site ko brand/category se bina matlab upar le aata tha
+    # ("Al Rajhi Bank near me" par Zomato/Apple Maps/Mapsofworld,
+    # 2026-12-29 video). Google Maps guide result alag se sabse
+    # upar lagta hai, isliye yahan expansion khaali hai.
     ("near_me", ["near me", "nearby", "nazdeek", "paas me", "aas paas",
                  "mere paas"],
-     "near me nearby location address directions",
-     ["near", "location", "address", "maps"],
-     ["google.com/maps", "maps", "justdial", "zomato"]),
+     "",
+     [],
+     []),
     ("learn", ["kaise", "how to", "seekhna", "sikhna", "tutorial",
                "course", "learn", "padhai", "guide"],
      "learn how to tutorial course guide step by step",
@@ -4846,6 +4852,12 @@ def _detect_recommend(corrected_q: str, corrected_tokens: list):
             for tr in triggers:
                 hit = (" " + tr + " " in ql) if " " in tr \
                     else tr in tokset
+                # Akela "pdf" likha ho to PDF tool hi matlab hai:
+                # bina iske generic tool expansion (editor/maker)
+                # YouCut jaise video editor ko pehle le aata tha.
+                # "hdfc bank pdf" jaisi lambi query par nahi lagega.
+                if cat == "pdf" and tokset == {"pdf"}:
+                    is_strong = True
                 if hit and (is_strong or has_marker):
                     score = len(tr) + (100 if is_strong else 0)
                     if best is None or score > best[0]:
@@ -5702,9 +5714,9 @@ def understand_query(q: str, lang: str = "") -> dict:
     if _mapped and _mapped not in intents:
         intents.append(_mapped)
     if smart["intent"] == "local":
-        extra += "near me nearby location address directions".split()
-        boost_kw += ["near", "location", "address", "maps"]
-        boost_hosts += ["google.com/maps", "maps", "justdial", "zomato"]
+        # Generic near/location/address/maps expansion yahan bhi
+        # nahi (upar _INTENTS near_me wali wajah); sirf category
+        # wale shabd (hospital/restaurant/shop/pharmacy) judenge.
         if set(corrected) & {"mustashfa", "hospital", "clinic"} \
                 and "health" not in intents:
             intents.append("health")
@@ -8255,6 +8267,79 @@ def search_route(request: Request, q: str = Query(..., min_length=1),
         cc = "private, no-store"
     return _etag_json(request, result, cc)
 
+# Near-me query ke aam shabd: in par akele match karke koi result
+# nahi aana chahiye, brand/category (subject) se match zaroori hai.
+_NEAR_GENERIC = {"near", "me", "nearby", "nazdeek", "paas", "aas",
+                 "mere", "mera", "meri", "location", "address",
+                 "directions", "direction", "map", "maps", "the",
+                 "a", "an", "in", "at", "of", "to", "for", "hai",
+                 "hain", "kahan", "chahiye", "batao", "dikhao"}
+# Category ke qareebi shabd: "hospital near me" par doctor/clinic
+# wala page chalega, lekin maps/restaurant wala nahi.
+_NEAR_SUBJECT_SYN = {
+    "hospital": {"hospital", "doctor", "clinic"},
+    "clinic": {"clinic", "hospital", "doctor"},
+    "doctor": {"doctor", "clinic", "hospital"},
+    "pharmacy": {"pharmacy", "medicine", "medical", "chemist"},
+    "medical": {"medical", "pharmacy", "medicine", "chemist"},
+    "restaurant": {"restaurant", "food"},
+    "hotel": {"hotel", "stay", "rooms"},
+    "movie": {"movie", "cinema", "theatre", "theater", "ticket"},
+    "movies": {"movie", "cinema", "theatre", "theater", "ticket"},
+    "cinema": {"cinema", "movie", "theatre", "theater", "ticket"},
+    "atm": {"atm", "bank", "cash"},
+    "bank": {"bank", "atm", "branch"},
+    "petrol": {"petrol", "fuel", "pump"},
+    "pump": {"pump", "petrol", "fuel"},
+    "masjid": {"masjid", "mosque"},
+    "mosque": {"mosque", "masjid"},
+    "dukaan": {"dukaan", "dukan", "shop", "store"},
+    "dukan": {"dukan", "dukaan", "shop", "store"},
+    "shop": {"shop", "store", "supermarket", "grocery"},
+    "store": {"store", "shop", "supermarket", "grocery"},
+    "cafe": {"cafe", "coffee"},
+    "coffee": {"coffee", "cafe"},
+}
+
+
+def _near_me_subject_filter(results: list, brain: dict) -> list:
+    """Near-me par sirf wahi result rakho jo brand/category
+    (subject) shabd se match kare. "Al Rajhi Bank near me" par
+    Zomato/Apple Maps/Mapsofworld sirf near/maps par match karke
+    aa rahe the (2026-12-29). Google Maps guide aur curated
+    recommend iske baad alag se lagte hain, wo nahi rukte.
+    Subject hi na ho ("near me" akela) to list waisi ki waisi."""
+    if "near_me" not in (brain.get("intents") or []):
+        return results
+    subject = [t for t in (brain.get("corrected_tokens") or [])
+               if t not in _NEAR_GENERIC and len(t) >= 3]
+    if not subject:
+        return results
+    wanted = set()
+    for t in subject:
+        wanted.add(t)
+        wanted |= _NEAR_SUBJECT_SYN.get(t, set())
+        if len(t) > 4 and t.endswith("s") and not t.endswith("ss"):
+            wanted.add(t[:-1])  # movies->movie, hospitals->hospital
+    kept = []
+    for r in results:
+        hay = (str(r.get("title", "")) + " " + str(r.get("url", ""))
+               + " " + str(r.get("snippet", ""))).lower()
+        hay_words = set(tokenize(hay))
+        flat = re.sub(r"[^a-z0-9]", "", hay)
+        hit = False
+        for w in wanted:
+            if w in hay_words or (len(w) >= 4 and w in flat):
+                hit = True
+                break
+            if len(w) > 4 and (w + "s") in hay_words:
+                hit = True
+                break
+        if hit:
+            kept.append(r)
+    return kept
+
+
 def _search_uncached(q: str, limit: int = 20, country: str = "", lang: str = "", private: bool = False):
     # Click boost ka Upstash round-trip ranking hisaab ke saath
     # parallel chalao: pehle ye search ke aakhir me serial rukta
@@ -8338,6 +8423,7 @@ def _search_uncached(q: str, limit: int = 20, country: str = "", lang: str = "",
         _boosted0 = _apply_click_boosts(deduped0, q, _boosts_ready())
         deduped0 = _apply_official_topic_ranking(deduped0, brain)
         deduped0 = _apply_exact_entity_ranking(deduped0, q, brain)
+        deduped0 = _near_me_subject_filter(deduped0, brain)
         results0 = _apply_recommend(_domain_diversity(deduped0, q), brain, limit)
         return {"query": q, "count": len(results0), "results": results0,
                 "corrected_query": brain["corrected_query"],
@@ -8636,6 +8722,7 @@ def _search_uncached(q: str, limit: int = 20, country: str = "", lang: str = "",
     _boosted = _apply_click_boosts(deduped, q, _boosts_ready())
     deduped = _apply_official_topic_ranking(deduped, brain)
     deduped = _apply_exact_entity_ranking(deduped, q, brain)
+    deduped = _near_me_subject_filter(deduped, brain)
     results = _apply_recommend(_domain_diversity(deduped, q), brain, limit)
     # Near-me: sabse upar Google Maps result — touch karte hi Maps
     # khule (app https maps link ko Maps/web me kholta hai, geo bhi
