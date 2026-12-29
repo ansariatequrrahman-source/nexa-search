@@ -1654,6 +1654,16 @@ _MOVED_OFFICIAL = {
         "NTES Train Enquiry",
         "https://enquiry.indianrail.gov.in/mntes/",
         "NTES - train kahan hai live status sarkari."),
+    # 2026-12-29 live probe: zeenews.india.com 403 deta hai,
+    # snippet khaali aata tha; asal English site
+    # english.zeenews.com hai (200). Index chhuye bina wahi
+    # bhej do; english wala result pehle se ho to ye wala
+    # duplicate hat jayega.
+    "zeenews.india.com": (
+        "Zee News English",
+        "https://english.zeenews.com/",
+        "Zee News English - latest news, breaking news, "
+        "India news aur world news."),
 }
 
 
@@ -1673,7 +1683,8 @@ def _rewrite_moved_official(results: list) -> list:
             r = dict(r)
             r["url"] = "https://sbi.bank.in" + path
         elif moved and path.rstrip("/") in ("", "/en", "/english",
-                                           "/home", "/index.html",
+                                           "/hindi", "/home",
+                                           "/index.html",
                                            "/index.aspx"):
             title, url, snippet = moved
             if url in seen_new:
@@ -1683,6 +1694,95 @@ def _rewrite_moved_official(results: list) -> list:
             r["title"], r["url"], r["snippet"] = title, url, snippet
         out.append(r)
     return out
+
+
+# Naam ke baad juda hua hissa sirf aam shabd ho tabhi wo site
+# usi naam ki official mani jayegi (zeenewsindia, bankofindia
+# +bankin). Asal shabd juda ho (kingarthur+BAKING aata site)
+# to wo doosri entity hai, tier-0 nahi — 2026-12-29 live probe
+# me "king arthur" par aata site #1 aa gayi thi.
+_ENTITY_GENERIC_SUFFIX = {
+    "news", "official", "india", "online", "app", "tv", "live",
+    "hindi", "english", "bank", "home", "web", "site",
+    "com", "in", "co", "coin", "org", "net", "sa", "pk", "uk",
+    "couk", "gov", "govin", "nic", "nicin", "ac", "acin",
+    "bankin", "comsa", "compk",
+}
+
+
+def _entity_host_is_exact(label: str, host_flat: str,
+                          concat: str) -> bool:
+    if label == concat:
+        return True
+    for cand in (label, host_flat):
+        if cand.startswith(concat):
+            rem = cand[len(concat):]
+            if rem in _ENTITY_GENERIC_SUFFIX:
+                return True
+    return False
+
+
+def _apply_single_token_ranking(results: list, tok: str) -> list:
+    # Ek-shabd query (wikipedia, enquiry, hotstar): exact
+    # host-label wali asal site sab se upar. Pehle entity
+    # ranking sirf 2-5 shabd par chalti thi, isliye
+    # "wikipedia" par ar/de home aur random article upar the,
+    # en.wikipedia.org home top-6 me hi nahi tha.
+    # "enquiry" par khabar (snippet-only match) #1 thi aur
+    # NTES (host me hi enquiry) #2 — host/title me exact
+    # shabd wala snippet-only se upar.
+    # Bachaav: title-token wala tier sirf tab jab #1 ka match
+    # snippet-only ho AUR kisi result ke host me exact shabd
+    # ho; warna cricket/pdf jaisi sahi list nahi chhedte.
+    if len(tok) < 3:
+        return results
+    info = []
+    for pos, r in enumerate(results):
+        host, path = _host_path(str(r.get("url", "")))
+        label = _registrable_domain(host).split(".")[0]
+        parts = [p for p in host.split(".") if p]
+        title_toks = tokenize(str(r.get("title", "")))
+        info.append((pos, r, host, path, label, parts,
+                     title_toks))
+    label_exact = [x for x in info if x[4] == tok]
+    host_exact = [x for x in info if tok in x[5]]
+    first = info[0]
+    first_weak = (tok not in first[6] and tok not in first[5]
+                  and first[4] != tok)
+    title_tier = bool(len(tok) >= 5 and first_weak
+                      and host_exact)
+    if not label_exact and not title_tier:
+        return results
+    tiered = []
+    for pos, r, host, path, label, parts, title_toks in info:
+        if label == tok:
+            # Asal home pehle: en./bare root, phir en article,
+            # phir doosri bhasha ke home/article.
+            root = path in ("", "/")
+            if root and host in (tok + ".org", tok + ".com",
+                                 "en." + tok + ".org",
+                                 "en." + tok + ".com",
+                                 "www." + tok + ".org",
+                                 "www." + tok + ".com"):
+                sub = 0
+            elif root and parts and parts[0] in ("en", "www"):
+                sub = 1
+            elif not root and parts and parts[0] in ("en",
+                                                      "www"):
+                sub = 2
+            elif root:
+                sub = 3
+            else:
+                sub = 4
+            tiered.append((0, sub, pos, r))
+        elif title_tier and tok in parts:
+            tiered.append((1, 0, pos, r))
+        elif title_tier and tok in title_toks:
+            tiered.append((2, 0, pos, r))
+        else:
+            tiered.append((3, 0, pos, r))
+    tiered.sort(key=lambda x: (x[0], x[1], x[2]))
+    return [r for _t, _s, _p, r in tiered]
 
 
 def _apply_exact_entity_ranking(results: list, q: str,
@@ -1696,6 +1796,8 @@ def _apply_exact_entity_ranking(results: list, q: str,
         if "near_me" in (brain.get("intents") or []):
             return results
     toks = _entity_phrase_tokens(q, brain)
+    if len(toks) == 1:
+        return _apply_single_token_ranking(results, toks[0])
     if not (2 <= len(toks) <= 5):
         return results
     if toks[0] in ("best", "top", "how", "what", "why", "when",
@@ -1713,7 +1815,7 @@ def _apply_exact_entity_ranking(results: list, q: str,
         label = _registrable_domain(host).split(".")[0]
         host_flat = re.sub(r"[^a-z0-9]", "", host)
         tier, sub = 4, 0
-        if label == concat or host_flat.startswith(concat):
+        if _entity_host_is_exact(label, host_flat, concat):
             tier = 0
             # Official site ka home page pehle, andar ke page baad me
             sub = 0 if path in ("", "/") else 1
@@ -6602,6 +6704,65 @@ def _strip_html(s: str) -> str:
     return _WS_RE.sub(" ", _html.unescape(s)).strip()
 
 
+def _clean_snippet(s: str) -> str:
+    # Wikipedia wikitext kabhi snippet me aa jaye to toota
+    # [[...]] / {{...}} user ko na dikhe: [[a|b]] -> b,
+    # [[b]] -> b, {{...}} hatao. Aaj data saaf hai, ye
+    # bachaav hai (2026-12-29).
+    s = str(s or "")
+    if "[[" in s:
+        s = re.sub(r"\[\[(?:[^\]|]*\|)?([^\]]*)\]\]", r"\1", s)
+        s = s.replace("[[", "").replace("]]", "")
+    if "{{" in s:
+        for _ in range(3):
+            s2 = re.sub(r"\{\{[^{}]*\}\}", " ", s)
+            if s2 == s:
+                break
+            s = s2
+        s = s.replace("{{", "").replace("}}", "")
+    return _WS_RE.sub(" ", s).strip()
+
+
+# Ek aam shabd wali junk site (title sirf "My", host
+# my.clevelandclinic.org / my.gov.sa) "where is my train"
+# jaisi query me upar aa jati thi — match sirf chhote aam
+# shabd par tha, asal shabd (train) kahin nahi. Aisi entry
+# final list se hatao; asal shabd title/host/snippet me ho
+# to kabhi nahi hat ti.
+_COMMON_JUNK_TITLES = {
+    "my", "is", "where", "the", "home", "login", "app",
+    "online", "official", "welcome", "index", "main",
+    "page", "site", "web", "portal",
+}
+_QUERY_COMMON_STOP = {
+    "kya", "hai", "hain", "kaise", "kon", "kaun", "kab",
+    "kahan", "kyun", "mein", "ka", "ki", "ke", "ko", "se",
+    "aur", "bhi", "nahi", "mera", "meri", "mujhe", "tum",
+    "aap", "the", "a", "an", "of", "to", "in", "on", "for",
+    "and", "is", "are", "my", "does", "do", "why", "how",
+    "what", "when", "where", "who", "can", "i", "me",
+}
+
+
+def _common_word_junk(r: dict, q: str) -> bool:
+    strong = [t for t in tokenize(q)
+              if len(t) > 2 and t not in _QUERY_COMMON_STOP]
+    if not strong:
+        return False
+    title_toks = tokenize(str(r.get("title", "")))
+    if len(title_toks) != 1:
+        return False
+    tok = title_toks[0]
+    if tok not in _COMMON_JUNK_TITLES or tok in strong:
+        return False
+    host, _p = _host_path(str(r.get("url", "")))
+    if tok not in host.split("."):
+        return False
+    hay = set(tokenize(str(r.get("title", "")) + " " +
+                       str(r.get("snippet", "")) + " " + host))
+    return not any(t in hay for t in strong)
+
+
 def _web_fetch(url: str, timeout: float = 2.6,
                ua: str = "") -> str:
     import urllib.request
@@ -7893,7 +8054,8 @@ def search(q: str = "", limit: int = 20, country: str = "",
     # final result se hamesha bahar (bolly4u video fix).
     _clean = [r for r in result.get("results", [])
               if not _pirated_blocked(str(r.get("title", "")),
-                                      str(r.get("url", "")))]
+                                      str(r.get("url", "")))
+              and not _common_word_junk(r, q)]
     if len(_clean) != len(result.get("results", [])):
         result["results"] = _clean
         result["count"] = len(_clean)
@@ -7903,7 +8065,7 @@ def search(q: str = "", limit: int = 20, country: str = "",
     for r in result.get("results", []):
         r.setdefault("title", "")
         r["url"] = _strip_url_credentials(r.get("url", ""))
-        r.setdefault("snippet", "")
+        r["snippet"] = _clean_snippet(r.get("snippet", ""))
         r.setdefault("score", 0)
         # Group C86/87: own flag na aaye to badge NAHI —
         # bahar ki site NEXA INDEX nahi dikhegi.
@@ -8226,7 +8388,8 @@ def _tab_search(q: str, tab: str, limit: int, country: str,
     for r in merged:
         r.setdefault("title", "")
         r["url"] = _strip_url_credentials(r.get("url", ""))
-        r.setdefault("snippet", ""); r.setdefault("score", 0)
+        r["snippet"] = _clean_snippet(r.get("snippet", ""))
+        r.setdefault("score", 0)
         r.setdefault("own", False)
     return {"query": q, "tab": tab, "count": len(merged),
             "results": merged, "corrected_query": "",
