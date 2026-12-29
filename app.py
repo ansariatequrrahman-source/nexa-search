@@ -1744,37 +1744,49 @@ def _apply_single_token_ranking(results: list, tok: str) -> list:
         title_toks = tokenize(str(r.get("title", "")))
         info.append((pos, r, host, path, label, parts,
                      title_toks))
-    label_exact = [x for x in info if x[4] == tok]
+    # Sirf wahi label-exact asal site mani jayegi jiske title
+    # ki shuruaat bhi usi shabd se ho (Wikipedia English,
+    # Hotstar). "cricket" par cricket.com.au ka title
+    # "Home | cricket.com.au" hai — wo topic hai, brand
+    # nahi; use #1 karne se IPL/Cricbuzz neeche chale gaye
+    # the (live check 2026-12-29), isliye wo tier-0 nahi.
+    def _home_sub(host, path, parts):
+        root = path in ("", "/")
+        if root and host in (tok + ".org", tok + ".com",
+                             "en." + tok + ".org",
+                             "en." + tok + ".com",
+                             "www." + tok + ".org",
+                             "www." + tok + ".com"):
+            return 0
+        if root and parts and parts[0] in ("en", "www"):
+            return 1
+        if not root and parts and parts[0] in ("en", "www"):
+            return 2
+        if root:
+            return 3
+        return 4
+
+    label_exact = [x for x in info if x[4] == tok
+                   and x[6] and x[6][0] == tok]
+    # Ek hi asal home tier-0: baaki subdomain/article apni
+    # purani jagah rahen, warna hotstar ke live/pay/help
+    # subdomain top bhar dete hain (live check 2026-12-29).
+    best_home = (min(label_exact,
+                     key=lambda x: (_home_sub(x[2], x[3], x[5]),
+                                    x[0]))
+                 if label_exact else None)
     host_exact = [x for x in info if tok in x[5]]
     first = info[0]
     first_weak = (tok not in first[6] and tok not in first[5]
                   and first[4] != tok)
     title_tier = bool(len(tok) >= 5 and first_weak
                       and host_exact)
-    if not label_exact and not title_tier:
+    if not best_home and not title_tier:
         return results
     tiered = []
     for pos, r, host, path, label, parts, title_toks in info:
-        if label == tok:
-            # Asal home pehle: en./bare root, phir en article,
-            # phir doosri bhasha ke home/article.
-            root = path in ("", "/")
-            if root and host in (tok + ".org", tok + ".com",
-                                 "en." + tok + ".org",
-                                 "en." + tok + ".com",
-                                 "www." + tok + ".org",
-                                 "www." + tok + ".com"):
-                sub = 0
-            elif root and parts and parts[0] in ("en", "www"):
-                sub = 1
-            elif not root and parts and parts[0] in ("en",
-                                                      "www"):
-                sub = 2
-            elif root:
-                sub = 3
-            else:
-                sub = 4
-            tiered.append((0, sub, pos, r))
+        if best_home is not None and pos == best_home[0]:
+            tiered.append((0, 0, pos, r))
         elif title_tier and tok in parts:
             tiered.append((1, 0, pos, r))
         elif title_tier and tok in title_toks:
