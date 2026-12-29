@@ -435,6 +435,64 @@ TOPICS["ur"] += ["پنجاب پاکستان تحصیل ضلع","پاکستان �
 TOPICS["ar"] += ["محافظة السعودية مدينة منطقة","جامعة السعودية قبول منحة",
  "مستشفى السعودية الرياض جدة"]
 
+# Batch 2026-12-29: India sabse zyada, phir Pakistan, Saudi/Arab, World
+TOPICS["en"] += [
+ # India: nadi, rail line, park, school, hospital, airport, bandargah, khana, kaam
+ "river tributary Uttar Pradesh Ganga basin","river tributary Maharashtra Godavari basin",
+ "river tributary Bihar Gandak Kosi","river tributary West Bengal Hooghly",
+ "railway line Uttar Pradesh branch line","railway line Maharashtra Konkan",
+ "railway line Bihar Jharkhand route","railway line Rajasthan desert route",
+ "national park Assam Kaziranga Manas","national park Madhya Pradesh tiger reserve",
+ "national park Uttarakhand Jim Corbett","wildlife sanctuary Kerala bird sanctuary",
+ "Kendriya Vidyalaya school India region","Jawahar Navodaya Vidyalaya India district",
+ "Industrial Training Institute ITI India trade","district hospital India Uttar Pradesh",
+ "district hospital India Maharashtra","community health centre India rural",
+ "regional airport UDAN India route","port Gujarat Kandla Mundra harbour",
+ "port Tamil Nadu Chennai Ennore harbour","inland waterway India river cargo",
+ "Indian breakfast dish region idli poha","Indian thali meal region cuisine",
+ "Indian pickle chutney recipe region","Indian street snack chaat region",
+ "Indian handloom saree weaving region","Indian handicraft GI tag product",
+ "Indian GI tag food product region","Indian toy craft wood region",
+ "Indian folk song region language","Indian folk theatre region form",
+ "Indian harvest festival region Pongal Bihu","Indian new year festival region",
+ "Indian monsoon crop kharif rabi season","Indian irrigation canal project region",
+ "Indian groundwater well borewell farming","Indian soil type region agriculture",
+ "Indian weather station cyclone coast","Indian flood drought region history",
+ "Indian earthquake zone region safety","Indian landslide hill region road",
+ "Indian bus depot transport corporation city","Indian metro station line city",
+ "Indian smart city mission project","Indian municipal water supply city",
+ "Indian waste management city project","Indian solar rooftop scheme home",
+ "Indian electric bus city transport","Indian CNG PNG gas city supply",
+ "Indian LPG Ujjwala scheme household","Indian digital payment UPI merchant",
+ "Indian post office branch PIN code region","Indian telephone STD code city",
+ "Indian vehicle registration RTO code district","Indian district pin code area",
+ # Pakistan
+ "river tributary Pakistan Indus basin","railway line Pakistan branch route",
+ "national park Pakistan mountain wildlife","district hospital Pakistan Punjab",
+ "handicraft Pakistan Sindh Balochistan craft","GI tag Pakistan product region",
+ "folk song Pakistan region language","harvest festival Pakistan region",
+ "irrigation canal Pakistan Punjab Sindh","metro bus station Pakistan city",
+ # Saudi / Arab / Islam
+ "wadi valley Saudi Arabia region","national park Saudi Arabia wildlife reserve",
+ "district hospital Saudi Arabia region","handicraft Saudi Arabia heritage craft",
+ "folk dance Saudi Arabia region","date palm farming Saudi Arabia oasis",
+ "desert festival Saudi Arabia region","coastal city Saudi Arabia Red Sea",
+ "Islamic architecture dome minaret history","Arabic calligraphy art history",
+ # World useful
+ "AI voice generator tool creator","AI resume builder job tool",
+ "free background music video creator","online typing practice speed test",
+ "maths percentage shortcut exam tips","science experiment school project",
+ "first aid emergency treatment guide","blood pressure sugar health check",
+ "sleep hygiene healthy routine tips","budget monthly saving money tips",
+]
+TOPICS["hi"] += ["भारत नदी सहायक नदी घाटी","भारत रेलवे लाइन शाखा मार्ग",
+ "भारत राष्ट्रीय उद्यान वन्यजीव अभयारण्य","भारत जीआई टैग उत्पाद हस्तशिल्प",
+ "भारत लोकगीत लोक नाटक क्षेत्र","भारत फसल खरीफ रबी मौसम"]
+TOPICS["ur"] += ["پاکستان دریا معاون ندی","پاکستان قومی پارک جنگلی حیات",
+ "پاکستان دستکاری ثقافت علاقہ"]
+TOPICS["ar"] += ["وادي السعودية منطقة طبيعة","محمية السعودية حياة برية",
+ "حرف يدوية السعودية تراث"]
+
 def api(lang,params):
     params={**params,"format":"json","formatversion":"2"}
     url=f"https://{lang}.wikipedia.org/w/api.php?"+urllib.parse.urlencode(params)
