@@ -8323,8 +8323,13 @@ def _near_me_subject_filter(results: list, brain: dict) -> list:
             wanted.add(t[:-1])  # movies->movie, hospitals->hospital
     kept = []
     for r in results:
+        # Wikipedia page par subject title/url me hi chahiye:
+        # snippet ke "banks of the river" / "(atmós)" jaise shabd
+        # Rani/Atmosphere ko bank/atm list me le aate the.
+        _wiki = "wikipedia.org" in str(r.get("url", ""))
         hay = (str(r.get("title", "")) + " " + str(r.get("url", ""))
-               + " " + str(r.get("snippet", ""))).lower()
+               + ("" if _wiki else " " + str(r.get("snippet", "")))
+               ).lower()
         hay_words = set(tokenize(hay))
         flat = re.sub(r"[^a-z0-9]", "", hay)
         hit = False
