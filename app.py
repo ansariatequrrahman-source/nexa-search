@@ -6943,12 +6943,17 @@ def _fetch_web_results(q: str, tokens: list, private: bool = False) -> list:
                             ("wiki", _web_from_wikipedia))]
     for t in threads:
         t.start()
-    # Kul deadline 2.7s: pehle 1.9s tha, slow source (Bing
-    # Vercel se) aksar usi ke baad aata tha aur web khaali
-    # reh jata tha. Ye sirf kamzor-own query par chalta hai.
-    _deadline = _time.time() + 2.7
-    for t in threads:
-        t.join(timeout=max(0.0, _deadline - _time.time()))
+    # Fast deadline 1.6s + early return: 2 source aa jayein
+    # ya 15+ raw result mil jayein to baaki slow source ka
+    # wait nahi — pehle har kamzor query poora 2.7s rukti thi.
+    _deadline = _time.time() + 1.6
+    while _time.time() < _deadline:
+        _done = [n for n in buckets]
+        _raw = sum(len(buckets.get(n) or []) for n in _done)
+        if len(_done) >= 4 or (len(_done) >= 2 and _raw >= 10) \
+                or _raw >= 20:
+            break
+        _time.sleep(0.03)
     need = min(2, len(tokens)) if tokens else 0
     out, seen = [], set()
     for name in ("ddg", "lite", "bing", "wiki"):
