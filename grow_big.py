@@ -493,6 +493,64 @@ TOPICS["ur"] += ["پاکستان دریا معاون ندی","پاکستان ق�
 TOPICS["ar"] += ["وادي السعودية منطقة طبيعة","محمية السعودية حياة برية",
  "حرف يدوية السعودية تراث"]
 
+# Batch 2026-12-31: India sabse zyada, phir Pakistan, Saudi/Arab, World
+TOPICS["en"] += [
+ # India: sheher/rajya hisab se kaam ki jagah, padhai, safar, khana, khel
+ "hill station Himachal Pradesh town tourism","hill station Uttarakhand town tourism",
+ "hill station Kerala Munnar Wayanad tourism","beach Goa Maharashtra Karnataka coast tourism",
+ "waterfall Karnataka Kerala Maharashtra tourism","fort Rajasthan Madhya Pradesh heritage tourism",
+ "temple Tamil Nadu Karnataka architecture pilgrimage","mosque Uttar Pradesh Delhi architecture history",
+ "university Delhi Mumbai Kolkata Chennai city","medical college Maharashtra Karnataka Tamil Nadu",
+ "engineering institute Pune Bengaluru Hyderabad Chennai","hospital Delhi Mumbai Bengaluru Hyderabad speciality",
+ "airport Uttar Pradesh Bihar Assam regional route","railway division zone India headquarters city",
+ "metro rail Delhi Mumbai Bengaluru Hyderabad line","expressway Uttar Pradesh Maharashtra Gujarat project",
+ "bridge river India longest road bridge","tunnel highway India mountain road project",
+ "dam reservoir Gujarat Maharashtra Karnataka irrigation","crop Punjab Haryana wheat rice farming",
+ "crop Maharashtra cotton sugarcane farming","spice Kerala Karnataka plantation export",
+ "tea garden Assam Darjeeling plantation","coffee plantation Karnataka Kerala Coorg",
+ "IT park Bengaluru Hyderabad Pune Chennai company","startup India fintech edtech healthtech founder",
+ "cricketer Uttar Pradesh Mumbai Delhi state team","football club Kolkata Kerala Goa India",
+ "film industry Telugu Tamil Malayalam Kannada cinema","singer Hindi Punjabi Bengali song artist",
+ "author Hindi Urdu Bengali novel writer","recipe paneer chicken egg curry home cooking",
+ "recipe dosa paratha biryani regional cooking","sweet Bengal Gujarat Punjab mithai recipe",
+ "festival Durga Puja Ganesh Chaturthi Onam Pongal celebration","dance Kathak Bharatanatyam Kuchipudi Odissi form",
+ "yoga asana health benefit practice","ayurveda herb medicine treatment India",
+ "exam UPSC SSC banking railway preparation syllabus","scholarship India student minority merit scheme",
+ "government scheme women farmer student India benefit","bank account savings loan interest India guide",
+ "mutual fund SIP investment India beginner guide","income tax slab deduction India salary guide",
+ "passport visa travel India document guide","driving licence vehicle registration India process",
+ # Pakistan
+ "hill station Pakistan Murree Naran tourism","beach Karachi Gwadar Pakistan coast tourism",
+ "fort Lahore Multan Pakistan heritage","university Karachi Lahore Islamabad Pakistan admission",
+ "hospital Karachi Lahore Islamabad Pakistan speciality","airport Pakistan Karachi Lahore Islamabad route",
+ "cricketer Pakistan Punjab Sindh team","film drama Pakistan actor actress industry",
+ "singer Pakistan Urdu Punjabi song artist","recipe biryani karahi kebab Pakistan cooking",
+ "crop Pakistan wheat cotton rice farming","bank loan account Pakistan finance guide",
+ "exam Pakistan board matric intermediate preparation","government scheme Pakistan Ehsaas Benazir benefit",
+ # Saudi / Arab / Islam
+ "tourism Saudi Arabia AlUla Diriyah heritage","beach Jeddah Yanbu Saudi Arabia Red Sea",
+ "university Saudi Arabia Riyadh Jeddah Dammam admission","hospital Saudi Arabia Riyadh Jeddah speciality",
+ "airport Saudi Arabia Riyadh Jeddah Dammam route","football club Saudi Arabia Riyadh Jeddah player",
+ "food Saudi Arabia kabsa mandi recipe","date fruit Saudi Arabia variety health",
+ "visa iqama Saudi Arabia work family guide","Hajj Umrah Makkah Madinah travel guide",
+ "Ramadan fasting health dua guide","Arabic learning vocabulary daily conversation",
+ # World useful
+ "AI image generator photo editing tool","AI video generator creator tool free",
+ "video editing app mobile creator tutorial","photo editing background remove tool",
+ "English grammar tense sentence practice","spoken English daily conversation practice",
+ "maths multiplication division shortcut practice","science human body organ function lesson",
+ "health fever cough cold home care","health stomach pain acidity treatment guide",
+ "money saving budget family expense tips","online job freelancing skill earning guide",
+ "resume CV job interview preparation tips","computer shortcut keyboard typing practice",
+ "smartphone battery camera setting tips","internet safety password privacy guide",
+]
+TOPICS["hi"] += ["भारत पहाड़ी पर्यटन शहर","भारत झरना समुद्र तट पर्यटन","भारत किला मंदिर पर्यटन",
+ "भारत परीक्षा तैयारी पाठ्यक्रम","भारत योजना छात्र किसान महिला","हिंदी व्याकरण वाक्य अभ्यास"]
+TOPICS["ur"] += ["پاکستان پہاڑی سیاحت شہر","پاکستان قلعہ ورثہ سیاحت","پاکستان امتحان تیاری نصاب",
+ "اردو گرامر جملہ مشق"]
+TOPICS["ar"] += ["سياحة السعودية العلا الدرعية","شاطئ جدة ينبع السعودية","جامعة السعودية قبول دراسة",
+ "طعام السعودية كبسة مندي وصفة"]
+
 def api(lang,params):
     params={**params,"format":"json","formatversion":"2"}
     url=f"https://{lang}.wikipedia.org/w/api.php?"+urllib.parse.urlencode(params)
