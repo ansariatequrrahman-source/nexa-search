@@ -1140,7 +1140,9 @@ def _flush_learned(force=False):
         return
     if _time.time() < _redis_state["down_until"]:
         return  # circuit breaker: quota par haath nahi
-    batch = list(_trending_pending.items())[:50]
+    # Pura pending ek hi pipeline me (max 200): 50-cap par bacha
+    # hua queue agli search/minute tak atka rehta tha.
+    batch = list(_trending_pending.items())
     if not batch:
         return
     _trending_flush_at["at"] = now
@@ -1162,6 +1164,7 @@ def _flush_learned(force=False):
             else:
                 _trending_pending.pop(item, None)
         _trending_cache["at"] = 0.0  # agli baar taza scores
+        _trending_cache["empty_at"] = 0.0
 
 def learn_query(q: str):
     """User code learn_query: har search par popularity +1."""
@@ -1201,7 +1204,12 @@ def get_learned_queries(limit: int = 200) -> list:
     karega; permanent tabhi jab flush Redis tak pahunche."""
     now = _time.time()
     scores = {}
-    if now - _trending_cache["at"] < 300 and _trending_cache["scores"]:
+    if (now - _trending_cache["at"] < 300
+            and _trending_cache["scores"]) or (
+            now - _trending_cache.get("empty_at", 0.0) < 60
+            and _trending_cache.get("empty_at")):
+        # Khaali scores bhi 60s yaad rakho, warna har suggest par
+        # Redis ZREVRANGE jaakar free quota khata tha.
         scores = dict(_trending_cache["scores"])
     else:
         url_base, token = _redis_env()
@@ -1221,6 +1229,8 @@ def get_learned_queries(limit: int = 200) -> list:
                         pass
             except Exception:
                 scores = {}
+        if not scores:
+            _trending_cache["empty_at"] = now
         if scores:
             _trending_cache["at"] = now
             _trending_cache["scores"] = dict(scores)
@@ -1274,7 +1284,7 @@ def get_clicked_boosts(q: str) -> dict:
     # Khaali boost 5 minute yaad rakho (har nayi query par Upstash
     # round-trip search ko slow karta tha); asli boost 60s, aur
     # /click aate hi usi instance par cache saaf ho jata hai.
-    if hit and _time.time() - hit[0] < (60 if hit[1] else 60):
+    if hit and _time.time() - hit[0] < (60 if hit[1] else 300):
         return hit[1]
     boosts = {}
     url_base, token = _redis_env()
@@ -1896,9 +1906,47 @@ def save_live_pages(items):
     if not valid or not url_base or not token:
         return valid
     try:
-        resp = _redis_pipeline(
-            [["HSET", "nexa_live_pages", v["url"],
-              json.dumps(v)] for v in valid], timeout=5)
+        # Quota bachao: pehle ek HMGET se dekho kaun naya hai,
+        # phir ek hi multi-field HSET + ek ZADD + trim. Pehle har
+        # page par alag HSET jaata tha (15 page = 15+ command) aur
+        # pehle se maujood page bhi dobara write hota tha.
+        data = _redis_pipeline(
+            [["HMGET", "nexa_live_pages"]
+             + [v["url"] for v in valid]], timeout=5)
+        if not isinstance(data, list) or not data:
+            return valid
+        raws = data[0].get("result") or []
+        if len(raws) < len(valid):
+            raws = list(raws) + [None] * (len(valid) - len(raws))
+        fresh, to_write = [], []
+        for v, raw in zip(valid, raws):
+            if raw is None:
+                fresh.append(v)
+                to_write.append(v)
+                continue
+            try:
+                old = json.loads(raw)
+            except Exception:
+                old = {}
+            if (str(old.get("title", "")) != v["title"]
+                    or str(old.get("snippet", ""))
+                    != v["snippet"]):
+                to_write.append(v)
+        cmds = []
+        if to_write:
+            hset = ["HSET", "nexa_live_pages"]
+            for v in to_write:
+                hset += [v["url"], json.dumps(v)]
+            cmds.append(hset)
+        if fresh:
+            now = _time.time()
+            zadd = ["ZADD", "nexa_recent"]
+            for i, v in enumerate(fresh):
+                zadd += [now + i / 1000.0, v["url"]]
+            cmds.append(zadd)
+            cmds.append(["ZREMRANGEBYRANK", "nexa_recent",
+                         0, -501])
+        resp = _redis_pipeline(cmds, timeout=5) if cmds else []
         if not isinstance(resp, list):
             return valid
         # Cache yahin mila do: agli search par 23k page ki HVALS
@@ -1917,18 +1965,6 @@ def save_live_pages(items):
                 _build_live_processed(_live_cache["pages"])
             except Exception:
                 pass
-        # Naye page ka record: HSET result 1 = pehli baar add hua.
-        # Sirf wahi nexa_recent me jayega, purana dobara nahi.
-        fresh = [v for v, item in zip(valid, resp)
-                 if isinstance(item, dict)
-                 and item.get("result") == 1]
-        if fresh:
-            now = _time.time()
-            cmds = [["ZADD", "nexa_recent", now + i / 1000.0,
-                     v["url"]] for i, v in enumerate(fresh)]
-            cmds.append(["ZREMRANGEBYRANK", "nexa_recent",
-                         0, -501])
-            _redis_pipeline(cmds, timeout=5)
     except Exception:
         pass
     return valid
@@ -7008,10 +7044,14 @@ def _auto_add_web_pages(web: list, own: list) -> None:
     def _save():
         try:
             save_live_pages(items)
-            # Naye page agli search se jud jayein: live refresh
-            # ki 30s throttle hata kar peeche se garam karo.
-            _live_refreshing["at"] = 0.0
-            _start_live_refresh()
+            # save_live_pages naye page cache me mila deta hai jab
+            # cache Redis se aaya ho; tab poori 23k list ki HVALS
+            # dobara laana sirf quota/bandwidth khata tha. Refresh
+            # sirf tab jab cache khaali/backup wala ho.
+            if not (_live_cache["pages"]
+                    and _live_cache.get("source") == "redis"):
+                _live_refreshing["at"] = 0.0
+                _start_live_refresh()
         except Exception:
             pass
 
@@ -13595,8 +13635,10 @@ def backup_live_pages(offset: int = 0, limit: int = 1000):
             "pages": chunk,
         },
         headers={
-            "Cache-Control": "public, max-age=0, s-maxage=3600, "
-                             "stale-while-revalidate=3600",
+            # Backup taaza hona chahiye: 1 ghante CDN cache par
+            # purani ginati backup me ja sakti thi.
+            "Cache-Control": "public, max-age=0, s-maxage=60, "
+                             "stale-while-revalidate=60",
         },
     )
 
