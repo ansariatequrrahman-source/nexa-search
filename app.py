@@ -1837,7 +1837,18 @@ def _apply_exact_entity_ranking(results: list, q: str,
         label = _registrable_domain(host).split(".")[0]
         host_flat = re.sub(r"[^a-z0-9]", "", host)
         tier, sub = 4, 0
-        if _entity_host_is_exact(label, host_flat, concat):
+        _generic_tail = {"university", "college", "school",
+                         "hospital", "institute", "delhi",
+                         "india", "online", "official",
+                         "website", "login", "app", "home"}
+        if label == toks[0] and len(toks[0]) >= 4 and \
+                all(t in _generic_tail for t in toks[1:]):
+            # alfaisal.edu "alfaisal university" par, aiims.edu
+            # "aiims delhi" par — asal site hi hai, title me
+            # doosra shabd na ho tab bhi sabse upar
+            tier = 0
+            sub = 0 if path in ("", "/") else 1
+        elif _entity_host_is_exact(label, host_flat, concat):
             tier = 0
             # Official site ka home page pehle, andar ke page baad me
             sub = 0 if path in ("", "/") else 1
@@ -2933,6 +2944,12 @@ _COMMON_WORDS = {
     "plan", "plans", "offer", "offers", "phone", "mobile", "smartphone",
     "laptop", "sim", "data", "unlimited", "validity", "pack", "packs",
     "places", "district", "districts", "food", "restaurant",
+    # 2027-01-01: "compress" ko spelling wala "compass" bana
+    # raha tha, isliye compress photo par Compass site upar thi
+    "compress", "resize", "crop", "rotate", "merge", "split",
+    "unlock", "convert", "generate", "create", "remove",
+    "background", "watermark", "signature", "scan", "qr",
+    "university", "institute", "college", "school",
 }
 # (intent, trigger shabd/phrase, expansion terms, boost keywords, boost hosts)
 _INTENTS = [
