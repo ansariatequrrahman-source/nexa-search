@@ -3804,6 +3804,32 @@ for _cat, _label, _strong, _weak, _exp, _sites in _RECOMMEND:
             _strong.append(_t)
 
 _RECOMMEND += [
+    # 2027-01-01: "compress photo" par Compass (getwhys.io)
+    # sabse upar tha, "qr code" par khabar. Tool wali query par
+    # asal tool hi upar aayega.
+    ("image_compress", "photo compress tool",
+     ["compress photo", "photo compress", "image compress",
+      "compress image", "photo size kam", "image size kam",
+      "photo ka size kam", "compress jpg", "jpg compress",
+      "compress png", "photo compressor", "image compressor"],
+     ["compress photo online", "photo compress online"],
+     "compress image photo jpg png size reduce online free tool",
+     [("TinyPNG", "https://tinypng.com/", "TinyPNG - photo aur image compress karke size kam karein free."),
+      ("iLoveIMG Compress", "https://www.iloveimg.com/compress-image", "iLoveIMG - image compress online free, quality rakhe."),
+      ("Compress JPEG", "https://compressjpeg.com/", "Compress JPEG - JPG photo ka size kam karein online."),
+      ("Squoosh", "https://squoosh.app/", "Squoosh by Google - image compress aur convert browser me."),
+      ("ShortPixel", "https://shortpixel.com/online-image-compression", "ShortPixel - online image compression free.")]),
+    ("qr_code", "QR code tool",
+     ["qr code", "qr generator", "qr code generator",
+      "qr code banana", "qr banana", "qr code maker",
+      "qr code scan", "qr scanner"],
+     ["qr code online"],
+     "qr code generator maker scan online free tool",
+     [("QR.io", "https://qr.io/", "QR.io - QR code banana online free."),
+      ("QR Code Generator", "https://www.qr-code-generator.com/", "QR Code Generator - link aur text ka QR banayein."),
+      ("goQR.me", "https://goqr.me/", "goQR.me - free QR code generator online."),
+      ("QRCode Monkey", "https://www.qrcode-monkey.com/", "QRCode Monkey - design wala QR code free."),
+      ("ZXing Decoder", "https://zxing.org/w/decode.jspx", "ZXing - QR code photo se scan karke padhein.")]),
     ("video_ott", "video app",
      ["video app", "movie app", "ott app", "live tv app",
       "web series app", "film app", "video dekhne wala app",
