@@ -2459,6 +2459,9 @@ def favicon_route(host: str = Query(..., min_length=3, max_length=253)):
                      headers={"Cache-Control":
                               "public, max-age=86400, "
                               "s-maxage=604800, "
+                              "stale-while-revalidate=86400",
+                              "Vercel-CDN-Cache-Control":
+                              "public, s-maxage=604800, "
                               "stale-while-revalidate=86400"})
     def _ok(got):
         data, ctype = got
@@ -2470,6 +2473,9 @@ def favicon_route(host: str = Query(..., min_length=3, max_length=253)):
                      headers={"Cache-Control":
                               "public, max-age=86400, "
                               "s-maxage=604800, "
+                              "stale-while-revalidate=86400",
+                              "Vercel-CDN-Cache-Control":
+                              "public, s-maxage=604800, "
                               "stale-while-revalidate=86400"})
 
     def _race(urls, timeout, fetch_timeout=2):
