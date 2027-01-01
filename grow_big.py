@@ -551,6 +551,70 @@ TOPICS["ur"] += ["پاکستان پہاڑی سیاحت شہر","پاکستان �
 TOPICS["ar"] += ["سياحة السعودية العلا الدرعية","شاطئ جدة ينبع السعودية","جامعة السعودية قبول دراسة",
  "طعام السعودية كبسة مندي وصفة"]
 
+# Batch 2027-01-01: India sabse zyada, phir Pakistan, Saudi/Arab, World
+TOPICS["en"] += [
+ # India: zila/tehsil, school, hospital, safar, khana, khel, kaam
+ "tehsil block Uttar Pradesh district administration","taluka Maharashtra district administration town",
+ "subdivision Bihar district town administration","mandal Andhra Pradesh Telangana district town",
+ "government school India district education officer","private school India CBSE ICSE board city",
+ "ITI polytechnic diploma India admission trade","nursing paramedical college India admission course",
+ "pharmacy college India BPharm DPharm admission","law college India LLB admission university",
+ "agriculture college India BSc agriculture admission","veterinary college India animal hospital",
+ "district court India judge advocate case","high court India bench city judge",
+ "police commissionerate India city officer","fire station India city emergency service",
+ "bus stand India city transport route","truck terminal India highway logistics hub",
+ "cold storage India agriculture warehouse","mandi market India agriculture produce trade",
+ "dairy plant India milk cooperative federation","sugar mill India cooperative factory district",
+ "cotton mill India textile factory city","jute mill West Bengal industry worker",
+ "steel plant India SAIL factory township","cement plant India factory district industry",
+ "power plant India thermal hydro solar station","wind farm India renewable energy project",
+ "solar park India Gujarat Rajasthan project","hydroelectric project India Himalaya river",
+ "tribal village India culture festival craft","fishing village India coast boat harbour",
+ "pottery village India clay craft artisan","weaving village India handloom artisan cluster",
+ "mango variety India Alphonso Dasheri Langra","banana variety India fruit farming region",
+ "vegetable market India wholesale mandi price","fruit market India wholesale trade city",
+ "spice market India wholesale trade Delhi","grain market India wheat rice trade",
+ "cricket academy India coaching ground city","football academy India youth training club",
+ "kabaddi team India Pro Kabaddi player","kho kho India traditional sport player",
+ "wrestling akhara India pehelwan training","boxing academy India coach player medal",
+ "badminton academy India Hyderabad Bengaluru player","table tennis India player championship",
+ "chess tournament India grandmaster championship","marathon race India city running event",
+ "film studio India Mumbai Hyderabad Chennai production","television channel India Hindi news entertainment",
+ "radio station India FM city frequency","newspaper India Hindi English daily edition",
+ # Pakistan
+ "tehsil Pakistan Punjab district administration","union council Pakistan village administration",
+ "government school Pakistan district education","college Pakistan intermediate admission board",
+ "district court Pakistan judge advocate","mandi market Pakistan agriculture produce",
+ "dairy plant Pakistan milk company","sugar mill Pakistan factory district",
+ "textile mill Pakistan Faisalabad industry","power plant Pakistan thermal hydro station",
+ "fishing village Pakistan Sindh coast","mango variety Pakistan Sindh Punjab fruit",
+ "cricket academy Pakistan Lahore Karachi","television channel Pakistan Urdu news drama",
+ # Saudi / Arab / Islam
+ "governorate Saudi Arabia province city administration","municipality Saudi Arabia city service",
+ "government school Saudi Arabia education district","technical college Saudi Arabia TVTC admission",
+ "industrial city Saudi Arabia Jubail Yanbu factory","logistics hub Saudi Arabia port warehouse",
+ "date market Saudi Arabia Madinah Qassim trade","camel festival Saudi Arabia heritage event",
+ "falconry Saudi Arabia heritage tradition","pearl diving Saudi Arabia Gulf history",
+ "oasis Saudi Arabia AlAhsa AlUla farming","volcano lava field Saudi Arabia Harrat geology",
+ # World useful
+ "AI writing assistant tool student creator","AI translation tool language learning app",
+ "free online course certificate skill learning","coding bootcamp programming career job",
+ "data science machine learning career course","digital marketing social media job skill",
+ "graphic design logo poster creator tool","video thumbnail title YouTube creator tips",
+ "mobile photography portrait lighting tips","home cooking budget meal weekly plan",
+ "baby care feeding sleep health guide","elderly care health exercise home guide",
+ "dental health tooth pain treatment care","eye health vision test glasses care",
+ "back pain posture exercise treatment guide","allergy asthma breathing health treatment",
+]
+TOPICS["hi"] += ["भारत तहसील ब्लॉक जिला प्रशासन","भारत सरकारी स्कूल जिला शिक्षा",
+ "भारत आईटीआई पॉलिटेक्निक प्रवेश व्यापार","भारत जिला न्यायालय न्यायाधीश",
+ "भारत मंडी बाजार कृषि व्यापार","भारत आम केला फल खेती किस्म"]
+TOPICS["ur"] += ["پاکستان تحصیل یونین کونسل انتظامیہ","پاکستان سرکاری اسکول ضلع تعلیم",
+ "پاکستان منڈی بازار زراعت تجارت","پاکستان آم پھل کاشت قسم"]
+TOPICS["ar"] += ["محافظة السعودية بلدية خدمة مدينة","كلية تقنية السعودية قبول تدريب",
+ "مدينة صناعية السعودية الجبيل ينبع","مهرجان الإبل السعودية تراث"]
+
+
 def api(lang,params):
     params={**params,"format":"json","formatversion":"2"}
     url=f"https://{lang}.wikipedia.org/w/api.php?"+urllib.parse.urlencode(params)
