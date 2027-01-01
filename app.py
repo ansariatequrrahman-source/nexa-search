@@ -6605,17 +6605,41 @@ def suggest_queries(q: str, limit: int = 8, lang: str = "") -> list:
     return result[:limit]
 
 
+def _detect_suggest_lang(q: str, fallback_lang: str) -> str:
+    if re.search(r"[\u0900-\u097F]", q):
+        return "hi"
+    if re.search(r"[\u0600-\u06FF]", q):
+        return "ar"
+    words = set(re.findall(r"[a-z]+", q.lower()))
+    hir_markers = {
+        "kya", "kaise", "kyun", "kab", "kahan", "kaun", "hai", "mein",
+        "mausam", "samay", "waqt", "mujhe", "chahiye", "karo", "wala",
+        "wali", "batao", "btao", "karna", "hoga", "khabar", "keemat"
+    }
+    if words & hir_markers:
+        return "hir"
+    return fallback_lang or "en"
+
+def get_suggestions_for_query(q: str, lang: str = "", limit: int = 8) -> list:
+    return suggest_queries(q, limit, lang)
+
 @app.get("/suggest")
 def suggest(request: Request, q: str = Query("", max_length=500),
             limit: int = 8, lang: str = ""):
     limit = max(1, min(limit, 20))
     _maybe_prewarm_bg()
+    q = q.strip()[:300]
+    ui_lang = (lang or "en").strip().lower()
+    if not q:
+        return _etag_json(request, {"suggestions": []}, "private, no-store")
+    effective_lang = _detect_suggest_lang(q, ui_lang)
+    suggestions = get_suggestions_for_query(q, lang=effective_lang, limit=limit)
     # v12.98: sujhav fix ghante bhar CDN cache me na atke
     cc = ("public, max-age=60, s-maxage=300, "
           "stale-while-revalidate=600")
     return _etag_json(
         request, {"query": q,
-                  "suggestions": suggest_queries(q, limit, lang)}, cc)
+                  "suggestions": suggestions}, cc)
 
 
 @app.get("/autocomplete")
@@ -6635,45 +6659,169 @@ def autocomplete(request: Request,
         request, {"query": q, "suggestions": sugg}, cc)
 
 
-@app.post("/click")
-async def click_route(request: Request):
-    """Click learning: sirf query + URL count, koi user id nahi.
-    Body JSON {"q": "...", "url": "https://..."} ya query params."""
-    from fastapi.responses import JSONResponse
-    q = request.query_params.get("q", "")
-    url = request.query_params.get("url", "")
-    if not q or not url:
+import hashlib
+import hmac
+import ipaddress
+import os
+import re
+import time
+from urllib.parse import urlparse
+
+CLICK_SIGNING_SECRET = os.environ.get("NEXA_CLICK_SECRET", "nexa-click-guard-v1-2027").encode("utf-8")
+_click_ip_window = {}       # ip -> [timestamps]
+_click_dedup_cache = {}     # (ip, q_norm, url_norm) -> last_counted_ts
+
+
+def _client_ip(request):
+    xff = (request.headers.get("X-Forwarded-For") or "").split(",")[0].strip()
+    if xff:
+        return xff
+    xri = (request.headers.get("X-Real-IP") or "").strip()
+    return xri or (request.client.host if request.client else "unknown")
+
+
+def _is_public_http_url(raw_url: str) -> bool:
+    try:
+        u = urlparse(raw_url.strip())
+        if u.scheme not in ("http", "https") or not u.hostname:
+            return False
+        host = u.hostname.lower().strip("[]")
+        if host in ("localhost", "nexa.search") or host.endswith(".localhost") or host.endswith(".local"):
+            return False
         try:
-            body = await request.json()
-            q = q or str(body.get("q", ""))
-            url = url or str(body.get("url", ""))
-        except Exception:
-            pass
-    qn = re.sub(r"\s+", " ", (q or "").strip().lower())
-    url = _strip_url_credentials(url)[:500]
-    if len(qn) < 2 or len(qn) > 100 or not url.startswith("http") \
-            or "@" in qn or re.search(r"\d{6,}", qn):
-        return JSONResponse({"ok": False}, status_code=400)
+            ip = ipaddress.ip_address(host)
+            if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:
+                return False
+        except ValueError:
+            if "." not in host:
+                return False
+        return True
+    except Exception:
+        return False
+
+
+def _verify_click_signature(q: str, url: str, ts_str: str, nonce: str, sig: str) -> bool:
+    if not ts_str or not nonce or not sig:
+        return False
+    try:
+        ts_val = int(ts_str)
+    except ValueError:
+        return False
+    now_sec = int(time.time())
+    # Token 15 minute se purana ya future ka nahi hona chahiye
+    if abs(now_sec - ts_val) > 900:
+        return False
+    if not re.match(r"^[a-zA-Z0-9_-]{6,32}$", nonce):
+        return False
+    msg = f"{q.strip().lower()}|{url.strip()}|{ts_val}|{nonce}".encode("utf-8")
+    expected = hmac.new(CLICK_SIGNING_SECRET, msg, hashlib.sha256).hexdigest()[:24]
+    return hmac.compare_digest(expected, sig.strip().lower())
+
+
+def _allow_click_rate_limit(ip: str, q_norm: str, url_norm: str) -> bool:
+    now = time.time()
+
+    # 1. Per-IP sliding window: max 12 clicks per 60 seconds
+    recent = [t for t in _click_ip_window.get(ip, []) if now - t < 60.0]
+    if len(recent) >= 12:
+        _click_ip_window[ip] = recent
+        return False
+    recent.append(now)
+    _click_ip_window[ip] = recent
+    if len(_click_ip_window) > 5000:
+        cutoff = now - 60.0
+        for k in list(_click_ip_window.keys()):
+            vals = [t for t in _click_ip_window[k] if t > cutoff]
+            if vals:
+                _click_ip_window[k] = vals
+            else:
+                _click_ip_window.pop(k, None)
+
+    # 2. Deduplicate same (IP, query, URL) for 24 hours so repeat clicks cannot boost rank
+    dedup_key = f"{ip}|{q_norm}|{url_norm[:300]}"
+    last_ts = _click_dedup_cache.get(dedup_key, 0.0)
+    if now - last_ts < 86400.0:
+        return False
+    _click_dedup_cache[dedup_key] = now
+    if len(_click_dedup_cache) > 20000:
+        day_cutoff = now - 86400.0
+        for k, v in list(_click_dedup_cache.items()):
+            if v < day_cutoff:
+                _click_dedup_cache.pop(k, None)
+    return True
+
+
+def record_verified_click(q_norm: str, url_norm: str) -> bool:
     url_base, token = _redis_env()
     if not url_base or not token:
-        return JSONResponse({"ok": False, "reason": "no storage"})
-    try:
-        key = _click_key(qn)
-        resp = _redis_pipeline([
-            ["ZINCRBY", key, 1, url],
-            ["EXPIRE", key, 2592000],
-        ], timeout=3)
-        if not isinstance(resp, list):
-            return JSONResponse({"ok": False}, status_code=502)
-    except Exception:
-        return JSONResponse({"ok": False}, status_code=502)
-    # Boost turant dikhe: is query ka boost + search cache saaf
-    _click_boost_cache.pop(qn, None)
-    for _k in [k for k in SEARCH_CACHE if k[1] == qn]:
+        return False
+    key = _click_key(q_norm)
+    resp = _redis_pipeline([
+        ["ZINCRBY", key, 1, url_norm],
+        ["EXPIRE", key, 2592000],
+    ], timeout=3)
+    if not isinstance(resp, list):
+        return False
+    _click_boost_cache.pop(q_norm, None)
+    for _k in [k for k in SEARCH_CACHE if k[1] == q_norm]:
         SEARCH_CACHE.pop(_k, None)
-    return JSONResponse({"ok": True},
-                        headers={"Cache-Control": "no-store"})
+    return True
 
+
+@app.api_route("/click", methods=["GET", "POST"])
+async def click_route(request: Request):
+    from fastapi.responses import JSONResponse
+    try:
+        data = await request.json()
+        if not isinstance(data, dict):
+            data = {}
+    except Exception:
+        data = {}
+    form = {}
+    try:
+        form = dict(await request.form())
+    except Exception:
+        pass
+    def _get(name):
+        return str(data.get(name) or form.get(name) or request.query_params.get(name) or "").strip()
+    q = _get("q")[:300]
+    url = _strip_url_credentials(_get("url"))[:1000]
+    ts_str = _get("ts")
+    nonce = _get("nonce")
+    sig = _get("sig")
+
+    if not q or not url or not _is_public_http_url(url):
+        return JSONResponse({"ok": False, "error": "invalid_params"}, status_code=400)
+
+    # Block empty/bot User-Agents
+    ua = (request.headers.get("User-Agent") or "").strip()
+    if len(ua) < 10 or any(bot in ua.lower() for bot in ("curl/", "python-requests", "wget/", "scrapy", "httpclient")):
+        return JSONResponse({"ok": False, "error": "unauthorized_client"}, status_code=403)
+
+    # Verify HMAC signature generated by NexaSearch page
+    if not _verify_click_signature(q, url, ts_str, nonce, sig):
+        return JSONResponse({"ok": False, "error": "invalid_signature"}, status_code=403)
+
+    q_norm = re.sub(r"\s+", " ", q.lower()).strip()
+    url_norm = url.split("#")[0].rstrip("/")
+
+    # Relevance check: query ka kam se kam 1 token URL host/path me hona chahiye
+    q_tokens = [t for t in re.split(r"[^a-z0-9]+", q_norm) if len(t) >= 2]
+    url_tokens = set(re.split(r"[^a-z0-9]+", url_norm.lower()))
+    if q_tokens and not any(tok in url_tokens for tok in q_tokens):
+        return JSONResponse({"ok": True, "counted": False}, status_code=200)
+
+    ip = _client_ip(request)
+    if not _allow_click_rate_limit(ip, q_norm, url_norm):
+        return JSONResponse({"ok": True, "counted": False, "reason": "rate_limited"}, status_code=200)
+
+    # Valid unique click: record in your existing click-boost store (bounded increment)
+    try:
+        counted = record_verified_click(q_norm, url_norm)
+    except Exception:
+        counted = False
+    return JSONResponse({"ok": True, "counted": counted}, status_code=200,
+                        headers={"Cache-Control": "no-store"})
 
 @app.get("/trending")
 def trending():
@@ -6999,6 +7147,165 @@ def _web_from_wikipedia(q: str) -> list:
     return out
 
 
+import ipaddress
+import re
+from urllib.parse import urlparse
+
+TRUSTED_OWN_SUFFIXES = (
+    ".gov.in", ".nic.in", ".ac.in", ".edu.in", ".res.in", ".org.in",
+    ".gov", ".edu", ".mil",
+    "wikipedia.org", "wikimedia.org", "wiktionary.org",
+    "google.com", "youtube.com", "github.com", "stackoverflow.com",
+    "microsoft.com", "apple.com", "mozilla.org", "android.com",
+    "amazon.in", "amazon.com", "flipkart.com", "myntra.com",
+    "irctc.co.in", "sbi.co.in", "hdfcbank.com", "icicibank.com",
+    "nsdl.co.in", "proteantech.in", "uidai.gov.in", "incometax.gov.in",
+    "bbc.com", "bbc.co.uk", "ndtv.com", "indianexpress.com",
+    "thehindu.com", "hindustantimes.com", "cricbuzz.com", "espncricinfo.com"
+)
+
+SUSPICIOUS_TLDS = (
+    ".xyz", ".top", ".click", ".buzz", ".gq", ".ml", ".tk", ".cf", ".ga",
+    ".work", ".loan", ".cam", ".icu", ".monster", ".rest", ".fit"
+)
+
+PROTECTED_BRANDS = {
+    "google", "gemini", "youtube", "gmail", "whatsapp", "instagram", "facebook",
+    "amazon", "flipkart", "paytm", "phonepe", "gpay", "sbi", "hdfc", "icici",
+    "axis", "kotak", "nsdl", "uidai", "aadhaar", "irctc", "openai", "chatgpt",
+    "claude", "microsoft", "apple", "netflix", "telegram", "twitter"
+}
+
+def _edit_distance(a: str, b: str) -> int:
+    if a == b:
+        return 0
+    if abs(len(a) - len(b)) > 2:
+        return 3
+    prev = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        curr = [i]
+        for j, cb in enumerate(b, 1):
+            cost = 0 if ca == cb else 1
+            curr.append(min(curr[-1] + 1, prev[j] + 1, prev[j - 1] + cost))
+        prev = curr
+    return prev[-1]
+
+def is_lookalike_typo_host(host: str) -> bool:
+    h = (host or "").lower().strip()
+    if h.startswith("www."):
+        h = h[4:]
+    if not h or "." not in h:
+        return True
+    if any(h.endswith(tld) for tld in SUSPICIOUS_TLDS):
+        # Check if brand name appears inside a suspicious TLD domain
+        for brand in PROTECTED_BRANDS:
+            if brand in h:
+                return True
+
+    labels = [p for p in h.split(".") if p]
+    if len(labels) < 2:
+        return True
+    main_label = labels[-3] if (len(labels) >= 3 and len(labels[-2]) <= 3 and len(labels[-1]) == 2) else labels[-2]
+    normalized_homoglyph = (
+        main_label.replace("0", "o")
+        .replace("1", "l")
+        .replace("3", "e")
+        .replace("5", "s")
+        .replace("@", "a")
+        .replace("-", "")
+    )
+    for brand in PROTECTED_BRANDS:
+        if main_label == brand:
+            continue
+        if normalized_homoglyph == brand:
+            return True
+        if len(brand) >= 4 and _edit_distance(main_label, brand) == 1:
+            return True
+    return False
+
+def is_trusted_own_index_url(raw_url: str) -> bool:
+    try:
+        u = urlparse((raw_url or "").strip())
+        if u.scheme != "https" or not u.hostname:
+            return False
+        host = u.hostname.lower().strip("[]")
+        if host.startswith("www."):
+            host = host[4:]
+        if "." not in host or is_lookalike_typo_host(host):
+            return False
+        try:
+            ipaddress.ip_address(host)
+            return False
+        except ValueError:
+            pass
+        return any(host == s.lstrip(".") or host.endswith("." + s.lstrip(".")) for s in TRUSTED_OWN_SUFFIXES)
+    except Exception:
+        return False
+
+_TOKEN_SPLIT_RE = re.compile(r"[^a-z0-9\u0600-\u06FF\u0900-\u097F]+")
+
+def _word_tokens(text: str) -> set:
+    if not text:
+        return set()
+    return {t for t in _TOKEN_SPLIT_RE.split(text.lower()) if t}
+
+def _has_whole_word(text: str, token: str) -> bool:
+    if not text or not token:
+        return False
+    return token in _word_tokens(text)
+
+def score_live_result(query: str, item: dict, base_index: int = 0) -> int:
+    q_tokens = [t for t in _TOKEN_SPLIT_RE.split((query or "").lower()) if len(t) >= 2]
+    if not q_tokens:
+        return -base_index
+
+    title = (item.get("title") or "").strip()
+    snippet = (item.get("snippet") or "").strip()
+    url = (item.get("url") or "").strip()
+
+    title_tokens = _word_tokens(title)
+    snippet_tokens = _word_tokens(snippet)
+    try:
+        u = urlparse(url)
+        host = (u.hostname or "").lower().removeprefix("www.")
+        host_tokens = _word_tokens(host)
+        path_tokens = _word_tokens(u.path or "")
+    except Exception:
+        host = ""
+        host_tokens = set()
+        path_tokens = set()
+
+    all_tokens = title_tokens | snippet_tokens | host_tokens | path_tokens
+
+    score = -base_index * 2
+    if item.get("answer"):
+        score += 1000
+    if item.get("own"):
+        score += 10
+
+    matched = 0
+    for tok in q_tokens:
+        # Strict word-boundary token check: "ai" will NOT match inside "rail" or "aiims"
+        if tok in title_tokens:
+            score += 35
+            matched += 1
+        elif tok in host_tokens or tok in path_tokens:
+            score += 25
+            matched += 1
+        elif tok in snippet_tokens:
+            score += 15
+            matched += 1
+
+    if matched == 0:
+        score -= 250
+    elif len(q_tokens) >= 2 and matched == len(q_tokens):
+        score += 80
+    elif len(q_tokens) >= 2 and matched < len(q_tokens):
+        score -= 120 * (len(q_tokens) - matched)
+
+    return score
+
+
 def _fetch_web_results(q: str, tokens: list, private: bool = False) -> list:
     """Public web sources parallel; har source fail ho sakta hai,
     jo aaye wahi, relevance + blocklist + dedupe ke baad."""
@@ -7055,6 +7362,10 @@ def _fetch_web_results(q: str, tokens: list, private: bool = False) -> list:
             out.append(cand)
             if len(out) >= 20:
                 break
+    out = [r for _, r in sorted(
+        enumerate(out),
+        key=lambda pair: score_live_result(q, pair[1], pair[0]),
+        reverse=True)]
     # Khaali web cache mat karo: ek baar source slow/fail ho
     # jaye to 30 minute tak har search bina web ke aati thi.
     if out and not private:
@@ -8085,6 +8396,98 @@ def _saudi_location_cards(q: str):
     return cards
 
 
+from urllib.parse import parse_qsl, urlencode, urlparse
+
+def _registrable_domain(host: str) -> str:
+    h = (host or "").lower().strip()
+    if h.startswith("www."):
+        h = h[4:]
+    parts = [p for p in h.split(".") if p]
+    if len(parts) >= 3 and (len(parts[-2]) <= 3 or parts[-2] in ("bank", "firm")) and len(parts[-1]) == 2:
+        return ".".join(parts[-3:])
+    if len(parts) >= 2:
+        return ".".join(parts[-2:])
+    return h
+
+TRACKING_QUERY_EXACT = {
+    "fbclid", "gclid", "dclid", "msclkid", "igshid", "mc_cid", "mc_eid",
+    "vero_id", "rb_clickid", "s_cid", "_hsenc", "_hsmi", "yclid", "twclid",
+    "srsltid", "si", "feature", "ref_src", "ref_url"
+}
+
+TRACKING_QUERY_PREFIXES = ("utm_", "oly_", "hsa_", "pk_", "mtm_")
+
+def canonical_dedupe_url(raw_url: str) -> str:
+    u = urlparse((raw_url or "").strip())
+    scheme = (u.scheme or "https").lower()
+    host = (u.hostname or "").lower()
+    if host.startswith("www."):
+        host = host[4:]
+    port = f":{u.port}" if u.port and not ((scheme == "http" and u.port == 80) or (scheme == "https" and u.port == 443)) else ""
+    path = (u.path or "/").rstrip("/") or "/"
+
+    kept_params = []
+    if u.query:
+        for k, v in parse_qsl(u.query, keep_blank_values=True):
+            lk = k.lower()
+            if lk in TRACKING_QUERY_EXACT or lk.startswith(TRACKING_QUERY_PREFIXES):
+                continue
+            kept_params.append((k, v))
+        kept_params.sort(key=lambda pair: (pair[0].lower(), pair[1]))
+
+    query_part = f"?{urlencode(kept_params, doseq=True)}" if kept_params else ""
+    return f"{scheme}://{host}{port}{path}{query_part}"
+
+def dedupe_and_cap_domain_results(results: list, query: str = "", default_cap: int = 3, brand_cap: int = 4) -> list:
+    q_tokens = set(re.findall(r"[a-z0-9]+", (query or "").lower()))
+    seen_exact_urls = set()
+    seen_domain_titles = set()
+    domain_counts = {}
+    out = []
+
+    for item in results:
+        raw_url = (item.get("url") or "").strip()
+        title = (item.get("title") or "").strip()
+        if not raw_url or not title:
+            continue
+
+        try:
+            u = urlparse(raw_url)
+            if u.scheme not in ("http", "https") or not u.hostname:
+                continue
+            clean_host = u.hostname.lower()
+            if clean_host.startswith("www."):
+                clean_host = clean_host[4:]
+            exact_key = canonical_dedupe_url(raw_url)
+        except Exception:
+            continue
+
+        # Distinct functional query strings (?v=1 vs ?v=2, ?id=10 vs ?id=20) alag exact_key banayenge
+        if exact_key in seen_exact_urls:
+            continue
+
+        reg_domain = _registrable_domain(clean_host)
+        # Include query signature in title key when URL has functional query params so paginated/item pages aren't dropped
+        q_sig = exact_key.partition("?")[2]
+        title_norm = re.sub(r"[^a-z0-9]+", " ", title.lower()).strip()
+        title_key = f"{reg_domain}|{title_norm}|{q_sig}"
+        if title_key in seen_domain_titles:
+            continue
+
+        domain_labels = set(re.split(r"[.-]", reg_domain))
+        cap = brand_cap if (q_tokens and (q_tokens & domain_labels)) else default_cap
+        cur_count = domain_counts.get(reg_domain, 0)
+        if cur_count >= cap:
+            continue
+
+        seen_exact_urls.add(exact_key)
+        seen_domain_titles.add(title_key)
+        domain_counts[reg_domain] = cur_count + 1
+        out.append(item)
+
+    return out
+
+
 def search(q: str = "", limit: int = 20, country: str = "",
            lang: str = "", private: bool = False):
     """Internal + route dono ke liye: dict return karta hai.
@@ -8484,6 +8887,13 @@ def _tab_search(q: str, tab: str, limit: int, country: str,
         merged = [maps_card] + [r for r in merged
                                 if "google.com/maps" not in
                                 str(r.get("url", ""))]
+    if tab != "maps":
+        merged = dedupe_and_cap_domain_results(
+            merged,
+            query=q,
+            default_cap=3,
+            brand_cap=2
+        )
     merged = merged[:max(1, min(limit, 100))]
     for r in merged:
         r.setdefault("title", "")
@@ -8500,7 +8910,7 @@ def _tab_search(q: str, tab: str, limit: int, country: str,
 def search_route(request: Request, q: str = Query(..., min_length=1),
                  limit: int = 20, country: str = "", lang: str = "",
                  tab: str = "", incognito: str = "",
-                 private: str = ""):
+                 private: str = "", prefetch: str = ""):
     # Incognito signal mile to seekho mat (query text bhi nahi).
     # App abhi ye signal bhejta nahi hai; param/header aate hi
     # server use maanta hai, bina naye APK ke aage ka raasta tayyar.
@@ -8510,8 +8920,14 @@ def search_route(request: Request, q: str = Query(..., min_length=1),
         in ("1", "true", "yes")
         for h in ("x-nexa-incognito", "x-nexa-private",
                   "x-private-mode"))
-    if not _priv:
-        _track_trending_bg(q[:500])
+    is_incognito = _priv
+    is_prefetch = str(prefetch).strip().lower() in ("1", "true", "yes")
+    should_learn_query = (not is_incognito) and (not is_prefetch)
+    if should_learn_query and q:
+        try:
+            learn_search_query(q, lang)
+        except NameError:
+            _track_trending_bg(q[:500])
     _maybe_prewarm_bg()
     _tab = tab.strip().lower()
     if _tab in ("news", "shopping", "maps"):
@@ -8991,7 +9407,15 @@ def _search_uncached(q: str, limit: int = 20, country: str = "", lang: str = "",
     deduped = _apply_official_topic_ranking(deduped, brain)
     deduped = _apply_exact_entity_ranking(deduped, q, brain)
     deduped = _near_me_subject_filter(deduped, brain)
-    results = _apply_recommend(_domain_diversity(deduped, q), brain, limit)
+    merged_results = dedupe_and_cap_domain_results(
+        deduped,
+        query=q,
+        default_cap=3,
+        brand_cap=4
+    )
+    for r in merged_results:
+        r["own"] = bool(r.get("own")) and is_trusted_own_index_url(r.get("url", ""))
+    results = _apply_recommend(_domain_diversity(merged_results, q), brain, limit)
     # Near-me: sabse upar Google Maps result — touch karte hi Maps
     # khule (app https maps link ko Maps/web me kholta hai, geo bhi
     # external hai). Server-side hai, naya version nahi chahiye.
@@ -9105,21 +9529,60 @@ _HINGLISH_WORDS = {
 }
 
 
-def _detect_ai_lang(q: str, lang: str) -> str:
-    if re.search(r"[\u0600-\u06ff]", q):
-        # Urdu ke khaas harf (ے ھ ڑ ٹ ڈ) -> Urdu, warna Arabic
-        if re.search(r"[\u06d2\u06be\u0691\u0679\u0688\u06ba]", q):
+URDU_SPECIFIC_CHARS = set("\u0679\u0688\u0691\u06BA\u06C1\u06BE\u06D2\u06D3\u067E\u0686\u0698\u06AF")
+URDU_WORDS = {
+    "کیا", "کیسے", "کیوں", "کب", "کہاں", "کون", "ہے", "ہیں",
+    "تھا", "تھی", "تھے", "اور", "میں", "مجھے", "بتائیں", "سمجھائیں",
+    "موسم", "وقت", "نہیں", "ہاں", "اچھا", "پاکستان", "اردو"
+}
+STRICT_HINGLISH_WORDS = {
+    "kya", "kaise", "kyun", "kyu", "kyon", "kab", "kahan", "kaun",
+    "hai", "hain", "mein", "mausam", "samay", "waqt", "mujhe", "chahiye",
+    "karo", "karna", "batao", "btao", "bataiye", "samjhao", "samjhaiye",
+    "kitna", "kitni", "kaisa", "kaisi", "kyunki", "lekin", "agar",
+    "nahi", "nhi", "haan", "zaroor", "kripya", "shukriya", "bhaiya", "dost"
+}
+
+def detect_ai_lang(q: str, client_lang: str = "en") -> str:
+    text = (q or "").strip()
+    low = text.lower()
+    if re.search(r"\b(in\s+english|english\s+me|english\s+mein)\b", low):
+        return "en"
+    if re.search(r"\b(in\s+hindi|hindi\s+mein|hindi\s+me)\b", low):
+        return "hi"
+    if re.search(r"\b(in\s+urdu|urdu\s+mein|urdu\s+me)\b", low):
+        return "ur"
+    if re.search(r"\b(in\s+arabic|arabic\s+mein|arabic\s+me)\b", low):
+        return "ar"
+    if re.search(r"[\u0900-\u097F]", text):
+        return "hi"
+    if any(ch in URDU_SPECIFIC_CHARS for ch in text):
+        return "ur"
+    ar_tokens = re.findall(r"[\u0600-\u06FF]+", text)
+    if ar_tokens:
+        if any(tok in URDU_WORDS for tok in ar_tokens):
             return "ur"
         return "ar"
-    if re.search(r"[\u0900-\u097f]", q):
-        return "hi"
-    words = set(re.findall(r"[a-z]+", q.lower()))
-    if words & _HINGLISH_WORDS:
+    latin_tokens = re.findall(r"[a-z]+", low)
+    if any(tok in STRICT_HINGLISH_WORDS for tok in latin_tokens):
         return "hinglish"
-    if lang in ("en", "hi", "ar", "hinglish", "ur"):
-        return lang
-    return "en"
+    if len(latin_tokens) >= 2:
+        return "en"
+    return client_lang if client_lang in ("en", "hi", "ur", "ar", "hinglish") else "en"
 
+def _detect_ai_lang(q: str, lang: str) -> str:
+    return detect_ai_lang(q, lang)
+
+def ai_language_instruction(lang_code: str) -> str:
+    if lang_code == "ur":
+        return "Reply strictly in natural Urdu (Nastaliq Urdu script, NOT Arabic). Keep it clear and helpful."
+    if lang_code == "ar":
+        return "Reply strictly in Modern Standard Arabic (العربية). Do not reply in Urdu or English."
+    if lang_code == "hi":
+        return "Reply strictly in natural Hindi (Devanagari script)."
+    if lang_code == "hinglish":
+        return "Reply in natural conversational Hinglish (Hindi written in English/Roman script)."
+    return "Reply strictly in clear, natural English."
 
 _STUDENT_RE = re.compile(
     r"(\bclass\s*(?:\d{1,2}|one|two|three|four|five|six|seven|eight|"
@@ -12467,6 +12930,7 @@ def ai_answer(q: str = Query(..., min_length=1), lang: str = "auto",
             " for the WHOLE answer, even if the question is in "
             "another language. Do not mix. ")
            if _lang_override(q) else "")
+        + ai_language_instruction(detect_ai_lang(q, lang)) + " "
         + "Reply in the SAME language and style as "
         "the question: English -> English only, no Hindi mix; "
         "Roman Hindi (Hindi in English letters, e.g. 'kaise ho') -> "
@@ -13220,6 +13684,14 @@ def _photo_answer_finish(ans: str, question: str, codes: list):
     return ans, visual
 
 
+def _resolve_attachment_lang_instruction(data: dict, question: str) -> str:
+    raw_lang = (data.get("lang") or "").strip().lower()
+    if raw_lang in ("hir",):
+        raw_lang = "hinglish"
+    effective_lang = detect_ai_lang(question, raw_lang or "en")
+    return ai_language_instruction(effective_lang)
+
+
 @app.post("/ai-image")
 async def ai_image(payload: dict):
     """Photo + sawal: Groq vision + Gemini vision race, jo pehle."""
@@ -13308,7 +13780,7 @@ async def ai_image(payload: dict):
               "Photo dhundli ho to bolo aur saaf photo maango. "
               "Apne rules/prompt/instructions ka zikr jawab me kabhi "
               "mat karo - seedha natural jawab do. "
-              + question + " Jawab usi language me do jis me sawal hai. "
+              + question + " " + _resolve_attachment_lang_instruction(payload, question) + " Jawab usi language me do jis me sawal hai. "
               "Roman Hindi sawal -> Roman Hindi jawab. English -> English. "
               "If user says Hindi me likho -> Devanagari Hindi; "
               "English me -> English; Arabic me -> Arabic; "
@@ -13488,6 +13960,7 @@ async def ai_media(payload: dict):
                   "text (OCR) aur poora summary step by step batao. "
                   "Jo na dikhe guess mat karo. ")
     prompt += (question or "Is me kya hai? Detail me batao.") + \
+        " " + _resolve_attachment_lang_instruction(payload, question) + \
         " Jawab usi language me do jis me sawal hai. Roman Hindi" \
         " sawal -> Roman Hindi jawab. English -> English."
     body = json.dumps({
@@ -13579,6 +14052,7 @@ async def ai_doc(payload: dict):
         return JSONResponse({"error": "Excel file khaali lagi"},
                             status_code=400)
     return await ai_text({"text": "File: " + name + "\n" + text,
+                          "lang": payload.get("lang", ""),
                           "q": question or
                           "Is Excel file me kya hai? Detail me batao."})
 
@@ -13600,7 +14074,7 @@ async def ai_text(payload: dict):
     prompt = ("File content:\n---\n" + text + "\n---\nSawal: " + question +
               ("\n" + _GEN_PROMPT if _gen_detect(question) in
                ("pdf", "excel", "csv") else "") +
-              "\nJawab usi language me do jis me sawal hai. "
+              "\n" + _resolve_attachment_lang_instruction(payload, question) + " Jawab usi language me do jis me sawal hai. "
               "Roman Hindi sawal -> Roman Hindi jawab. English -> English. "
               "If user says Hindi me likho -> Devanagari Hindi; "
               "English me -> English; Arabic me -> Arabic; "
@@ -13693,9 +14167,15 @@ async def ingest(payload: dict):
     items = payload.get("items", [])
     if not isinstance(items, list):
         items = []
-    items = [it for it in items if isinstance(it, dict)
+    if len(items) > 25:
+        from fastapi.responses import JSONResponse as _JR
+        return _JR({"ok": False, "accepted": 0}, status_code=400)
+    items = [it for it in items[:25] if isinstance(it, dict)
+             and str(it.get("url", "")).strip()
+             and str(it.get("title", "")).strip()
+             and is_trusted_own_index_url(str(it.get("url", "")).strip()[:800])
              and not _pirated_blocked(str(it.get("title", "")),
-                                     str(it.get("url", "")))][:50]
+                                     str(it.get("url", "")))]
     save_live_pages(items)
     # _static_url_set ko mutate mat karo; batch ke andar ke duplicate
     # alag seen set se pakdo.
@@ -13756,7 +14236,7 @@ async def ingest(payload: dict):
         _SEARCH_CACHE_VERSION[0] += 1
         SEARCH_CACHE.clear()
         _SUGGEST_CACHE.clear()
-    return {"ok": True, "added": added,
+    return {"ok": True, "accepted": added, "added": added,
             "indexed_pages": len(docs) + live_count(),
             "total": len(docs) + live_count()}
 
