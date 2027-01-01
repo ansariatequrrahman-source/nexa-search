@@ -2446,9 +2446,9 @@ def favicon_route(host: str = Query(..., min_length=3, max_length=253)):
                      media_type=ctype.split(";")[0]
                      if "image" in ctype else "image/x-icon",
                      headers={"Cache-Control":
-                              "public, max-age=604800, "
+                              "public, max-age=86400, "
                               "s-maxage=604800, "
-                              "stale-while-revalidate=86400, immutable"})
+                              "stale-while-revalidate=86400"})
     def _ok(got):
         data, ctype = got
         if len(_FAVICON_CACHE) < 500:
@@ -2457,9 +2457,9 @@ def favicon_route(host: str = Query(..., min_length=3, max_length=253)):
                      media_type=ctype.split(";")[0]
                      if "image" in ctype else "image/x-icon",
                      headers={"Cache-Control":
-                              "public, max-age=604800, "
+                              "public, max-age=86400, "
                               "s-maxage=604800, "
-                              "stale-while-revalidate=86400, immutable"})
+                              "stale-while-revalidate=86400"})
 
     def _race(urls, timeout, fetch_timeout=2):
         pool = _Pool(max_workers=8)
