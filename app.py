@@ -490,7 +490,7 @@ def _load_semantic(block: bool = True) -> bool:
         return False
     _semantic_state["tried"] = True
     try:
-        if os.environ.get("NEXA_SEMANTIC_MODEL", "1") == "0":
+        if os.environ.get("NEXA_SEMANTIC_MODEL", "0") == "0" or os.environ.get("NEXA_SEMANTIC", "0") == "0":
             return False
         with np.load(_SEMANTIC_FILE) as z:
             quant = z["quant"]
@@ -935,7 +935,7 @@ def _load_index_once() -> None:
 import time as _time
 import urllib.request as _urlreq
 
-_live_cache = {"at": 0.0, "pages": [], "ttl": 900.0, "source": "none"}
+_live_cache = {"at": 0.0, "pages": [], "ttl": 3600.0, "source": "none"}
 _redis_state = {"last_error": "", "down_until": 0.0,
                 "health_at": 0.0, "health_ok": False}
 _backup_live_cache = {"pages": None}
@@ -1970,7 +1970,7 @@ def save_live_pages(items):
                 by_url[v["url"]] = v
             _live_cache["pages"] = list(by_url.values())
             _live_cache["at"] = _time.time()
-            _live_cache["ttl"] = 900.0
+            _live_cache["ttl"] = 3600.0
             _live_cache["source"] = "redis"
             try:
                 _build_live_processed(_live_cache["pages"])
@@ -2052,7 +2052,7 @@ def _start_live_refresh():
 
 def get_live_pages(blocking: bool = True):
     now = _time.time()
-    if now - _live_cache["at"] < _live_cache.get("ttl", 900.0):
+    if now - _live_cache["at"] < _live_cache.get("ttl", 3600.0):
         return _live_cache["pages"]
     if _live_cache["pages"]:
         # Purana data turant do, peeche se fresh lao (search ruke nahi)
@@ -2070,7 +2070,7 @@ def get_live_pages(blocking: bool = True):
     # ruk sakte hain; HVALS fetch sirf ek baar ho.
     with _live_fetch_lock:
         if _time.time() - _live_cache["at"] < \
-                _live_cache.get("ttl", 900.0):
+                _live_cache.get("ttl", 3600.0):
             return _live_cache["pages"]
         pages = _fetch_live_pages()
         _build_live_processed(pages)
@@ -2097,7 +2097,7 @@ def _fetch_live_pages():
             pages = []
     if pages:
         _live_cache["source"] = "redis"
-        _live_cache["ttl"] = 900.0
+        _live_cache["ttl"] = 3600.0
     else:
         # Redis down/quota: backup snapshot se page wapas lao,
         # count/search me page khoye hue na dikhein. 5 minute
@@ -2569,8 +2569,10 @@ def health():
                 _redis_state["last_error"] = (
                     type(e).__name__ + ": " + str(e)[:120])
         _redis_state["health_ok"] = redis_ok
-    live = get_live_pages()
-    return {"ok": True, "indexed_pages": len(docs) + live_count(),
+    live = get_live_pages(blocking=False)
+    _static_urls = _static_url_set or {d["url"] for d in docs}
+    _live_n = sum(1 for v in live if v.get("url") not in _static_urls)
+    return {"ok": True, "indexed_pages": len(docs) + _live_n,
             "static_pages": len(docs),
             "live_pages": len(live),
             "live_source": _live_cache.get("source", "none"),
@@ -6171,17 +6173,17 @@ def _is_popular_query(q: str) -> bool:
 def _search_cache_policy(q: str, count: int = -1):
     """(memory_ttl, Cache-Control) query ki taazgi ke hisab se."""
     if _is_fresh_query(q):
-        return 30, ("public, max-age=15, s-maxage=30, "
-                    "stale-while-revalidate=60")
+        return 300, ("public, max-age=60, s-maxage=300, "
+                    "stale-while-revalidate=600")
     if count == 0:
         # Khaali result lamba cache nahi: naya ingest jaldi dikhe
-        return 60, ("public, max-age=30, s-maxage=60, "
-                    "stale-while-revalidate=120")
+        return 300, ("public, max-age=60, s-maxage=300, "
+                    "stale-while-revalidate=600")
     if _is_popular_query(q):
-        return 3600, ("public, max-age=300, s-maxage=3600, "
-                      "stale-while-revalidate=7200")
-    return 1800, ("public, max-age=120, s-maxage=1800, "
-                 "stale-while-revalidate=1800")
+        return 21600, ("public, max-age=3600, s-maxage=86400, "
+                      "stale-while-revalidate=604800")
+    return 7200, ("public, max-age=600, s-maxage=21600, "
+                 "stale-while-revalidate=86400")
 
 def _etag_json(request, payload, cache_control):
     """JSON + ETag: dobara validate par 304 (body nahi bhejta)."""
@@ -6635,8 +6637,8 @@ def suggest(request: Request, q: str = Query("", max_length=500),
     effective_lang = _detect_suggest_lang(q, ui_lang)
     suggestions = get_suggestions_for_query(q, lang=effective_lang, limit=limit)
     # v12.98: sujhav fix ghante bhar CDN cache me na atke
-    cc = ("public, max-age=60, s-maxage=300, "
-          "stale-while-revalidate=600")
+    cc = ("public, max-age=600, s-maxage=3600, "
+          "stale-while-revalidate=86400")
     return _etag_json(
         request, {"query": q,
                   "suggestions": suggestions}, cc)
@@ -6652,8 +6654,8 @@ def autocomplete(request: Request,
     CORS upar allow_origins=["*"] se website se bhi chalega."""
     limit = max(1, min(limit, 20))
     _maybe_prewarm_bg()
-    cc = ("public, max-age=60, s-maxage=300, "
-          "stale-while-revalidate=600")
+    cc = ("public, max-age=600, s-maxage=3600, "
+          "stale-while-revalidate=86400")
     sugg = suggest_queries(q, limit, lang) if q.strip() else []
     return _etag_json(
         request, {"query": q, "suggestions": sugg}, cc)
@@ -6828,8 +6830,8 @@ def trending():
     from fastapi.responses import JSONResponse
     return JSONResponse(
         {"trending": get_trending(10)},
-        headers={"Cache-Control": "public, max-age=30, "
-                 "s-maxage=60, stale-while-revalidate=120"})
+        headers={"Cache-Control": "public, max-age=300, "
+                 "s-maxage=3600, stale-while-revalidate=86400"})
 
 
 
@@ -6841,7 +6843,7 @@ def trending():
 # fallback sirf server fail/khaali par chalta tha), isliye
 # kamzor query par 40 alag-alag own result aa jate the.
 _WEB_FB_CACHE: dict = {}
-_WEB_FB_TTL = 1800
+_WEB_FB_TTL = 86400  # CPU saver
 _WEB_BLOCK_TERMS = (
     "torrent", "pirated", "pirate bay", "1win", "bet365",
     "betting", "casino", "stake.com", "dream11", "mod apk",
@@ -8606,7 +8608,7 @@ def _maybe_prewarm_bg():
     if _prewarm_state["started"] and \
             _time.time() - _prewarm_state["at"] < 1500:
         return
-    if os.environ.get("NEXA_PREWARM", "1") == "0":
+    if os.environ.get("NEXA_PREWARM", "0") != "1":  # CPU saver: prewarm band
         return
     _prewarm_state["started"] = True
     _prewarm_state["running"] = True
@@ -8938,8 +8940,8 @@ def search_route(request: Request, q: str = Query(..., min_length=1),
                         lang=lang, private=_priv)
     _ttl, cc = _search_cache_policy(q, result.get("count", -1))
     if result.get("click_boosted") or result.get("weak_no_web"):
-        cc = ("public, max-age=30, s-maxage=60, "
-              "stale-while-revalidate=120")
+        cc = ("public, max-age=300, s-maxage=3600, "
+              "stale-while-revalidate=86400")
     if _priv:
         # Private sabse aakhir me: koi public policy
         # incognito jawab ko cacheable na banaye (61).
@@ -15176,10 +15178,10 @@ _NEWS_CAT_ALIAS = {"for you": "all", "foryou": "all", "": "all",
                    "tech": "technology", "sports": "cricket",
                    "sport": "cricket"}
 _news_cache: dict = {}  # category -> (time, articles pool, videos pool)
-_NEWS_POOL_TTL = 300    # taaza RSS har 5 minute (pehle 15 minute tha)
-_NEWS_ROTATE_SECS = 30  # har 30 second me card order automatic badle
-_NEWS_CC = ("public, max-age=0, s-maxage=30, "
-            "stale-while-revalidate=60")
+_NEWS_POOL_TTL = 1800  # CPU saver: RSS 30 min    # taaza RSS har 5 minute (pehle 15 minute tha)
+_NEWS_ROTATE_SECS = 300  # CPU saver: rotate 5 min  # har 30 second me card order automatic badle
+_NEWS_CC = ("public, max-age=60, s-maxage=300, "
+            "stale-while-revalidate=1800")
 
 
 def _news_rotate(articles, videos):
