@@ -132,11 +132,22 @@ _BRAND_ALIASES = {"x": "twitter"}
 
 
 def _registrable_domain(host: str) -> str:
-    parts = [p for p in host.split(".") if p]
+    # Ek hi definition (pehle do thi, doosri pehli ko override
+    # karke github.io/blogspot/vercel jaise hosting suffix par
+    # har user site ko ek hi website gin leti thi). Hosting +
+    # jaane-maane two-level suffix pehle, phir aam ccTLD
+    # heuristic (example.co.in / example.xyz.in) fallback.
+    h = (host or "").lower().strip().split("/")[0].split(":")[0]
+    if h.startswith("www."):
+        h = h[4:]
+    parts = [x for x in h.split(".") if x]
     if len(parts) <= 2:
-        return host
+        return ".".join(parts) or h
     suffix2 = ".".join(parts[-2:])
     if suffix2 in _TWO_LEVEL_SUFFIXES or suffix2 in _HOSTING_SUFFIXES:
+        return ".".join(parts[-3:])
+    if len(parts[-1]) == 2 and (len(parts[-2]) <= 3
+                                or parts[-2] in ("bank", "firm")):
         return ".".join(parts[-3:])
     return suffix2
 
@@ -8419,16 +8430,9 @@ def _saudi_location_cards(q: str):
 
 from urllib.parse import parse_qsl, urlencode, urlparse
 
-def _registrable_domain(host: str) -> str:
-    h = (host or "").lower().strip()
-    if h.startswith("www."):
-        h = h[4:]
-    parts = [p for p in h.split(".") if p]
-    if len(parts) >= 3 and (len(parts[-2]) <= 3 or parts[-2] in ("bank", "firm")) and len(parts[-1]) == 2:
-        return ".".join(parts[-3:])
-    if len(parts) >= 2:
-        return ".".join(parts[-2:])
-    return h
+# _registrable_domain ki ek hi definition upar hai (hosting
+# suffix + ccTLD heuristic dono ke saath); yahan doosri copy
+# pehli ko override kar deti thi, isliye hata di gayi.
 
 TRACKING_QUERY_EXACT = {
     "fbclid", "gclid", "dclid", "msclkid", "igshid", "mc_cid", "mc_eid",
@@ -8927,6 +8931,159 @@ def _tab_search(q: str, tab: str, limit: int, country: str,
             "intent": ["tab:" + tab], "fresh": tab == "news"}
 
 
+
+# ---- Images/Videos tab (search?tab=images|videos) ----
+# Pehle tab param sirf news/shopping/maps par lagta tha, isliye
+# Images/Videos tab par All jaisi list bina photo ke aati thi.
+# Browser result me title/url/snippet/own ke saath imgUrl
+# (ya image/img/thumbnail) aur duration/source padhta hai,
+# isliye wahi field naam yahan diye jate hain. Asal photo
+# /images aur /videos wale source se aati hai; apne index ke
+# matlab wale video/photo result sabse pehle (own-first).
+_MEDIA_TAB_CACHE: dict = {}
+_MEDIA_TAB_TTL = 3600
+
+
+def _media_tab_search(q: str, tab: str, limit: int, country: str,
+                      lang: str, private: bool = False) -> dict:
+    import threading as _th
+    base = _tab_base_query(q) or q.strip()
+    cap = max(1, min(int(limit or 20), 72))
+    cache_key = (tab, base.lower(), (lang or "").lower(),
+                 (country or "").lower(), cap)
+    if not private:
+        hit = _MEDIA_TAB_CACHE.get(cache_key)
+        if hit and _time.time() - hit[0] < _MEDIA_TAB_TTL:
+            cached = dict(hit[1])
+            cached["results"] = [dict(r) for r in hit[1]["results"]]
+            cached["query"] = q
+            return cached
+    base_tokens = [t for t in _web_tokens(base)
+                   if t not in _TAB_STRIP]
+    own_box: dict = {}
+
+    def _own():
+        # Apna index pehle, lekin sirf asal video/photo wale
+        # result: videos me YouTube watch page (thumb video id
+        # se), images me jinke paas asal photo field ho.
+        out = []
+        try:
+            rows = list(search(q=base, limit=20, country=country,
+                               lang=lang,
+                               private=private).get("results") or [])
+        except Exception:
+            rows = []
+        for r in rows:
+            if not r.get("own"):
+                continue
+            url = _strip_url_credentials(str(r.get("url", "")))
+            title = _clean_snippet(str(r.get("title", "")))
+            if not title or not url.startswith("http"):
+                continue
+            if base_tokens and _tab_hit(r, base_tokens) < 1:
+                continue
+            if _web_blocked(title, url):
+                continue
+            if tab == "videos":
+                m = re.search(r"(?:v=|youtu\.be/|/shorts/)"
+                              r"([\w-]{11})", url)
+                if not m:
+                    continue
+                thumb = ("https://i.ytimg.com/vi/" + m.group(1)
+                         + "/hqdefault.jpg")
+                out.append({"title": title, "url": url,
+                            "snippet": _clean_snippet(
+                                str(r.get("snippet", ""))) or "YouTube",
+                            "score": r.get("score", 0), "own": True,
+                            "imgUrl": thumb, "image": thumb,
+                            "thumbnail": thumb, "thumb": thumb,
+                            "source": "YouTube"})
+            else:
+                img = str(r.get("imgUrl") or r.get("image")
+                          or r.get("img") or r.get("thumbnail")
+                          or "")
+                if not img.startswith("http"):
+                    continue
+                out.append({"title": title, "url": url,
+                            "snippet": _clean_snippet(
+                                str(r.get("snippet", ""))),
+                            "score": r.get("score", 0), "own": True,
+                            "imgUrl": img, "image": img,
+                            "thumbnail": img, "thumb": img,
+                            "source": _host_path(url)[0]})
+            if len(out) >= 8:
+                break
+        own_box["rows"] = out
+
+    own_thread = _th.Thread(target=_own, daemon=True)
+    own_thread.start()
+    media_rows = []
+    try:
+        if tab == "images":
+            data = _images_uncached(base, cap, lang=lang)
+            for it in data.get("images") or []:
+                img = str(it.get("image") or "")
+                thumb = str(it.get("thumb") or img)
+                page = str(it.get("page") or img)
+                title = _clean_snippet(str(it.get("title") or base))
+                if not img.startswith("http") \
+                        or not thumb.startswith("http"):
+                    continue
+                if _web_blocked(title, page) \
+                        or _web_blocked(title, img):
+                    continue
+                host = _host_path(page)[0]
+                media_rows.append({
+                    "title": title or base, "url": img, "page": page,
+                    "snippet": host, "score": 0, "own": False,
+                    "imgUrl": thumb, "image": img,
+                    "thumbnail": thumb, "thumb": thumb,
+                    "source": host})
+        else:
+            data = _videos_uncached(base, cap, lang=lang)
+            for it in data.get("videos") or []:
+                url = str(it.get("url") or "")
+                thumb = str(it.get("thumb") or "")
+                title = _clean_snippet(str(it.get("title") or base))
+                if not url.startswith("http") \
+                        or not thumb.startswith("http"):
+                    continue
+                if _web_blocked(title, url):
+                    continue
+                row = {"title": title or base, "url": url,
+                       "snippet": str(it.get("channel") or "YouTube"),
+                       "score": 0, "own": False,
+                       "imgUrl": thumb, "image": thumb,
+                       "thumbnail": thumb, "thumb": thumb,
+                       "source": str(it.get("channel") or "YouTube")}
+                # Duration sirf jab source asal me de; kabhi
+                # banaya hua time nahi dikhaya jata.
+                dur = str(it.get("duration") or "").strip()
+                if re.fullmatch(r"\d{1,2}(:\d{2}){1,2}", dur):
+                    row["duration"] = dur
+                media_rows.append(row)
+    except Exception:
+        media_rows = []
+    own_thread.join(timeout=4)
+    merged, seen = [], set()
+    for r in (own_box.get("rows") or []) + media_rows:
+        key = _norm_url_key(str(r.get("url", "")))
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        merged.append(r)
+        if len(merged) >= cap:
+            break
+    result = {"query": q, "tab": tab, "count": len(merged),
+              "results": merged, "corrected_query": "",
+              "intent": ["tab:" + tab], "fresh": False}
+    if merged and not private:
+        if len(_MEDIA_TAB_CACHE) >= 1000:
+            _MEDIA_TAB_CACHE.clear()
+        _MEDIA_TAB_CACHE[cache_key] = (_time.time(), result)
+    return result
+
+
 @app.get("/search")
 def search_route(request: Request, q: str = Query(..., min_length=1),
                  limit: int = 20, country: str = "", lang: str = "",
@@ -8954,10 +9111,20 @@ def search_route(request: Request, q: str = Query(..., min_length=1),
     if _tab in ("news", "shopping", "maps"):
         result = _tab_search(q, _tab, limit, country, lang,
                              private=_priv)
+    elif _tab in ("images", "videos"):
+        result = _media_tab_search(q, _tab, limit, country, lang,
+                                   private=_priv)
     else:
         result = search(q=q, limit=limit, country=country,
                         lang=lang, private=_priv)
     _ttl, cc = _search_cache_policy(q, result.get("count", -1))
+    if _tab in ("images", "videos"):
+        # Photo/video list 1 ghanta CDN cache; khaali jawab
+        # cache nahi, warna source theek hone par bhi tab
+        # khaali atka rehta tha.
+        cc = ("public, max-age=600, s-maxage=3600, "
+              "stale-while-revalidate=86400"
+              if result.get("count") else "no-store")
     if result.get("click_boosted") or result.get("weak_no_web"):
         cc = ("public, max-age=300, s-maxage=3600, "
               "stale-while-revalidate=86400")
@@ -14585,29 +14752,58 @@ def _media_cached(kind, q, producer, private: bool = False):
 
 @app.get("/images")
 def images(q: str = Query(..., min_length=1), limit: int = 24,
-           incognito: str = ""):
+           incognito: str = "", lang: str = ""):
     lim = max(1, min(limit, 72))
-    return _media_cached("images", q + "|" + str(lim),
-                         lambda: _images_uncached(q, lim),
+    return _media_cached("images", q + "|" + str(lim) + "|" + lang,
+                         lambda: _images_uncached(q, lim, lang=lang),
                          private=_is_private_flag(incognito))
 
 
-def _images_fetch(q: str, cap: int = 24):
+def _media_urlopen(req_factory, timeout=3.5):
+    """Bounded retry: connection/timeout par ek aur koshish,
+    429/4xx par nahi (source par aur bojh nahi). Caller thread
+    join se bandha hai, isliye tab kabhi latakta nahi."""
+    import urllib.request, urllib.error
+    last = None
+    for attempt in range(2):
+        try:
+            return urllib.request.urlopen(req_factory(),
+                                          timeout=timeout).read()
+        except urllib.error.HTTPError as e:
+            if e.code < 500 or e.code == 429:
+                raise
+            last = e
+        except Exception as e:
+            last = e
+        if attempt == 0:
+            _time.sleep(0.25)
+    raise last
+
+
+def _images_fetch(q: str, cap: int = 24, lang: str = ""):
     # v12.96: ek source slow/fail ho to Images tab Loading par
-    # atka rehta tha. Openverse + Wikimedia parallel, dono ka
-    # timeout chhota, jo pehle aaye wahi merge.
+    # atka rehta tha. Openverse + Wikimedia + Bing Images
+    # parallel, har source ka timeout chhota aur ek bounded
+    # retry; Openverse anon rate-limit (429) par bhi Bing/
+    # Wikimedia se asal photo aati hai, khaali tab nahi.
     import urllib.request, urllib.parse, json as _j
+    import html as _html
     import threading as _th
     buckets = {}
+    _accept_lang = {"hi": "hi-IN,hi;q=0.9,en;q=0.8",
+                    "hir": "hi-IN,hi;q=0.9,en;q=0.8",
+                    "ur": "ur-PK,ur;q=0.9,en;q=0.8",
+                    "ar": "ar-SA,ar;q=0.9,en;q=0.8"}.get(
+                        (lang or "").lower(), "en-IN,en;q=0.9,hi;q=0.8")
 
     def _openverse():
         out = []
         try:
             url = "https://api.openverse.org/v1/images/?" + \
                 urllib.parse.urlencode({"q": q, "page_size": 40})
-            req = urllib.request.Request(
-                url, headers={"User-Agent": "NexaBrowser/6.9 (nexa search)"})
-            data = _j.loads(urllib.request.urlopen(req, timeout=4).read())
+            data = _j.loads(_media_urlopen(lambda: urllib.request.Request(
+                url, headers={"User-Agent": "NexaBrowser/6.9 (nexa search)",
+                              "Accept-Language": _accept_lang})))
             for r in data.get("results", []):
                 img = r.get("url")
                 if not img:
@@ -14630,9 +14826,10 @@ def _images_fetch(q: str, cap: int = 24):
                    "&prop=imageinfo&iiprop=url&iiurlwidth=400"
                    "&format=json&gsrsearch="
                    + urllib.parse.quote_plus(q + " filetype:bitmap"))
-            req = urllib.request.Request(url, headers={
-                "User-Agent": "NexaBrowser/1.0 (Android; https://nexa-search-zeta.vercel.app)"})
-            data = _j.loads(urllib.request.urlopen(req, timeout=4).read())
+            data = _j.loads(_media_urlopen(lambda: urllib.request.Request(
+                url, headers={
+                    "User-Agent": "NexaBrowser/1.0 (Android; https://nexa-search-zeta.vercel.app)",
+                    "Accept-Language": _accept_lang})))
             pages = ((data.get("query") or {}).get("pages") or {})
             for pg in pages.values():
                 info = (pg.get("imageinfo") or [{}])[0]
@@ -14650,18 +14847,55 @@ def _images_fetch(q: str, cap: int = 24):
             pass
         buckets["wikimedia"] = out
 
+    def _bing():
+        out = []
+        try:
+            url = ("https://www.bing.com/images/search?"
+                   + urllib.parse.urlencode(
+                       {"q": q, "form": "HDRSC2",
+                        "setlang": {"hi": "hi", "hir": "hi",
+                                    "ur": "ur", "ar": "ar"}.get(
+                                        (lang or "").lower(), "en")}))
+            page = _media_urlopen(lambda: urllib.request.Request(
+                url, headers={
+                    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120 Safari/537.36",
+                    "Accept-Language": _accept_lang}),
+                timeout=4).decode("utf-8", "ignore")
+            for raw in re.findall(
+                    r'class="iusc"[^>]*\sm="([^"]+)"', page):
+                try:
+                    item = _j.loads(_html.unescape(raw))
+                except Exception:
+                    continue
+                img = str(item.get("murl") or "")
+                thumb = str(item.get("turl") or img)
+                if not img.startswith("http") \
+                        or not thumb.startswith("http"):
+                    continue
+                title = _strip_html(str(item.get("t")
+                                        or item.get("desc") or q))
+                out.append({"page": str(item.get("purl") or img),
+                            "image": img, "thumb": thumb,
+                            "title": title or q})
+                if len(out) >= 40:
+                    break
+        except Exception:
+            pass
+        buckets["bing"] = out
+
     threads = [_th.Thread(target=f, daemon=True)
-               for f in (_openverse, _wikimedia)]
+               for f in (_bing, _openverse, _wikimedia)]
     for t in threads:
         t.start()
     for t in threads:
-        t.join(timeout=4.5)
+        t.join(timeout=5)
     out, seen = [], set()
-    # Dono source interleaved: ek hi type ki photo na bhare
-    a = buckets.get("openverse") or []
-    b = buckets.get("wikimedia") or []
-    for i in range(max(len(a), len(b))):
-        for src in (a, b):
+    # Teeno source interleaved: ek hi type ki photo na bhare;
+    # Bing pehle isliye ki wahi sabse zyada query-relevant hai.
+    srcs = [buckets.get(k) or []
+            for k in ("bing", "openverse", "wikimedia")]
+    for i in range(max((len(x) for x in srcs), default=0)):
+        for src in srcs:
             if i < len(src):
                 k = src[i]["image"].split("?")[0].lower()
                 if k not in seen:
@@ -14669,11 +14903,11 @@ def _images_fetch(q: str, cap: int = 24):
                     out.append(src[i])
     return out[:cap]
 
-def _images_uncached(q: str, cap: int = 24):
+def _images_uncached(q: str, cap: int = 24, lang: str = ""):
     # v12.98: "jio recharge plan" par 0 photo aayi thi. Kam photo
     # hon to query chhoti karke (jio recharge -> jio) aur photo
     # jodo; bekaar shabd par kuch nahi banta, galat photo nahi.
-    out = _images_fetch(q, cap)
+    out = _images_fetch(q, cap, lang=lang)
     if len(out) >= min(12, cap):
         return {"query": q, "count": len(out[:cap]), "images": out[:cap]}
     toks = [t for t in re.split(r"[^\w]+", q.lower()) if len(t) >= 2]
@@ -14693,7 +14927,7 @@ def _images_uncached(q: str, cap: int = 24):
         buckets = {}
         def _run(v):
             try:
-                buckets[v] = _images_fetch(v, cap)
+                buckets[v] = _images_fetch(v, cap, lang=lang)
             except Exception:
                 buckets[v] = []
         threads = [_th.Thread(target=_run, args=(v,), daemon=True)
@@ -14701,7 +14935,7 @@ def _images_uncached(q: str, cap: int = 24):
         for t in threads:
             t.start()
         for t in threads:
-            t.join(timeout=5)
+            t.join(timeout=3.5)
         seen = {x["image"].split("?")[0].lower() for x in out}
         for v in variants[:4]:
             for x in buckets.get(v) or []:
@@ -14716,31 +14950,58 @@ def _images_uncached(q: str, cap: int = 24):
 
 @app.get("/videos")
 def videos(q: str = Query(..., min_length=1), limit: int = 24,
-           incognito: str = ""):
+           incognito: str = "", lang: str = ""):
     lim = max(1, min(limit, 72))
-    return _media_cached("videos", q + "|" + str(lim),
-                         lambda: _videos_uncached(q, lim),
+    return _media_cached("videos", q + "|" + str(lim) + "|" + lang,
+                         lambda: _videos_uncached(q, lim, lang=lang),
                          private=_is_private_flag(incognito))
 
 
-def _videos_uncached(q: str, cap: int = 24):
+def _videos_uncached(q: str, cap: int = 24, lang: str = ""):
     # v12.96: YouTube scrape kabhi consent/block page deta hai,
     # tab Videos sirf 2-3 ya khaali aata tha aur tab Loading
-    # lagta tha. Do YouTube query + Bing web parallel.
+    # lagta tha. Do YouTube query + Bing web parallel, har
+    # YouTube fetch par ek bounded retry. Duration/channel
+    # wahi jo YouTube page asal me deta hai; na mile to field
+    # hi nahi (banaya hua time kabhi nahi).
     import urllib.request, urllib.parse, json as _j
     import threading as _th
+    _hl = {"hi": "hi", "hir": "hi", "ur": "ur",
+           "ar": "ar"}.get((lang or "").lower(), "en")
     headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120 Safari/537.36",
-               "Accept-Language": "en-US,en;q=0.9,hi;q=0.8"}
+               "Accept-Language": {"hi": "hi-IN,hi;q=0.9,en;q=0.8",
+                                   "ur": "ur-PK,ur;q=0.9,en;q=0.8",
+                                   "ar": "ar-SA,ar;q=0.9,en;q=0.8"}.get(
+                                       _hl, "en-US,en;q=0.9,hi;q=0.8")}
     buckets = {}
+
+    def _yt_meta(seg):
+        dur = ""
+        dm = re.search(r'"lengthText":\{.{0,220}?"simpleText":'
+                       r'"(\d{1,2}(?::\d{2}){1,2})"', seg)
+        if dm:
+            dur = dm.group(1)
+        channel = ""
+        cm = (re.search(r'"ownerText":\{"runs":\[\{"text":'
+                        r'("(?:[^"\\]|\\.)*")', seg)
+              or re.search(r'"longBylineText":\{"runs":\[\{"text":'
+                           r'("(?:[^"\\]|\\.)*")', seg))
+        if cm:
+            try:
+                channel = _j.loads(cm.group(1))
+            except Exception:
+                channel = ""
+        return dur, channel
 
     def _yt(query, key):
         out, seen = [], set()
         try:
             url = "https://www.youtube.com/results?" + \
-                urllib.parse.urlencode({"search_query": query})
-            page = urllib.request.urlopen(
-                urllib.request.Request(url, headers=headers),
-                timeout=3).read().decode("utf-8", "ignore")
+                urllib.parse.urlencode({"search_query": query,
+                                        "hl": _hl})
+            page = _media_urlopen(
+                lambda: urllib.request.Request(url, headers=headers),
+                timeout=3.5).decode("utf-8", "ignore")
             pat = r'"videoRenderer":\{"videoId":"([\w-]{11})".*?"title":\{"runs":\[\{"text":("(?:[^"\\]|\\.)*")\}'
             for m in re.finditer(pat, page):
                 vid = m.group(1)
@@ -14751,9 +15012,15 @@ def _videos_uncached(q: str, cap: int = 24):
                     title = _j.loads(m.group(2))
                 except Exception:
                     title = m.group(2)
-                out.append({"id": vid, "title": title,
-                            "url": "https://www.youtube.com/watch?v=" + vid,
-                            "thumb": "https://i.ytimg.com/vi/" + vid + "/hqdefault.jpg"})
+                dur, channel = _yt_meta(page[m.start():m.start() + 6000])
+                row = {"id": vid, "title": title,
+                       "url": "https://www.youtube.com/watch?v=" + vid,
+                       "thumb": "https://i.ytimg.com/vi/" + vid + "/hqdefault.jpg"}
+                if dur:
+                    row["duration"] = dur
+                if channel:
+                    row["channel"] = channel
+                out.append(row)
                 if len(out) >= cap:
                     break
             if len(out) < 8:
@@ -14774,9 +15041,15 @@ def _videos_uncached(q: str, cap: int = 24):
                     if not title or len(title) < 3:
                         continue
                     seen.add(vid)
-                    out.append({"id": vid, "title": title,
-                                "url": "https://www.youtube.com/watch?v=" + vid,
-                                "thumb": "https://i.ytimg.com/vi/" + vid + "/hqdefault.jpg"})
+                    dur, channel = _yt_meta(seg)
+                    row = {"id": vid, "title": title,
+                           "url": "https://www.youtube.com/watch?v=" + vid,
+                           "thumb": "https://i.ytimg.com/vi/" + vid + "/hqdefault.jpg"}
+                    if dur:
+                        row["duration"] = dur
+                    if channel:
+                        row["channel"] = channel
+                    out.append(row)
                     if len(out) >= 24:
                         break
         except Exception:
