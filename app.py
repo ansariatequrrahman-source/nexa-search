@@ -9065,6 +9065,15 @@ def _media_tab_search(q: str, tab: str, limit: int, country: str,
     except Exception:
         media_rows = []
     own_thread.join(timeout=4)
+    if base_tokens and len(media_rows) >= 8:
+        # Source kabhi doosra matlab pakad leta hai (Vercel IP
+        # par Bing "cat" par CAT-exam ki kitab de raha tha).
+        # Title/page me query shabd wale hi rakho, lekin sirf
+        # tab jab kaafi relevant bachein; warna asal list.
+        relevant = [r for r in media_rows
+                    if _tab_hit(r, base_tokens) >= 1]
+        if len(relevant) >= 8:
+            media_rows = relevant
     merged, seen = [], set()
     for r in (own_box.get("rows") or []) + media_rows:
         key = _norm_url_key(str(r.get("url", "")))
@@ -14850,9 +14859,14 @@ def _images_fetch(q: str, cap: int = 24, lang: str = ""):
     def _bing():
         out = []
         try:
+            _mkt = {"hi": ("IN", "hi-IN"), "hir": ("IN", "hi-IN"),
+                    "ur": ("PK", "ur-PK"),
+                    "ar": ("SA", "ar-SA")}.get(
+                        (lang or "").lower(), ("IN", "en-IN"))
             url = ("https://www.bing.com/images/search?"
                    + urllib.parse.urlencode(
-                       {"q": q, "form": "HDRSC2",
+                       {"q": q, "form": "HDRSC2", "cc": _mkt[0],
+                        "setmkt": _mkt[1], "mkt": _mkt[1],
                         "setlang": {"hi": "hi", "hir": "hi",
                                     "ur": "ur", "ar": "ar"}.get(
                                         (lang or "").lower(), "en")}))
