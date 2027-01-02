@@ -9020,7 +9020,10 @@ def _media_tab_search(q: str, tab: str, limit: int, country: str,
     media_rows = []
     try:
         if tab == "images":
-            data = _images_uncached(base, cap, lang=lang)
+            # Relevance filter ke baad bhi kaafi photo bachein,
+            # isliye source se cap se zyada mangao (max 72).
+            data = _images_uncached(
+                base, min(72, max(cap, cap * 2)), lang=lang)
             for it in data.get("images") or []:
                 img = str(it.get("image") or "")
                 thumb = str(it.get("thumb") or img)
@@ -14831,7 +14834,7 @@ def _images_fetch(q: str, cap: int = 24, lang: str = ""):
         out = []
         try:
             url = ("https://commons.wikimedia.org/w/api.php?action=query"
-                   "&generator=search&gsrnamespace=6&gsrlimit=40"
+                   "&generator=search&gsrnamespace=6&gsrlimit=50"
                    "&prop=imageinfo&iiprop=url&iiurlwidth=400"
                    "&format=json&gsrsearch="
                    + urllib.parse.quote_plus(q + " filetype:bitmap"))
