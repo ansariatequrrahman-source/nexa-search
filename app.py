@@ -2054,16 +2054,24 @@ def get_live_pages(blocking: bool = True):
     now = _time.time()
     if now - _live_cache["at"] < _live_cache.get("ttl", 3600.0):
         return _live_cache["pages"]
-    if _live_cache["pages"]:
+    if _live_cache["pages"] and _live_cache.get("source") == "redis":
         # Purana data turant do, peeche se fresh lao (search ruke nahi)
         _start_live_refresh()
         return _live_cache["pages"]
     if not blocking:
-        # Cold instance par search ko 22k page ki HVALS fetch +
-        # processed-build ka intezaar mat karao (yahi pehli search
-        # ko kai second slow karta tha): static/curated result
-        # turant do, live page peeche se garam hokar agli search
-        # se jud jayenge.
+        # Cold instance: background refresh thread serverless par
+        # response ke baad marr sakta hai (2027-01-02 live_pages=0
+        # wala jhootha drop yahi tha) — isliye khaali cache kabhi
+        # mat do: backup snapshot turant seed karo, refresh peeche
+        # se Redis wala asli data la dega; na aaye to ttl ke baad
+        # agli blocking call khud fetch karegi (neeche).
+        if not _live_cache["pages"]:
+            seed = _load_backup_live_pages()
+            if seed:
+                _live_cache["pages"] = seed
+                _live_cache["source"] = "backup"
+                _live_cache["ttl"] = 300.0
+                _live_cache["at"] = now
         _start_live_refresh()
         return _live_cache["pages"]
     # Single-flight: health/count jaise caller sahi ginati ke liye
@@ -2575,7 +2583,12 @@ def health():
                 _redis_state["last_error"] = (
                     type(e).__name__ + ": " + str(e)[:120])
         _redis_state["health_ok"] = redis_ok
-    live = get_live_pages(blocking=False)
+    # Health sahi ginati de: cold/backup cache par blocking fetch
+    # (1 HVALS), warna jhootha page-drop dikhta hai. Redis down ho
+    # to circuit breaker turant backup par gira deta hai.
+    if _live_cache.get("source") != "redis":
+        _live_cache["at"] = 0.0
+    live = get_live_pages(blocking=True)
     _static_urls = _static_url_set or {d["url"] for d in docs}
     _live_n = sum(1 for v in live if v.get("url") not in _static_urls)
     return {"ok": True, "indexed_pages": len(docs) + _live_n,
