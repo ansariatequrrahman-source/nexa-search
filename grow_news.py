@@ -135,6 +135,38 @@ FEEDS = [
     ("Ars Technica", "https://feeds.arstechnica.com/arstechnica/index"),
     ("MIT Technology Review", "https://www.technologyreview.com/feed/"),
     ("IGN Games", "https://feeds.feedburner.com/ign/all"),
+    # Batch 2027-01-02 (sab feeds live test karke jode): India sabse zyada
+    ("Indian Express Education India",
+     "https://indianexpress.com/section/education/feed/"),
+    ("Indian Express Business India",
+     "https://indianexpress.com/section/business/feed/"),
+    ("Indian Express Lifestyle India",
+     "https://indianexpress.com/section/lifestyle/feed/"),
+    ("Indian Express Delhi India",
+     "https://indianexpress.com/section/cities/delhi/feed/"),
+    ("Indian Express Mumbai India",
+     "https://indianexpress.com/section/cities/mumbai/feed/"),
+    ("The Hindu International India",
+     "https://www.thehindu.com/news/international/feeder/default.rss"),
+    ("The Hindu Entertainment India",
+     "https://www.thehindu.com/entertainment/feeder/default.rss"),
+    ("The Hindu SciTech India",
+     "https://www.thehindu.com/sci-tech/feeder/default.rss"),
+    ("The Hindu Education India",
+     "https://www.thehindu.com/education/feeder/default.rss"),
+    ("Hindustan Times Entertainment India",
+     "https://www.hindustantimes.com/feeds/rss/entertainment/rssfeed.xml"),
+    ("Hindustan Times Business India",
+     "https://www.hindustantimes.com/feeds/rss/business/rssfeed.xml"),
+    ("Livemint Technology India", "https://www.livemint.com/rss/technology"),
+    ("Livemint Companies India", "https://www.livemint.com/rss/companies"),
+    # Pakistan
+    ("Geo Pakistan Sport", "https://www.geo.tv/rss/1/2"),
+    ("Dawn Pakistan Pakistan", "https://www.dawn.com/feeds/pakistan"),
+    # World: tech, khabar
+    ("Guardian World", "https://www.theguardian.com/world/rss"),
+    ("Android Authority Tech", "https://www.androidauthority.com/feed/"),
+    ("XDA Tech", "https://www.xda-developers.com/feed/"),
 ]
 
 # (title, url, description) - site-name search par sahi site upar aaye
