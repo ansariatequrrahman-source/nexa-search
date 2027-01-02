@@ -9435,7 +9435,19 @@ def _search_uncached(q: str, limit: int = 20, country: str = "", lang: str = "",
         brand_cap=4
     )
     for r in merged_results:
-        r["own"] = bool(r.get("own")) and is_trusted_own_index_url(r.get("url", ""))
+        # NEXA INDEX badge = page apne index me hai. Trusted-suffix
+        # whitelist se badge hat raha tha (facebook/ilovepdf/chatgpt
+        # apne index me hote hue bhi badge gayab). Sirf lookalike/
+        # IP/bina-host wale par badge roko, baaki own par badge pakka.
+        _u = urlparse(str(r.get("url", "")).strip())
+        _h = (_u.hostname or "").lower().removeprefix("www.")
+        try:
+            ipaddress.ip_address(_h); _bad = True
+        except ValueError:
+            _bad = (not _h or "." not in _h
+                    or is_lookalike_typo_host(_h)
+                    or _u.scheme not in ("http", "https"))
+        r["own"] = bool(r.get("own")) and not _bad
     results = _apply_recommend(_domain_diversity(merged_results, q), brain, limit)
     # Near-me: sabse upar Google Maps result — touch karte hi Maps
     # khule (app https maps link ko Maps/web me kholta hai, geo bhi
