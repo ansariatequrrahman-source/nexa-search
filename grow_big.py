@@ -615,6 +615,69 @@ TOPICS["ar"] += ["محافظة السعودية بلدية خدمة مدينة",
  "مدينة صناعية السعودية الجبيل ينبع","مهرجان الإبل السعودية تراث"]
 
 
+# Batch 2027-01-02: India sabse zyada, phir Pakistan, Saudi/Arab, World
+# (Wikipedia 429 ke kaaran ye topics agle run me chalenge)
+TOPICS["en"] += [
+ # India: padhai, jobs, sarkari, health, paisa, khana, safar, tech, cricket
+ "open school India NIOS admission exam","skill university India vocational course admission",
+ "medical entrance NEET counselling India college","engineering entrance JEE counselling India college",
+ "civil services UPSC mains interview India preparation","state PSC exam India syllabus preparation",
+ "banking exam IBPS SBI India preparation","railway exam RRB NTPC India preparation",
+ "defence exam NDA CDS India preparation","teaching exam CTET TET India preparation",
+ "scholarship India minority OBC SC ST student","education loan India student bank scheme",
+ "health scheme India state government hospital","cancer hospital India treatment centre city",
+ "heart hospital India cardiology centre","kidney dialysis centre India hospital",
+ "maternity hospital India mother child care","mental health hospital India counselling centre",
+ "blood bank India donation centre city","ambulance service India emergency helpline",
+ "digital payment UPI India merchant shop","microfinance loan India self help group women",
+ "small business loan India MSME scheme","export business India trade promotion council",
+ "handicraft export India artisan cluster","organic farming India certification market",
+ "millet farming India ragi jowar bajra","spice farming India turmeric chilli ginger",
+ "tea garden Assam India worker estate","coffee estate Karnataka Kerala India plantation",
+ "rubber plantation Kerala India farming","coconut farming Kerala Tamil Nadu India",
+ "highway dhaba India food stop travel","railway station food plaza India catering",
+ "airport lounge India terminal facility","metro station India city route map",
+ "cricket stadium India floodlight pitch curator","football stadium India ISL club ground",
+ "hockey stadium India turf tournament","athletics stadium India track championship",
+ "swimming pool India coaching academy city","gym fitness centre India trainer workout",
+ "yoga centre India meditation retreat","ayurveda hospital India panchakarma treatment",
+ "film festival India cinema award jury","music festival India concert artist performance",
+ "book fair India publisher author event","science exhibition India student innovation",
+ "startup incubator India university innovation","coding school India programming student course",
+ "AI research lab India institute technology","space research centre India ISRO facility",
+ # Pakistan
+ "open university Pakistan AIOU admission","medical entrance MDCAT Pakistan preparation",
+ "engineering entrance ECAT Pakistan university","civil services CSS Pakistan preparation exam",
+ "scholarship Pakistan student HEC scheme","education loan Pakistan student bank",
+ "cancer hospital Pakistan treatment centre","heart hospital Pakistan cardiology centre",
+ "blood bank Pakistan donation centre","microfinance loan Pakistan small business",
+ "handicraft export Pakistan artisan","organic farming Pakistan certification",
+ "tea coffee Pakistan food market","cricket stadium Pakistan pitch floodlight",
+ "film festival Pakistan cinema award","startup incubator Pakistan university",
+ # Saudi / Arab / Islam
+ "scholarship Saudi Arabia university student","medical college Saudi Arabia admission",
+ "engineering college Saudi Arabia admission","technical training Saudi Arabia institute",
+ "health insurance Saudi Arabia expat worker","blood donation Saudi Arabia hospital centre",
+ "small business loan Saudi Arabia Monshaat","date farming Saudi Arabia oasis irrigation",
+ "coffee culture Saudi Arabia qahwa tradition","football academy Saudi Arabia youth club",
+ "film festival Saudi Arabia Red Sea cinema","AI research Saudi Arabia university centre",
+ # World useful
+ "online exam preparation study timetable student","memory improvement study technique student",
+ "public speaking confidence presentation skill","job interview English answer preparation",
+ "freelancing client proposal writing skill","social media marketing small business guide",
+ "photo editing mobile app tutorial creator","podcast recording editing beginner guide",
+ "healthy snack recipe children lunchbox","vegetarian protein diet meal plan",
+ "walking exercise weight loss daily routine","sleep improvement night routine health",
+]
+TOPICS["hi"] += ["भारत खुला विद्यालय प्रवेश परीक्षा","भारत चिकित्सा प्रवेश काउंसलिंग कॉलेज",
+ "भारत छात्रवृत्ति छात्र योजना","भारत कैंसर अस्पताल उपचार केंद्र",
+ "भारत डिजिटल भुगतान दुकान व्यापारी","भारत जैविक खेती प्रमाणन बाजार"]
+TOPICS["ur"] += ["پاکستان کھلی یونیورسٹی داخلہ","پاکستان طبی داخلہ تیاری امتحان",
+ "پاکستان وظیفہ طالب علم اسکیم","پاکستان کینسر ہسپتال علاج مرکز"]
+TOPICS["ar"] += ["منحة السعودية جامعة طالب","كلية طب السعودية قبول دراسة",
+ "تأمين صحي السعودية عامل مقيم","مهرجان فيلم السعودية سينما"]
+
+
 def api(lang,params):
     params={**params,"format":"json","formatversion":"2"}
     url=f"https://{lang}.wikipedia.org/w/api.php?"+urllib.parse.urlencode(params)
